@@ -2,7 +2,7 @@ name: MAAM Taiwan Windows Community
 
 on:
   push:
-    branches: ["alan/community-v1"]
+    branches: ["alan/community-v1", "alan/community-v1.1.0"]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -63,6 +63,10 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc updater::tests
       - name: Test Cue callback parser
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc protocol_cue::tests
+      - name: Test open-source backend isolation
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc community_no_plugin_runtime_but_builtin_backends_available
+      - name: Test account and role compatibility
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc parse_cue_role_uuid_commander_and_notes_roundtrip
       - name: Test Windows credential protection
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc windows_dpapi
       - name: Build pure open-source NSIS package
