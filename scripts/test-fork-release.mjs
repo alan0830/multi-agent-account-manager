@@ -22,8 +22,15 @@ test("fork versions match and can be bumped together without altering the projec
     for (const file of files) cpSync(join(root, file), join(dir, file));
     const script = join(dir, "scripts/set-fork-version.mjs");
     assert.equal(runNode(script, "--check"), readJson(join(root, "package.json")).version);
+    // Git for Windows can check out the TOML files with CRLF line endings.
+    for (const file of ["src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]) {
+      const path = join(dir, file);
+      writeFileSync(path, readFileSync(path, "utf8").replace(/\r?\n/g, "\r\n"));
+    }
+    assert.equal(runNode(script, "--check"), readJson(join(root, "package.json")).version);
     assert.equal(runNode(script, "12.3.4"), "12.3.4");
     assert.equal(runNode(script, "--check"), "12.3.4");
+    assert.match(readFileSync(join(dir, "src-tauri/Cargo.lock"), "utf8"), /name = "multi-agent-account-manager"\r\nversion = "12\.3\.4"/);
     const lock = readJson(join(dir, "package-lock.json"));
     assert.equal(lock.packages[""].version, "12.3.4");
     assert.throws(() => runNode(script, "1.0.0-beta"));

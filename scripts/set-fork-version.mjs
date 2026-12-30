@@ -15,7 +15,7 @@ function read(path) { return readFileSync(resolve(root, path), "utf8"); }
 function write(path, source) { writeFileSync(resolve(root, path), source, "utf8"); }
 const texts = Object.fromEntries(Object.entries(files).map(([key, path]) => [key, read(path)]));
 const packagePattern = /^\[package\][\s\S]*?^version = "([^"]+)"$/m;
-const cargoLockPattern = /^name = "multi-agent-account-manager"\nversion = "([^"]+)"$/m;
+const cargoLockPattern = /^name = "multi-agent-account-manager"\r?\nversion = "([^"]+)"$/m;
 function validVersion(version) {
   return /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)
     && version.split(".").every((part) => Number(part) <= 65535);
@@ -55,7 +55,7 @@ if (!requested || requested === "--check") {
     texts[key] = JSON.stringify(doc, null, 2) + "\n";
   }
   texts.cargo = texts.cargo.replace(packagePattern, (match) => match.replace(/^version = "[^"]+"$/m, `version = "${requested}"`));
-  texts.cargoLock = texts.cargoLock.replace(cargoLockPattern, `name = "multi-agent-account-manager"\nversion = "${requested}"`);
+  texts.cargoLock = texts.cargoLock.replace(cargoLockPattern, (match) => match.replace(/^version = "[^"]+"$/m, `version = "${requested}"`));
   if (!collect(texts).every((value) => value === requested)) throw new Error("Version update failed.");
   for (const [key, path] of Object.entries(files)) write(path, texts[key]);
   console.log(requested);
