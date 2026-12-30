@@ -6,6 +6,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 const SCHEMA: i64 = 1;
+// Version 2 marks a Windows database whose sensitive rows have been sealed
+// and whose old SQLite freelist/WAL were compacted. Older app builds must not
+// open a protected DB as though it contained plaintext JSON.
+const PROTECTED_SCHEMA: i64 = 2;
+const CREDENTIAL_TABLES: &[&str] = &[
+  "state", "accounts", "external_agents", "proxy_pools", "proxy_nodes", "custom_providers",
+];
 const TABLES: &[&str] = &[
   "state", "accounts", "groups", "group_members", "conversations", "topics", "proxy_pools",
   "proxy_nodes", "external_agents", "custom_providers", "prompt_templates", "notes",
@@ -82,6 +89,64 @@ fn create_schema(connection: &Connection) -> DbResult<()> {
   Ok(())
 }
 
+fn encode_payload(table: &str, plaintext: String) -> DbResult<String> {
+  if CREDENTIAL_TABLES.contains(&table) {
+    let bytes = credential_protection::protect_for_disk(plaintext.as_bytes())?;
+    Ok(String::from_utf8(bytes)?)
+  } else {
+    Ok(plaintext)
+  }
+}
+
+fn decode_payload(table: &str, stored: String) -> DbResult<String> {
+  if CREDENTIAL_TABLES.contains(&table) {
+    if credential_protection::needs_migration(stored.as_bytes()) {
+      return Err("本機憑據資料未受 Windows DPAPI 保護，已停止讀取".into());
+    }
+    let bytes = credential_protection::unprotect_from_disk(stored.as_bytes())?;
+    Ok(String::from_utf8(bytes)?)
+  } else {
+    Ok(stored)
+  }
+}
+
+/// Migrate old rows inside the same transaction that validates their content.
+/// Any failure rolls back the replacement of the original plaintext rows.
+#[cfg(windows)]
+fn migrate_credential_rows(connection: &Connection) -> DbResult<()> {
+  for &table in CREDENTIAL_TABLES {
+    let mut statement = connection.prepare(&format!("SELECT owner,id,payload FROM {table}"))?;
+    let rows = statement.query_map([], |row| Ok((
+      row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    for (owner, id, payload) in rows {
+      if credential_protection::needs_migration(payload.as_bytes()) {
+        let encrypted = encode_payload(table, payload)?;
+        connection.execute(
+          &format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+          params![encrypted, owner, id],
+        )?;
+      }
+    }
+  }
+  Ok(())
+}
+
+#[cfg(windows)]
+fn finish_credential_migration(connection: &Connection) -> DbResult<()> {
+  // Rebuild to scrub previously freed SQLite pages from older plaintext
+  // versions, then ensure the old WAL has been checkpointed and truncated.
+  // A failure leaves schema 1, so the next startup retries the cleanup.
+  connection.execute_batch("VACUUM;")?;
+  let busy: i64 = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+  if busy != 0 {
+    return Err("本機憑據遷移時無法清除舊 WAL，請關閉其他執行個體後重試".into());
+  }
+  connection.pragma_update(None, "user_version", PROTECTED_SCHEMA)?;
+  Ok(())
+}
+
 fn cache_start(messages: &[GroupChatMessage], limit: usize) -> usize {
   let mut start = messages.len().saturating_sub(limit);
   if start == 0 {
@@ -116,6 +181,7 @@ impl Writer<'_> {
     let key = (table, owner.to_owned(), id.to_owned());
     let stamp = (position, Sha256::digest(payload.as_bytes()).into());
     if self.old.rows.get(&key) != Some(&stamp) {
+      let payload = encode_payload(table, payload)?;
       if table == "tasks" {
         self.connection.prepare_cached(
           "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
@@ -279,9 +345,13 @@ impl Reader<'_> {
     while let Some(row) = rows.next()? {
       let id = row.get(0)?;
       let position = row.get(1)?;
-      let payload: String = row.get(2)?;
+      let payload = decode_payload(table, row.get(2)?)?;
       self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
-      items.push(serde_json::from_str(&payload)?);
+      if CREDENTIAL_TABLES.contains(&table) {
+        items.push(serde_json::from_str(&payload).map_err(|_| format!("{table} 憑據資料格式無效"))?);
+      } else {
+        items.push(serde_json::from_str(&payload)?);
+      }
     }
     Ok(items)
   }
@@ -333,16 +403,16 @@ impl Reader<'_> {
       return Err("数据库缺少应用配置".into());
     }
     let cloud_account: CloudAccountSession = if state.len() == 3 {
-      serde_json::from_value(state.remove(2))?
+      serde_json::from_value(state.remove(2)).map_err(|_| "本機雲端帳戶資料格式無效")?
     } else {
       CloudAccountSession::default()
     };
-    let (version, last_committed, pending_cleanup) = serde_json::from_value(state.remove(1))?;
+    let (version, last_committed, pending_cleanup) = serde_json::from_value(state.remove(1)).map_err(|_| "本機工作階段資料格式無效")?;
     if version != STORE_VERSION {
       return Err("不支持此账号数据版本".into());
     }
     let mut store = AccountsStoreFile {
-      version, last_committed, pending_cleanup, settings: serde_json::from_value(state.remove(0))?,
+      version, last_committed, pending_cleanup, settings: serde_json::from_value(state.remove(0)).map_err(|_| "本機設定資料格式無效")?,
       accounts: reader.collection("accounts", "")?,
       group_chats: reader.collection("groups", "")?,
       cue_direct_chats: reader.collection("conversations", "")?,
@@ -477,6 +547,8 @@ impl Database {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
     connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
+    #[cfg(windows)]
+    connection.execute_batch("PRAGMA secure_delete=ON;")?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let mut migrated = false;
@@ -504,10 +576,26 @@ impl Database {
         }
         (copy, index)
       }
-      SCHEMA => Reader::load(&transaction, false)?,
+      SCHEMA => {
+        #[cfg(windows)]
+        migrate_credential_rows(&transaction)?;
+        Reader::load(&transaction, false)?
+      }
+      PROTECTED_SCHEMA if cfg!(windows) => Reader::load(&transaction, false)?,
+      PROTECTED_SCHEMA => return Err("此資料庫受 Windows DPAPI 保護，請在原 Windows 使用者下讀取或使用加密同步".into()),
       _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
     };
     transaction.commit()?;
+    #[cfg(windows)]
+    {
+      // A migrated legacy file and any older backup may hold the same API
+      // keys as the database. Preserve them, but protect their exact bytes.
+      credential_protection::protect_existing_file(&legacy)?;
+      credential_protection::protect_existing_file(&backup)?;
+      if version != PROTECTED_SCHEMA {
+        finish_credential_migration(&connection)?;
+      }
+    }
     connection.execute_batch("PRAGMA journal_mode=WAL;")?;
     if migrated {
       if let Err(error) = fs::rename(&legacy, &backup) {
@@ -672,7 +760,9 @@ impl AccountStorage {
             )).unwrap_or(false),
           Err(_) => false,
         };
-        if uninitialized && matches!(directory.join("accounts.json.bak").try_exists(), Ok(false)) {
+        // Never fall back to unprotected legacy storage after a Windows
+        // cryptographic or migration error; keep original files and stop writes.
+        if !cfg!(windows) && uninitialized && matches!(directory.join("accounts.json.bak").try_exists(), Ok(false)) {
           if let Ok(mut store) = read_legacy(legacy) {
             recover_interrupted(&mut store);
             return (
@@ -936,6 +1026,118 @@ mod tests {
     assert!(notice2.is_none());
     assert!(reopened.error().is_none());
     assert_eq!(restored, store);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_migrates_legacy_sqlite_credentials_and_backup() {
+    let dir = TempDir::new("dpapi-db-migration");
+    let db_path = dir.0.join("accounts.db");
+    let legacy = dir.0.join("accounts.json");
+    let backup = dir.0.join("accounts.json.bak");
+    let mut initial = AccountsStoreFile::default();
+    initial.settings.local_gateway.api_key = "test-gateway-key-11".into();
+    initial.settings.webdav.sync_passphrase = "test-sync-secret-22".into();
+    initial.cloud_account.access_token = "test-oauth-token-33".into();
+    initial.external_agents.push(ExternalAgentRecord {
+      id: Uuid::new_v4().to_string(), kind: ExternalAgentKind::OpenaiApi,
+      name: "test".into(), base_url: "https://example.invalid".into(),
+      api_key: "test-provider-key-44".into(), model: "test-model".into(),
+      command: String::new(), args: Vec::new(), workdir: None, created_at_ms: 1,
+      provider_preset: String::new(), supports_vision: false, enable_computer_use: false,
+      host_device_id: None, host_device_name: None, avatar_url: None,
+    });
+    // Build the actual v1 schema and emulate the original plaintext row format
+    // (not the current Writer's DPAPI format). Include a historic backup.
+    {
+      let connection = Connection::open(&db_path).unwrap();
+      create_schema(&connection).unwrap();
+      let writer = Writer {
+        connection: &connection, old: &Index::default(), next: Index::default(),
+        messages: MessageWrites::All,
+      };
+      writer.write(&initial).unwrap();
+      connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=OFF;").unwrap();
+      for &table in CREDENTIAL_TABLES {
+        let mut stmt = connection.prepare(&format!("SELECT owner,id,payload FROM {table}")).unwrap();
+        let rows = stmt.query_map([], |row| Ok((
+          row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+        ))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        drop(stmt);
+        for (owner, id, protected) in rows {
+          let plaintext = String::from_utf8(credential_protection::unprotect_from_disk(protected.as_bytes()).unwrap()).unwrap();
+          connection.execute(&format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+            params![plaintext, owner, id]).unwrap();
+        }
+      }
+    }
+    fs::write(&backup, serde_json::to_vec(&initial).unwrap()).unwrap();
+
+    let (mut storage, mut loaded, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    assert!(storage.error().is_none(), "{:?}", storage.error());
+    assert_eq!(initial, loaded);
+    {
+      let conn = Connection::open(&db_path).unwrap();
+      let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      assert_eq!(version, PROTECTED_SCHEMA);
+      let payload: String = conn.query_row("SELECT payload FROM external_agents", [], |r| r.get(0)).unwrap();
+      assert!(credential_protection::is_protected(payload.as_bytes()));
+    }
+    assert!(credential_protection::is_protected(&fs::read(&backup).unwrap()));
+    assert_eq!(read_legacy(&backup).unwrap(), initial);
+    loaded.external_agents[0].api_key = "test-provider-key-55".into();
+    storage.save(&mut loaded, MessageWrites::All).unwrap();
+    drop(storage);
+
+    for path in [&db_path, &db_path.with_file_name("accounts.db-wal"), &backup] {
+      let Ok(disk) = fs::read(path) else { continue; };
+      for secret in [
+        "test-gateway-key-11", "test-sync-secret-22", "test-oauth-token-33",
+        "test-provider-key-44", "test-provider-key-55",
+      ] {
+        assert!(!disk.windows(secret.len()).any(|part| part == secret.as_bytes()), "plaintext secret remained on disk");
+      }
+    }
+
+    let (storage, restored, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    assert_eq!(restored, loaded);
+    drop(storage);
+
+    // Corrupt ciphertext must cause a storage error, not restore a default
+    // configuration or write a replacement plaintext file.
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute("UPDATE external_agents SET payload=?1", ["MAAM-DPAPI-V1:!broken"]).unwrap();
+    drop(conn);
+    let (mut blocked, mut store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_some());
+    assert!(blocked.error().is_some());
+    assert!(blocked.save(&mut store, MessageWrites::All).is_err());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_invalid_legacy_row_rolls_back_migration() {
+    let dir = TempDir::new("dpapi-rollback");
+    let db_path = dir.0.join("accounts.db");
+    let legacy = dir.0.join("accounts.json");
+    let invalid = r#"{"apiKey":"fictional-before-rollback"}"#;
+    {
+      let conn = Connection::open(&db_path).unwrap();
+      create_schema(&conn).unwrap();
+      Writer { connection: &conn, old: &Index::default(), next: Index::default(),
+        messages: MessageWrites::All }.write(&AccountsStoreFile::default()).unwrap();
+      conn.execute("INSERT INTO external_agents(owner,id,position,payload) VALUES('', 'bad', 0, ?1)", [invalid]).unwrap();
+    }
+    let (storage, _, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_some());
+    assert!(storage.error().is_some());
+    let conn = Connection::open(&db_path).unwrap();
+    let payload: String = conn.query_row("SELECT payload FROM external_agents WHERE id='bad'", [], |r| r.get(0)).unwrap();
+    assert_eq!(payload, invalid);
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(version, SCHEMA);
   }
 
   #[test]

@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   desktop:
+    if: github.repository == 'ldjx7/multi-agent-account-manager'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
@@ -234,6 +235,7 @@ jobs:
           if-no-files-found: error
 
   desktop-community:
+    if: github.repository == 'ldjx7/multi-agent-account-manager'
     name: ${{ matrix.name }} (Community)
     needs: [desktop, ios]
     runs-on: ${{ matrix.runner }}
@@ -391,6 +393,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: github.repository == 'ldjx7/multi-agent-account-manager'
     name: Android
     runs-on: ubuntu-24.04
     timeout-minutes: 70
@@ -648,6 +651,7 @@ jobs:
           if-no-files-found: error
 
   android-community:
+    if: github.repository == 'ldjx7/multi-agent-account-manager'
     name: Android (Community)
     needs: [android]
     runs-on: ubuntu-24.04
@@ -862,6 +866,7 @@ jobs:
           if-no-files-found: error
 
   ios:
+    if: github.repository == 'ldjx7/multi-agent-account-manager'
     name: iOS (Unsigned IPA)
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -962,7 +967,7 @@ jobs:
   publish-pro:
     name: Publish Official Release
     needs: [desktop, android, ios]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    if: github.repository == 'ldjx7/multi-agent-account-manager' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -1166,7 +1171,7 @@ jobs:
   publish-community:
     name: Publish Community Release
     needs: [desktop-community, android-community, publish-pro]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    if: github.repository == 'ldjx7/multi-agent-account-manager' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

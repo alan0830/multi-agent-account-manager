@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "叠号",
-  "version": "0.9.19",
-  "identifier": "com.ldjx.accountmanager",
+  "productName": "MAAM Taiwan",
+  "mainBinaryName": "maam-taiwan",
+  "version": "1.0.0",
+  "identifier": "io.github.alan0830.maam",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -18,7 +19,7 @@
   },
   "bundle": {
     "active": true,
-    "shortDescription": "AI 助手账号切换器",
+    "shortDescription": "AI 多帳號管理工作台（臺灣社群版）",
     "targets": ["dmg", "nsis", "deb", "appimage"],
     "macOS": {
       "minimumSystemVersion": "13.0"
@@ -27,7 +28,9 @@
       "nsis": {
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
-        "template": "nsis/installer.nsi"
+        "template": "nsis/installer.nsi",
+        "languages": ["TradChinese", "English"],
+        "displayLanguageSelector": true
       }
     },
     "android": {

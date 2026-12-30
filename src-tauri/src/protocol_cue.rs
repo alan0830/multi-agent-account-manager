@@ -98,7 +98,7 @@ pub fn extract_cue_callback_credential(
 ) -> Result<CueCallbackCredential, String> {
   let parsed = url::Url::parse(callback_url.trim())
     .map_err(|_| "Cue 回调地址格式无效".to_string())?;
-  if !matches!(parsed.scheme(), "cue" | "cuedev") {
+  if !matches!(parsed.scheme(), "cue" | "cuedev" | "maam-taiwan-cue") {
     return Err("Cue 回调协议不匹配".to_string());
   }
   if let Some(err) = parsed
@@ -207,7 +207,7 @@ pub fn extract_cue_credential_from_input(raw: &str) -> Option<CueCallbackCredent
   if trimmed.is_empty() {
     return None;
   }
-  if trimmed.starts_with("cue://") || trimmed.starts_with("cuedev://") {
+  if trimmed.starts_with("cue://") || trimmed.starts_with("cuedev://") || trimmed.starts_with("maam-taiwan-cue://") {
     return extract_cue_callback_credential(trimmed, None).ok();
   }
   if trimmed.starts_with("intent://") {
@@ -2839,6 +2839,17 @@ mod tests {
       )
       .is_err()
     );
+    assert_eq!(
+      extract_cue_callback_credential(
+        "maam-taiwan-cue://oauth/desktop-callback?token=tok_abc&nonce=n1",
+        Some("n1")
+      ),
+      Ok(CueCallbackCredential::SessionToken("tok_abc".to_string()))
+    );
+    assert!(extract_cue_callback_credential(
+      "maam-taiwan-cue://oauth/desktop-callback?login_code=code_123&nonce=wrong",
+      Some("n1")
+    ).is_err());
     assert_eq!(
       extract_cue_callback_credential(
         "cue://oauth/desktop-callback#cue_session_id=frag_tok",

@@ -10,13 +10,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 #[cfg(desktop)]
 use tauri::Emitter;
-use url::Url;
 
 const FRONTEND_SIGN_PREFIX: &str = "DHFND1";
-const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
-  Some(v) => v,
-  None => "",
-};
 const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") {
   Some(v) => v,
   None => "",
@@ -85,18 +80,10 @@ struct FrontendLatestResp {
   raw_payload: String,
 }
 
+// This independently released fork does not use the upstream private frontend
+// hot-update channel. New frontend code arrives only in a verified installer.
 fn server_base_url() -> Option<String> {
-  let clean = RAW_SERVER_URL.trim().trim_end_matches('/');
-  let parsed = Url::parse(clean).ok()?;
-  let is_loopback = parsed.scheme() == "http"
-    && parsed
-      .host_str()
-      .is_some_and(|h| h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost"));
-  if parsed.scheme() == "https" || is_loopback {
-    Some(clean.to_string())
-  } else {
-    None
-  }
+  None
 }
 
 fn parse_verifying_key() -> Option<VerifyingKey> {

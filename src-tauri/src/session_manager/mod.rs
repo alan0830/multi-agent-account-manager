@@ -39,7 +39,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "MAAM Taiwan";
 const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
@@ -1168,6 +1168,7 @@ pub struct SessionManager {
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
   ui_english: AtomicBool,
+  ui_traditional: AtomicBool,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
@@ -1354,6 +1355,13 @@ impl SessionManager {
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
       ui_english: AtomicBool::new(initial_english),
+      ui_traditional: AtomicBool::new(!initial_english && ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter().find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
+        .is_some_and(|value| {
+          let tag = value.to_ascii_lowercase().replace('_', "-");
+          tag.starts_with("zh-") && !tag.contains("-hans")
+            && ["-hant", "-tw", "-hk", "-mo"].iter().any(|part| tag.contains(*part))
+        })),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
@@ -2370,8 +2378,9 @@ impl SessionManager {
     self.main_window_focused.store(focused, Ordering::SeqCst);
   }
 
-  pub fn set_ui_language(&self, english: bool) {
+  pub fn set_ui_language(&self, english: bool, traditional: bool) {
     self.ui_english.store(english, Ordering::Relaxed);
+    self.ui_traditional.store(!english && traditional, Ordering::Relaxed);
     crate::welfare::set_ui_language(english);
   }
 
@@ -2379,8 +2388,37 @@ impl SessionManager {
     self.ui_english.load(Ordering::Relaxed)
   }
 
+  #[cfg_attr(not(desktop), allow(dead_code))]
+  pub fn is_ui_traditional(&self) -> bool {
+    self.ui_traditional.load(Ordering::Relaxed)
+  }
+
   fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
-    if self.ui_english.load(Ordering::Relaxed) { english } else { chinese }
+    if self.is_ui_english() { return english; }
+    if !self.is_ui_traditional() { return chinese; }
+    match chinese {
+      "网页会话收到新回复" => "網頁工作階段收到新回覆",
+      "登录态已失效，请在看板中重新登录或切换其他可用账号" => "登入狀態已失效，請在管理頁重新登入或切換其他可用帳號",
+      "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号" => "目前帳號額度已用盡，建議在管理頁切換至其他可用帳號",
+      "Cookie 已过期，请及时刷新或重新登录" => "Cookie 已過期，請重新整理或重新登入",
+      "Cookie 将在 24 小时内过期，建议提前续签" => "Cookie 將在 24 小時內過期，建議提前更新",
+      "请至少开启「系统弹窗通知」或「提示音」中的一项" => "請至少啟用「系統通知」或「提示音」其中一項",
+      "叠号 · 通知测试" => "MAAM Taiwan · 通知測試",
+      "AI 回复通知已启用" => "AI 回覆通知已啟用",
+      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知" => "尚未授予系統通知權限，請在系統設定中允許 MAAM Taiwan 傳送通知",
+      "发送测试通知失败" => "傳送測試通知失敗",
+      "通知任务异常" => "通知工作異常",
+      "需要授权或输入确认信息以继续" => "需要授權或輸入確認資訊才能繼續",
+      "（待确认）" => "（待確認）",
+      _ => chinese,
+    }
+  }
+
+  fn localized_notification_preview(&self, content: &str, has_media: bool) -> String {
+    if self.is_ui_traditional() && content.trim().is_empty() {
+      return (if has_media { "[收到圖片／附件回覆]" } else { "收到新回覆" }).to_string();
+    }
+    Self::format_notification_preview(content, has_media, self.is_ui_english())
   }
 
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -2707,11 +2745,11 @@ impl SessionManager {
         "Enable system notifications or a notification sound.",
       ).to_string());
     }
-    let title = self.notification_text("叠号 · 通知测试", "叠号 · Test notification");
+    let title = self.notification_text("叠号 · 通知测试", "MAAM Taiwan · Test notification");
     let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
     let permission_error = self.notification_text(
       "系统通知权限未授予，请在系统设置中允许「叠号」发送通知",
-      "Allow notifications for 叠号 in your system settings.",
+      "Allow notifications for MAAM Taiwan in your system settings.",
     );
     let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification");
     let task_error = self.notification_text("通知任务异常", "Notification task failed");
@@ -4902,8 +4940,10 @@ impl SessionManager {
     let Some(official_url) = crate::self_hosted_sync::official_server_url() else {
       return;
     };
-    let locale = if self.ui_english.load(Ordering::Relaxed) {
+    let locale = if self.is_ui_english() {
       "en"
+    } else if self.is_ui_traditional() {
+      "zh-TW"
     } else {
       "zh-CN"
     };

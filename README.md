@@ -1,10 +1,12 @@
 # 叠号（Multi-Agent Account Manager）
 
+> **Alan 的臺灣獨立社群版（MAAM Taiwan）**：Windows x64 建置、版本管理、更新及安裝隔離請見 [臺灣社群版發行指南](docs/alan-community-release.md)。以下內容為上游專案介紹與歸屬資訊，原作者的安裝檔及 Releases 不適用於本 fork。
+
 **简体中文** | [English](README.en.md)
 
 [![Website](https://img.shields.io/badge/Website-diehao.ldjx7.qzz.io-1556e8?style=flat-square)](https://diehao.ldjx7.qzz.io)
 [![Guide](https://img.shields.io/badge/Guide-图文教程-0ea5e9?style=flat-square)](https://diehao.ldjx7.qzz.io/guide)
-[![Release](https://img.shields.io/github/v/release/ldjx7/multi-agent-account-manager?style=flat-square&label=Release)](https://github.com/ldjx7/multi-agent-account-manager/releases)
+[![Fork release](https://img.shields.io/github/v/release/alan0830/multi-agent-account-manager?style=flat-square&label=MAAM%20Taiwan)](https://github.com/alan0830/multi-agent-account-manager/releases)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-2ea44f?style=flat-square)](#下载与安装)
 [![X](https://img.shields.io/badge/X-@ldjx__7-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/ldjx_7)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -79,7 +81,7 @@
 
 ## 3 分钟快速开始
 
-1. **装好打开**：从 [Releases](https://github.com/ldjx7/multi-agent-account-manager/releases) 下载对应安装包。macOS 若提示“已损坏”，拖进「应用程序」后执行 `xattr -rd com.apple.quarantine /Applications/叠号.app`；Windows 弹窗点「更多信息 → 仍要运行」。
+1. **安裝並開啟**：本 fork 的 Windows x64 安裝檔請從 [自己的 Releases](https://github.com/alan0830/multi-agent-account-manager/releases) 或 [Actions](https://github.com/alan0830/multi-agent-account-manager/actions) 取得，先查閱 [臺灣社群版發行指南](docs/alan-community-release.md) 及驗證 SHA-256。
 2. **添加第一个号**：左侧选平台 → 点右上角 **「+ 新增」** 登录。若 Google 登录被拦，在 Chrome 登录好后导出 Cookie 粘贴导入即可。
 3. **按需再开进阶**：号多怕串 IP → 用内置 **代理池**；想在手机上用 → **扫码同步**；想让几个 AI 一起干活 → **拉群**。
 
@@ -127,7 +129,9 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/releases) 下载（覆盖安装保留所有账号）：
+MAAM Taiwan 的 Windows x64 安裝檔為 `maam-taiwan-community-windows-x64-setup.exe`，請使用 [自己的 GitHub Releases](https://github.com/alan0830/multi-agent-account-manager/releases)。尚未發行時，依 [發行指南](docs/alan-community-release.md) 自行建置，請勿安裝上游版本替代。
+
+以下是原作者專案（上游）的安裝檔資訊，**並非本 fork 的安裝檔**：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |

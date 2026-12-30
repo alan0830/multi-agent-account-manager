@@ -1721,9 +1721,7 @@ impl SessionManager {
         && msg.role == "assistant"
         && has_content
       {
-        let preview = Self::format_notification_preview(
-          &msg.content, !msg.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
-        );
+        let preview = self.localized_notification_preview(&msg.content, !msg.media.is_empty());
         Some((format!("{provider_label} · {display_alias}"), preview))
       } else {
         None

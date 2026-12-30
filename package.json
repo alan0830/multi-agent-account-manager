@@ -1,13 +1,15 @@
 {
   "name": "multi-agent-account-manager",
   "private": true,
-  "version": "0.9.19",
-  "homepage": "https://diehao.ldjx7.qzz.io",
+  "version": "1.0.0",
+  "homepage": "https://github.com/alan0830/multi-agent-account-manager",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "version:fork": "node scripts/set-fork-version.mjs",
+    "version:check": "node scripts/set-fork-version.mjs --check",
     "tauri": "tauri",
     "pro:apply": "node scripts/tauri-pro.mjs apply",
     "pro:clean": "node scripts/tauri-pro.mjs clean",

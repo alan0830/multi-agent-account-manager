@@ -1,0 +1,143 @@
+name: MAAM Taiwan Windows Community
+
+on:
+  push:
+    branches: ["alan/community-v1"]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a new stable GitHub Release (default: build artifact only)"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maam-taiwan-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.repository == 'alan0830/multi-agent-account-manager'
+    name: Build Windows x64 EXE
+    runs-on: windows-2025
+    timeout-minutes: 80
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      DIEHAO_EDITION: community
+      DIEHAO_SERVER_URL: ""
+      DIEHAO_PRO_PUBLIC_KEY_B64: ""
+      MAAM_RELAY_URL: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - name: Verify version consistency
+        id: version
+        shell: pwsh
+        run: |
+          $version = node scripts/set-fork-version.mjs --check
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Version validation failed" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - name: Test version, release manifest and localization
+        run: node --test scripts/test-fork-release.mjs scripts/test-i18n.mjs
+      - name: Fetch sing-box v1.12.24 sidecar
+        run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
+      - name: Validate frontend build
+        run: npm run build
+      - name: Test updater policy
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc updater::tests
+      - name: Test Cue callback parser
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc protocol_cue::tests
+      - name: Test Windows credential protection
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc windows_dpapi
+      - name: Build pure open-source NSIS package
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
+      - name: Prepare installer, digest and update manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter "*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer; found $($installers.Count)" }
+          node scripts/prepare-fork-release.mjs $env:VERSION $installers[0].FullName release-assets
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare release assets" }
+          Copy-Item LICENSE release-assets/LICENSE-Apache-2.0.txt
+          Copy-Item docs/alan-community-release.md release-assets/RELEASE-AND-LICENSE-NOTES.md
+          Invoke-WebRequest "https://raw.githubusercontent.com/SagerNet/sing-box/v1.12.24/LICENSE" -OutFile release-assets/LICENSE-sing-box-GPL-3.0.txt
+          $licenseHash = (Get-FileHash release-assets/LICENSE-sing-box-GPL-3.0.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($licenseHash -ne '650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c') { throw "sing-box license checksum mismatch" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: maam-taiwan-windows-x64-${{ steps.version.outputs.version }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    # Never write a release during a branch push, and do not publish an unmerged branch.
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    needs: windows
+    name: Publish verified Community Release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: maam-taiwan-windows-x64-${{ needs.windows.outputs.version }}
+          path: release-assets
+      - name: Validate manifest and installer before publishing
+        shell: bash
+        env:
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c SHA256SUMS-community.txt
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          filename = "maam-taiwan-community-windows-x64-setup.exe"
+          asset = Path(filename)
+          data = json.loads(Path("latest-community.json").read_text())
+          assert data["edition"] == "community" and data["version"] == version
+          assert set(data["platforms"]) == {"windows"}
+          meta = data["platforms"]["windows"]
+          assert meta["filename"] == filename and meta["size"] == asset.stat().st_size
+          assert meta["sha256"] == hashlib.file_digest(asset.open("rb"), "sha256").hexdigest()
+          assert meta["url"] == f"https://github.com/alan0830/multi-agent-account-manager/releases/download/v{version}-community/{filename}"
+          PY
+      - name: Publish a new release without replacing an existing tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}-community"
+          # Creating the ref is atomic and fails if the tag already exists; never
+          # overwrite an old tag or publish an installer for the wrong commit.
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$COMMIT"
+          gh release create "$tag" release-assets/* \
+            --verify-tag \
+            --title "MAAM Taiwan $VERSION (Community)" \
+            --notes "Windows x64 community edition. SHA-256 and component licenses are attached. sing-box v1.12.24 source: https://github.com/SagerNet/sing-box/tree/v1.12.24" \
+            --latest

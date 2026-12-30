@@ -374,7 +374,7 @@ impl SessionManager {
     let Ok(url) = Url::parse(callback_url.trim()) else {
       return;
     };
-    if !matches!(url.scheme(), "cue" | "cuedev") {
+    if !matches!(url.scheme(), "maam-taiwan-cue" | "cue" | "cuedev") {
       return;
     }
     let nonce = url
@@ -904,7 +904,7 @@ impl SessionManager {
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux", target_os = "ios", target_os = "android"))]
     let auth_url = {
-      let scheme = if cfg!(desktop) { "cuedev" } else { "cue" };
+      let scheme = if cfg!(desktop) { "maam-taiwan-cue" } else { "cue" };
       format!(
         "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&nonce={nonce}&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3D{scheme}%26nonce%3D{nonce}"
       )
@@ -1001,7 +1001,7 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let trimmed = raw_input.trim();
-    if trimmed.starts_with("cue://") || trimmed.starts_with("cuedev://") {
+    if trimmed.starts_with("cue://") || trimmed.starts_with("cuedev://") || trimmed.starts_with("maam-taiwan-cue://") {
       let tok = self.resolve_cue_callback_token(&uuid, trimmed, None).await?;
       return self.apply_cue_token_and_verify(app, &uuid, &tok).await;
     }
@@ -1298,9 +1298,7 @@ impl SessionManager {
                 .map(|u| u.created_at_ms)
                 .unwrap_or(0);
               if m.created_at_ms == 0 || m.created_at_ms + 5_000 >= prev_user_ts {
-                let preview = Self::format_notification_preview(
-                  &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
-                );
+                let preview = self.localized_notification_preview(&clean_text, !media.is_empty());
                 if !clean_text.is_empty() || !media.is_empty() {
                   notify_msg = Some((format!("Cue · {alias}"), preview));
                 }
@@ -1321,9 +1319,7 @@ impl SessionManager {
             && m.role == "assistant"
             && (!clean_text.is_empty() || !media.is_empty())
           {
-            let preview = Self::format_notification_preview(
-              &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
-            );
+            let preview = self.localized_notification_preview(&clean_text, !media.is_empty());
             notify_msg = Some((format!("Cue · {alias}"), preview));
           }
 

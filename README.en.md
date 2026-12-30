@@ -1,10 +1,12 @@
 # Multi-Agent Account Manager (Diehao)
 
+> **MAAM Taiwan is Alan’s independent community fork.** See the [Windows community release guide](docs/alan-community-release.md) for this fork’s build, update channel and identity; upstream installation links below refer to the original project.
+
 [简体中文](README.md) | **English**
 
 [![Website](https://img.shields.io/badge/Website-diehao.ldjx7.qzz.io-1556e8?style=flat-square)](https://diehao.ldjx7.qzz.io)
 [![Guide](https://img.shields.io/badge/Guide-Visual%20Handbook-0ea5e9?style=flat-square)](https://diehao.ldjx7.qzz.io/guide)
-[![Release](https://img.shields.io/github/v/release/ldjx7/multi-agent-account-manager?style=flat-square&label=Release)](https://github.com/ldjx7/multi-agent-account-manager/releases)
+[![Fork release](https://img.shields.io/github/v/release/alan0830/multi-agent-account-manager?style=flat-square&label=MAAM%20Taiwan)](https://github.com/alan0830/multi-agent-account-manager/releases)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-2ea44f?style=flat-square)](#download--installation)
 [![X](https://img.shields.io/badge/X-@ldjx__7-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/ldjx_7)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -79,7 +81,7 @@ If Diehao saves you time, feel free to sponsor a few AI tokens ☕ (free & open 
 
 ## 3-Minute Quick Start
 
-1. **Install & launch**: Download from [Releases](https://github.com/ldjx7/multi-agent-account-manager/releases). On macOS, drag to `/Applications` and run `xattr -rd com.apple.quarantine /Applications/叠号.app` if blocked; on Windows, click **More info → Run anyway**.
+1. **Install & launch**: Get this fork’s Windows x64 installer from [Alan’s Releases](https://github.com/alan0830/multi-agent-account-manager/releases) or [Actions](https://github.com/alan0830/multi-agent-account-manager/actions), following the [release guide](docs/alan-community-release.md) and SHA-256 verification.
 2. **Add your first account**: Pick a platform on the left → click **+ Add** to sign in. If Google sign-in is blocked, export cookies from Chrome and paste them in.
 3. **Explore as needed**: Use **Proxy Pool** for separate exit IPs, **QR Sync** for mobile, or **Group Chat** to coordinate multiple AIs.
 
@@ -127,7 +129,9 @@ If Diehao saves you time, feel free to sponsor a few AI tokens ☕ (free & open 
 
 ## Download & Installation
 
-Download from [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/releases) (in-place upgrades keep all accounts):
+Get `maam-taiwan-community-windows-x64-setup.exe` from [Alan’s GitHub Releases](https://github.com/alan0830/multi-agent-account-manager/releases). If not published yet, build it using the [release guide](docs/alan-community-release.md); do not install upstream in its place.
+
+For attribution and reference only, the following are **original project installers**, not MAAM Taiwan builds:
 
 | Platform | File | Notes |
 | --- | --- | --- |

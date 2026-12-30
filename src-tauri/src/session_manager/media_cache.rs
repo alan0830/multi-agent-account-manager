@@ -2062,11 +2062,7 @@ impl SessionManager {
                   updated_action_msgs.push((msg_id.clone(), clean_text.clone()));
                 }
                 if notify_info.is_none() {
-                  let preview = Self::format_notification_preview(
-                    &clean_text,
-                    has_media_only,
-                    mgr.ui_english.load(Ordering::Relaxed),
-                  );
+                  let preview = mgr.localized_notification_preview(&clean_text, has_media_only);
                   notify_info = Some((format!("Dot · {alias}"), preview));
                 }
                 push_events.push((

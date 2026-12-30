@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
-    <title>叠号</title>
+    <title>MAAM Taiwan</title>
     <style>
       html, body {
         margin: 0;
@@ -70,19 +70,28 @@
     <div id="app">
       <div id="maam-boot-shell" class="maam-boot-shell">
         <div class="maam-boot-spinner" aria-hidden="true"></div>
-        <div style="font-size:13px;opacity:0.75;">正在加载叠号… / Loading…</div>
+        <div id="maam-boot-loading" style="font-size:13px;opacity:0.75;">Loading MAAM Taiwan…</div>
       </div>
     </div>
     <script>
       (function () {
         window.__maamAppMounted = false;
+        var lang = navigator.language || (navigator.languages && navigator.languages[0]) || "";
+        try { lang = localStorage.getItem("maam_language") || lang; } catch (_) {}
+        lang = lang.trim().replace(/_/g, "-").split(".")[0].split("@")[0];
+        var chinese = /^zh(?:-|$)/i.test(lang);
+        var taiwan = chinese && !/(?:^|-)Hans(?:-|$)/i.test(lang) && /(?:^|-)(?:Hant|TW|HK|MO)(?:-|$)/i.test(lang);
+        document.documentElement.lang = taiwan ? "zh-TW" : chinese ? "zh-CN" : "en";
+        function bootText(en, cn, tw) { return taiwan ? tw : chinese ? cn : en; }
+        var loadingLabel = document.getElementById("maam-boot-loading");
+        if (loadingLabel) loadingLabel.textContent = bootText("Loading MAAM Taiwan…", "正在加载 MAAM Taiwan…", "正在載入 MAAM Taiwan…");
         var bootErrors = [];
         function showFallback(reason) {
           if (window.__maamAppMounted) return;
           var shell = document.getElementById("maam-boot-shell");
           if (!shell) return;
           var ua = (navigator && navigator.userAgent) ? navigator.userAgent : "";
-          var msg = [reason || "首屏初始化超时", bootErrors.join("\n"), ua ? ("UA: " + ua) : ""]
+          var msg = [reason || bootText("Startup timed out", "首屏初始化超时", "初始畫面載入逾時"), bootErrors.join("\n"), ua ? ("UA: " + ua) : ""]
             .filter(Boolean)
             .join("\n\n");
           shell.innerHTML = "";
@@ -91,7 +100,7 @@
           var title = document.createElement("div");
           title.style.fontWeight = "700";
           title.style.marginBottom = "8px";
-          title.textContent = "页面加载受阻 / Page Failed to Render";
+          title.textContent = bootText("Page failed to render", "页面加载受阻", "畫面載入失敗");
           var pre = document.createElement("pre");
           pre.style.margin = "0";
           pre.style.whiteSpace = "pre-wrap";
@@ -101,7 +110,7 @@
           var btn = document.createElement("button");
           btn.type = "button";
           btn.className = "maam-boot-btn";
-          btn.textContent = "重新加载 / Reload";
+          btn.textContent = bootText("Reload", "重新加载", "重新載入");
           btn.onclick = function () { location.reload(); };
           box.appendChild(title);
           box.appendChild(pre);
@@ -112,7 +121,7 @@
           if (window.__maamAppMounted) return;
           var text = (ev && ev.message) ? ev.message : "Script error";
           bootErrors.push(text);
-          showFallback("脚本启动异常");
+          showFallback(bootText("Script failed to start", "脚本启动异常", "指令稿啟動失敗"));
         });
         window.addEventListener("unhandledrejection", function (ev) {
           if (window.__maamAppMounted) return;
@@ -120,7 +129,7 @@
           bootErrors.push(r && r.message ? r.message : String(r || "Promise rejected"));
         });
         window.setTimeout(function () {
-          showFallback("首屏初始化超过 12 秒，系统 WebView 可能被省电策略挂起或版本过旧。");
+          showFallback(bootText("Startup exceeded 12 seconds; the system WebView may be suspended or outdated.", "首屏初始化超过 12 秒，系统 WebView 可能被省电策略挂起或版本过旧。", "初始畫面載入超過 12 秒，系統 WebView 可能因省電策略暫停，或版本過舊。"));
         }, 12000);
       })();
     </script>

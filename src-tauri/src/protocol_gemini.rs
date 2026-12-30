@@ -166,8 +166,15 @@ fn psid_hash(cookie_header: &str) -> Option<String> {
 
 fn load_persisted_rotated_1psidts(profile_dir: &Path, cookie_header: &str) -> Option<String> {
   let expected_hash = psid_hash(cookie_header)?;
-  let raw = std::fs::read_to_string(profile_dir.join(GEMINI_ROTATED_COOKIE_FILE)).ok()?;
-  let parsed: PersistedGeminiRotatedCookie = serde_json::from_str(&raw).ok()?;
+  let parsed = match crate::storage::credential_protection::read_json::<PersistedGeminiRotatedCookie>(
+    &profile_dir.join(GEMINI_ROTATED_COOKIE_FILE)
+  ) {
+    Ok(parsed) => parsed?,
+    Err(error) => {
+      eprintln!("[gemini] 無法讀取本機 Cookie 快取：{error}");
+      return None;
+    }
+  };
   if parsed.psid_hash != expected_hash || parsed.secure_1psidts.trim().is_empty() {
     return None;
   }
@@ -194,18 +201,9 @@ fn save_persisted_rotated_1psidts(
     secure_1psidts: clean_ts.to_string(),
     updated_at_ms: now_ms_u64(),
   };
-  let Ok(serialized) = serde_json::to_string_pretty(&payload) else {
-    return;
-  };
   let final_path = profile_dir.join(GEMINI_ROTATED_COOKIE_FILE);
-  let tmp_path = profile_dir.join(format!("{GEMINI_ROTATED_COOKIE_FILE}.tmp"));
-  if std::fs::write(&tmp_path, serialized.as_bytes()).is_ok() {
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
-    }
-    let _ = std::fs::rename(&tmp_path, &final_path);
+  if let Err(error) = crate::storage::credential_protection::write_json(&final_path, &payload) {
+    eprintln!("[gemini] 無法儲存本機 Cookie 快取：{error}");
   }
 }
 
@@ -286,7 +284,7 @@ pub fn save_persisted_auth_user_for_psid(
 pub fn clear_persisted_state(profile_dir: &Path, account_uuid: &str) {
   invalidate_account_caches(account_uuid);
   reset_keepalive_backoff(account_uuid);
-  let _ = std::fs::remove_file(profile_dir.join(GEMINI_ROTATED_COOKIE_FILE));
+  let _ = crate::storage::credential_protection::remove_file(&profile_dir.join(GEMINI_ROTATED_COOKIE_FILE));
 }
 
 pub fn effective_cookie_header(profile_dir: &Path, raw_cookie: &str) -> String {

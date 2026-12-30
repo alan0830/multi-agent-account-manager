@@ -2291,7 +2291,7 @@ impl SessionManager {
         }
         return false;
       }
-      if key_for_nav.provider_id.is_cue() && matches!(url.scheme(), "cuedev" | "cue") {
+      if key_for_nav.provider_id.is_cue() && matches!(url.scheme(), "cuedev" | "cue" | "maam-taiwan-cue") {
         let mgr_cb = Arc::clone(&mgr_for_nav);
         let app_cb = app_for_nav.clone();
         let cb_url = url.to_string();
@@ -2343,7 +2343,7 @@ impl SessionManager {
       {
         return tauri::webview::NewWindowResponse::Deny;
       }
-      if key_for_popup.provider_id.is_cue() && matches!(url.scheme(), "cuedev" | "cue") {
+      if key_for_popup.provider_id.is_cue() && matches!(url.scheme(), "cuedev" | "cue" | "maam-taiwan-cue") {
         let mgr_cb = Arc::clone(&mgr_for_popup);
         let app_cb = app_for_popup.clone();
         let cb_url = url.to_string();
@@ -2495,7 +2495,7 @@ impl SessionManager {
           }
           return false;
         }
-        if key_popup_nav.provider_id.is_cue() && matches!(nav_url.scheme(), "cuedev" | "cue") {
+        if key_popup_nav.provider_id.is_cue() && matches!(nav_url.scheme(), "cuedev" | "cue" | "maam-taiwan-cue") {
           if let Some(pw) = app_popup_nav.get_webview_window(&popup_label_for_close) {
             #[cfg(target_os = "macos")]
             platform::detach_macos_popup_navigation_delegate(&pw);
@@ -4538,7 +4538,7 @@ impl SessionManager {
         } else {
           #[cfg(target_os = "android")]
           if let Ok(parsed) = Url::parse(&trimmed) {
-            if matches!(parsed.scheme(), "cue" | "cuedev") {
+            if matches!(parsed.scheme(), "cue" | "cuedev" | "maam-taiwan-cue") {
               let mgr_cue = Arc::clone(self);
               let app_cue = app.clone();
               tauri::async_runtime::spawn(async move {

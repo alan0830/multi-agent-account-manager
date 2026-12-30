@@ -1266,7 +1266,7 @@ pub async fn download_dot_media_bytes_result(
       if let Some(creds) = load_oauth_credentials(profile_dir) {
         if let Some(ref rt) = creds.refresh_token {
           if let Ok(refreshed) = refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
-            let _ = save_oauth_credentials(profile_dir, &refreshed);
+            save_oauth_credentials(profile_dir, &refreshed)?;
             return download_dot_bytes_with_session(
               &client,
               &refreshed.to_session_info(),
@@ -2620,14 +2620,22 @@ pub fn has_oauth_credentials(profile_dir: &Path) -> bool {
   load_oauth_credentials(profile_dir).is_some()
 }
 
+fn try_load_oauth_credentials(profile_dir: &Path) -> Result<Option<DotOAuthCredentials>, String> {
+  let parsed = crate::storage::credential_protection::read_json::<DotOAuthCredentials>(
+    &oauth_credentials_path(profile_dir)
+  )?;
+  Ok(parsed.filter(|creds| !creds.access_token.trim().is_empty()))
+}
+
 pub fn load_oauth_credentials(profile_dir: &Path) -> Option<DotOAuthCredentials> {
-  let path = oauth_credentials_path(profile_dir);
-  let bytes = fs::read(path).ok()?;
-  let creds = serde_json::from_slice::<DotOAuthCredentials>(&bytes).ok()?;
-  if creds.access_token.trim().is_empty() {
-    None
-  } else {
-    Some(creds)
+  match try_load_oauth_credentials(profile_dir) {
+    Ok(parsed) => parsed,
+    Err(error) => {
+      // The older Option interface is used for UI availability checks and
+      // export filters. The request path below exposes the actual error.
+      eprintln!("[dot] 無法讀取本機 OAuth 憑據：{error}");
+      None
+    }
   }
 }
 
@@ -2636,23 +2644,13 @@ pub fn save_oauth_credentials(
   creds: &DotOAuthCredentials,
 ) -> Result<(), String> {
   fs::create_dir_all(profile_dir).map_err(|e| format!("创建 Dot 凭据目录失败: {e}"))?;
-  let path = oauth_credentials_path(profile_dir);
-  let tmp = profile_dir.join(format!("dot_oauth.{}.tmp", Uuid::new_v4().simple()));
-  let json = serde_json::to_vec_pretty(creds).map_err(|e| format!("序列化 Dot 凭据失败: {e}"))?;
-  fs::write(&tmp, &json).map_err(|e| format!("写入 Dot 凭据失败: {e}"))?;
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-  }
-  fs::rename(&tmp, &path).map_err(|e| {
-    let _ = fs::remove_file(&tmp);
-    format!("保存 Dot 凭据失败: {e}")
-  })
+  crate::storage::credential_protection::write_json(&oauth_credentials_path(profile_dir), creds)
 }
 
 pub fn clear_oauth_credentials(profile_dir: &Path) {
-  let _ = fs::remove_file(oauth_credentials_path(profile_dir));
+  if let Err(error) = crate::storage::credential_protection::remove_file(&oauth_credentials_path(profile_dir)) {
+    eprintln!("[dot] 無法刪除本機 OAuth 憑據：{error}");
+  }
 }
 
 pub fn generate_pkce_pair() -> (String, String) {
@@ -2869,7 +2867,11 @@ pub async fn resolve_session_info(
   proxy_url: Option<&Url>,
   cookie_header: &str,
 ) -> ProtocolOutcome<DotSessionInfo> {
-  if let Some(creds) = load_oauth_credentials(profile_dir) {
+  let parsed = match try_load_oauth_credentials(profile_dir) {
+    Ok(parsed) => parsed,
+    Err(error) => return ProtocolOutcome::NeedsAuth(format!("無法解鎖本機 OAuth 憑據：{error}")),
+  };
+  if let Some(creds) = parsed {
     let needs_refresh = creds
       .expires_at_ms
       .map(|exp| exp <= now_ms().saturating_add(300_000))
@@ -2878,7 +2880,9 @@ pub async fn resolve_session_info(
       if let Some(ref rt) = creds.refresh_token {
         match refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
           Ok(refreshed) => {
-            let _ = save_oauth_credentials(profile_dir, &refreshed);
+            if let Err(error) = save_oauth_credentials(profile_dir, &refreshed) {
+              return ProtocolOutcome::NeedsAuth(error);
+            }
             return ProtocolOutcome::Ok(refreshed.to_session_info());
           }
           Err(err) => {
@@ -4388,7 +4392,9 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
     if let Some(creds) = load_oauth_credentials(profile_dir) {
       if let Some(ref rt) = creds.refresh_token {
         if let Ok(refreshed) = refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
-          let _ = save_oauth_credentials(profile_dir, &refreshed);
+          if let Err(error) = save_oauth_credentials(profile_dir, &refreshed) {
+            return ProtocolOutcome::NeedsAuth(error);
+          }
           return send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
@@ -4465,7 +4471,9 @@ pub async fn send_and_stream_reply_for_studio(
     if let Some(creds) = load_oauth_credentials(profile_dir) {
       if let Some(ref rt) = creds.refresh_token {
         if let Ok(refreshed) = refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
-          let _ = save_oauth_credentials(profile_dir, &refreshed);
+          if let Err(error) = save_oauth_credentials(profile_dir, &refreshed) {
+            return ProtocolOutcome::NeedsAuth(error);
+          }
           outcome = send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
@@ -4566,6 +4574,34 @@ pub async fn send_and_stream_reply(
 
 #[cfg(test)]
 mod tests {
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_dot_oauth_migration_refresh_and_logout() {
+    let profile = std::env::temp_dir().join(format!("maam-dot-dpapi-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&profile).unwrap();
+    let path = super::oauth_credentials_path(&profile);
+    let initial = super::credentials_from_tokens(
+      "mock-access-token-a".into(), Some("mock-refresh-token-b".into()), None, None,
+    );
+    std::fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
+    let loaded = super::try_load_oauth_credentials(&profile).unwrap().unwrap();
+    assert_eq!(loaded.access_token, initial.access_token);
+    assert_eq!(loaded.refresh_token, initial.refresh_token);
+    let disk = std::fs::read(&path).unwrap();
+    assert!(crate::storage::credential_protection::is_protected(&disk));
+    assert!(!disk.windows(b"mock-refresh-token-b".len()).any(|p| p == b"mock-refresh-token-b"));
+    let renewed = super::credentials_from_tokens(
+      "mock-access-token-c".into(), Some("mock-refresh-token-d".into()), None, None,
+    );
+    super::save_oauth_credentials(&profile, &renewed).unwrap();
+    assert_eq!(super::try_load_oauth_credentials(&profile).unwrap().unwrap().access_token,
+      renewed.access_token);
+    super::clear_oauth_credentials(&profile);
+    assert!(!path.exists());
+    assert!(super::try_load_oauth_credentials(&profile).unwrap().is_none());
+    std::fs::remove_dir_all(profile).unwrap();
+  }
+
   use super::*;
 
   #[test]

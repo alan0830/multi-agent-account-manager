@@ -1426,14 +1426,17 @@ async fn set_app_language(
     return Err("Only the account manager can change the app language".to_string());
   }
   let english = !welfare::is_chinese_locale_tag(&language);
-  app.state::<Arc<SessionManager>>().set_ui_language(english);
+  let traditional = language.eq_ignore_ascii_case("zh-TW");
+  app.state::<Arc<SessionManager>>().set_ui_language(english, traditional);
 
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit Diehao", "Diehao · AI Account Manager")
+      ("Show / Hide Window", "Quit MAAM Taiwan", "MAAM Taiwan · AI Account Manager")
+    } else if traditional {
+      ("顯示／隱藏視窗", "結束 MAAM Taiwan", "MAAM Taiwan · AI 助理帳號管理器")
     } else {
-      ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器")
+      ("显示 / 隐藏窗口", "退出 MAAM Taiwan", "MAAM Taiwan · AI 助手账号切换器")
     };
     let items = app.state::<TrayItems>();
     items.toggle.set_text(toggle).map_err(|err| err.to_string())?;
@@ -4001,24 +4004,24 @@ fn resolve_default_app_data_dir() -> Option<std::path::PathBuf> {
       std::path::PathBuf::from(home)
         .join("Library")
         .join("Application Support")
-        .join("com.ldjx.accountmanager")
+        .join("io.github.alan0830.maam")
     });
   }
   #[cfg(windows)]
   {
     return std::env::var_os("APPDATA")
-      .map(|appdata| std::path::PathBuf::from(appdata).join("com.ldjx.accountmanager"));
+      .map(|appdata| std::path::PathBuf::from(appdata).join("io.github.alan0830.maam"));
   }
   #[cfg(all(not(target_os = "macos"), not(windows)))]
   {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-      return Some(std::path::PathBuf::from(xdg).join("com.ldjx.accountmanager"));
+      return Some(std::path::PathBuf::from(xdg).join("io.github.alan0830.maam"));
     }
     std::env::var_os("HOME").map(|home| {
       std::path::PathBuf::from(home)
         .join(".local")
         .join("share")
-        .join("com.ldjx.accountmanager")
+        .join("io.github.alan0830.maam")
     })
   }
 }
@@ -4035,11 +4038,11 @@ where
     if s == "--cue-callback" {
       if let Some(next) = iter.next() {
         let val = next.as_ref().trim();
-        if !val.is_empty() {
+        if val.starts_with("maam-taiwan-cue://") {
           return Some(val.to_string());
         }
       }
-    } else if s.starts_with("cuedev://") || s.starts_with("cue://") {
+    } else if s.starts_with("maam-taiwan-cue://") {
       return Some(s.to_string());
     }
   }
@@ -4198,9 +4201,11 @@ pub fn run() {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
         let (toggle_label, quit_label, tooltip_label) = if session_mgr.is_ui_english() {
-          ("Show / Hide Window", "Quit Diehao", "Diehao · AI Account Manager")
+          ("Show / Hide Window", "Quit MAAM Taiwan", "MAAM Taiwan · AI Account Manager")
+        } else if session_mgr.is_ui_traditional() {
+          ("顯示／隱藏視窗", "結束 MAAM Taiwan", "MAAM Taiwan · AI 助理帳號管理器")
         } else {
-          ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器")
+          ("显示 / 隐藏窗口", "退出 MAAM Taiwan", "MAAM Taiwan · AI 助手账号切换器")
         };
         let toggle_item = MenuItem::with_id(app, "tray_toggle", toggle_label, true, None::<&str>)?;
         let sep_item = PredefinedMenuItem::separator(app)?;

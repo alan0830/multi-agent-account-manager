@@ -1,3 +1,5 @@
+import { localizeTaiwan, tBackend } from "./i18n";
+
 export interface ProxyGeoInfo {
   flag: string;
   code: string;
@@ -450,7 +452,7 @@ export function getGeoFilterKey(code: string, english = false): string {
 }
 
 function formatRegionBadge(def: GeoRegionDef, english: boolean): string {
-  const name = english ? def.en : def.zh;
+  const name = english ? def.en : localizeTaiwan(def.zh);
   if (def.flag.toUpperCase() === name.toUpperCase()) return name;
   return `${def.flag} ${name}`;
 }
@@ -471,14 +473,14 @@ export function parseProxyGeo(raw: string | null | undefined, english = false): 
       const cityEn = cityDef?.en ?? cityRaw;
       const regionLabel = formatRegionBadge(def, english);
       const shortLabel = cityRaw
-        ? `${regionLabel} · ${english ? cityEn : cityZh}`
+        ? `${regionLabel} · ${english ? cityEn : (cityDef ? localizeTaiwan(cityZh) : cityZh)}`
         : regionLabel;
       return {
         flag: def.flag,
         code: def.code,
-        regionZh: def.zh,
+        regionZh: localizeTaiwan(def.zh),
         regionEn: def.en,
-        cityZh,
+        cityZh: cityDef ? localizeTaiwan(cityZh) : cityZh,
         cityEn,
         shortLabel,
         regionLabel,
@@ -495,7 +497,7 @@ export function parseProxyGeo(raw: string | null | undefined, english = false): 
       return {
         flag: def.flag,
         code: def.code,
-        regionZh: def.zh,
+        regionZh: localizeTaiwan(def.zh),
         regionEn: def.en,
         shortLabel: regionLabel,
         regionLabel,
@@ -508,14 +510,14 @@ export function parseProxyGeo(raw: string | null | undefined, english = false): 
       const cityDef = def.cities?.find((c) => c.re.test(input));
       const regionLabel = formatRegionBadge(def, english);
       const shortLabel = cityDef
-        ? `${regionLabel} · ${english ? cityDef.en : cityDef.zh}`
+        ? `${regionLabel} · ${english ? cityDef.en : localizeTaiwan(cityDef.zh)}`
         : regionLabel;
       return {
         flag: def.flag,
         code: def.code,
-        regionZh: def.zh,
+        regionZh: localizeTaiwan(def.zh),
         regionEn: def.en,
-        cityZh: cityDef?.zh,
+        cityZh: cityDef ? localizeTaiwan(cityDef.zh) : undefined,
         cityEn: cityDef?.en,
         shortLabel,
         regionLabel,
@@ -597,28 +599,28 @@ function cleanHopFailureReason(rawMsg: string | undefined): string {
 export function formatIpPurityTierLabel(level: string, english = false): string {
   switch (level) {
     case "excellent":
-      return english ? "Ultra Clean" : "极纯净";
+      return english ? "Ultra Clean" : localizeTaiwan("极纯净");
     case "good":
-      return english ? "Clean" : "较纯净";
+      return english ? "Clean" : localizeTaiwan("较纯净");
     case "medium":
-      return english ? "Moderate" : "中等风险";
+      return english ? "Moderate" : localizeTaiwan("中等风险");
     default:
-      return english ? "High Risk" : "高风险";
+      return english ? "High Risk" : localizeTaiwan("高风险");
   }
 }
 
 export function formatIpPurityTypeLabel(ipType: string, english = false): string {
   switch (ipType) {
     case "residential":
-      return english ? "🏠 Residential" : "🏠 住宅 ISP";
+      return english ? "🏠 Residential" : localizeTaiwan("🏠 住宅 ISP");
     case "mobile":
-      return english ? "📱 Mobile" : "📱 移动网络";
+      return english ? "📱 Mobile" : localizeTaiwan("📱 移动网络");
     case "business":
-      return english ? "🏢 Business" : "🏢 商业宽带";
+      return english ? "🏢 Business" : localizeTaiwan("🏢 商业宽带");
     case "datacenter":
-      return english ? "🖥 Datacenter" : "🖥 数据中心";
+      return english ? "🖥 Datacenter" : localizeTaiwan("🖥 数据中心");
     default:
-      return english ? "🌐 Standard" : "🌐 常规网络";
+      return english ? "🌐 Standard" : localizeTaiwan("🌐 常规网络");
   }
 }
 
@@ -649,9 +651,9 @@ export function renderIpPurityCardHtml(
   const typeLabel = formatIpPurityTypeLabel(report.ipType, english);
   const nativeBadge =
     report.isNative === true
-      ? `<span class="ip-purity-pill is-native">${english ? "✦ Native IP" : "✦ 原生 IP"}</span>`
+      ? `<span class="ip-purity-pill is-native">${english ? "✦ Native IP" : localizeTaiwan("✦ 原生 IP")}</span>`
       : report.isNative === false
-        ? `<span class="ip-purity-pill is-broadcast">${english ? "⇄ Broadcast" : "⇄ 广播 IP"}</span>`
+        ? `<span class="ip-purity-pill is-broadcast">${english ? "⇄ Broadcast" : localizeTaiwan("⇄ 广播 IP")}</span>`
         : "";
   const orgText = [report.asn, report.org || report.isp].filter(Boolean).join(" · ");
   const proxyHit = report.isProxy || report.isVpn;
@@ -662,13 +664,13 @@ export function renderIpPurityCardHtml(
         ? "0/100"
         : english
           ? "Low"
-          : "低风险";
+          : localizeTaiwan("低风险");
   const fraudRisky = typeof report.fraudScore === "number" && report.fraudScore >= 40;
 
   return `
     <div class="ip-purity-card is-${lvl}${compact ? " is-compact" : ""}">
       <div class="ip-purity-top">
-        <div class="ip-purity-ring-wrap" aria-label="${english ? `Purity score ${score} of 100` : `纯净度评分 ${score}/100`}">
+        <div class="ip-purity-ring-wrap" aria-label="${english ? `Purity score ${score} of 100` : localizeTaiwan("纯净度评分 {0}/100", score)}">
           <svg class="ip-purity-ring-svg" viewBox="0 0 64 64">
             <circle class="ip-purity-ring-bg" cx="32" cy="32" r="${r}" />
             <circle class="ip-purity-ring-fg" cx="32" cy="32" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${dashOffset}" />
@@ -686,16 +688,16 @@ export function renderIpPurityCardHtml(
           </div>
           <div class="ip-purity-ip-row">
             <span class="ip-purity-ip">${escHtml(report.ip)}</span>
-            ${report.sources?.length ? `<span class="ip-purity-src" title="${escHtml(report.sources.join(" / "))}">${escHtml(`${report.sources.length}${english ? " src" : "源交叉验证"}`)}</span>` : ""}
+            ${report.sources?.length ? `<span class="ip-purity-src" title="${escHtml(report.sources.join(" / "))}">${escHtml(`${report.sources.length}${english ? " src" : localizeTaiwan("源交叉验证")}`)}</span>` : ""}
           </div>
           ${orgText ? `<div class="ip-purity-net" title="${escHtml(orgText)}">${escHtml(orgText)}</div>` : ""}
         </div>
       </div>
       <div class="ip-purity-checks">
-        <span class="ip-purity-chip ${proxyHit ? "is-warn" : "is-clean"}">${proxyHit ? (english ? "⚠ Proxy/VPN" : "⚠ 代理/VPN 命中") : (english ? "✓ No Proxy/VPN" : "✓ 代理/VPN 干净")}</span>
-        <span class="ip-purity-chip ${report.isTor ? "is-bad" : "is-clean"}">${report.isTor ? (english ? "⚠ Tor Exit" : "⚠ Tor 节点") : (english ? "✓ No Tor" : "✓ 非 Tor 节点")}</span>
-        <span class="ip-purity-chip ${report.isDatacenter ? "is-warn" : "is-clean"}">${report.isDatacenter ? (english ? "⚠ Datacenter" : "⚠ 机房托管 IP") : (english ? "✓ Non-DC" : "✓ 非机房托管")}</span>
-        <span class="ip-purity-chip ${fraudRisky ? "is-warn" : "is-clean"}">${english ? `Risk ${fraudVal}` : `欺诈风险 ${fraudVal}`}</span>
+        <span class="ip-purity-chip ${proxyHit ? "is-warn" : "is-clean"}">${proxyHit ? (english ? "⚠ Proxy/VPN" : localizeTaiwan("⚠ 代理/VPN 命中")) : (english ? "✓ No Proxy/VPN" : localizeTaiwan("✓ 代理/VPN 干净"))}</span>
+        <span class="ip-purity-chip ${report.isTor ? "is-bad" : "is-clean"}">${report.isTor ? (english ? "⚠ Tor Exit" : localizeTaiwan("⚠ Tor 节点")) : (english ? "✓ No Tor" : localizeTaiwan("✓ 非 Tor 节点"))}</span>
+        <span class="ip-purity-chip ${report.isDatacenter ? "is-warn" : "is-clean"}">${report.isDatacenter ? (english ? "⚠ Datacenter" : localizeTaiwan("⚠ 机房托管 IP")) : (english ? "✓ Non-DC" : localizeTaiwan("✓ 非机房托管"))}</span>
+        <span class="ip-purity-chip ${fraudRisky ? "is-warn" : "is-clean"}">${english ? `Risk ${fraudVal}` : localizeTaiwan("欺诈风险 {0}", fraudVal)}</span>
       </div>
     </div>
   `;
@@ -706,7 +708,7 @@ export function formatLocalHopDiagText(
   english = false
 ): { text: string; tone: "ok" | "warn" | "neutral" } {
   if (!diag) {
-    return { text: english ? "Device" : "当前设备", tone: "neutral" };
+    return { text: english ? "Device" : localizeTaiwan("当前设备"), tone: "neutral" };
   }
   const phys = (diag.physicalIface ?? "").trim();
   const tun = (diag.detectedTunIface ?? "").trim();
@@ -715,26 +717,26 @@ export function formatLocalHopDiagText(
       return {
         text: english
           ? `${phys || "NIC"} · ✓Bypassed ${tun || "TUN"}`
-          : `物理网卡 ${phys || "-"} · ✓已绕过 ${tun || "TUN"}`,
+          : localizeTaiwan("物理网卡 {0} · ✓已绕过 {1}", phys || "-", tun || "TUN"),
         tone: "ok",
       };
     case "tun_not_bypassed":
       return {
         text: english
           ? `⚠Via TUN ${tun || ""} · Not bypassed`
-          : `⚠经由本机 TUN ${tun || ""} · 未绕过`,
+          : localizeTaiwan("⚠经由本机 TUN {0} · 未绕过", tun || ""),
         tone: "warn",
       };
     case "bypass_fallback":
       return {
         text: english
           ? "⚠NIC bind failed · Fallback to system route"
-          : "⚠绑定物理网卡失败 · 已回退系统路由",
+          : localizeTaiwan("⚠绑定物理网卡失败 · 已回退系统路由"),
         tone: "warn",
       };
     case "unsupported":
       return {
-        text: english ? "⚠System VPN cannot be bypassed" : "⚠系统 VPN 无法绕过",
+        text: english ? "⚠System VPN cannot be bypassed" : localizeTaiwan("⚠系统 VPN 无法绕过"),
         tone: "warn",
       };
     default:
@@ -742,10 +744,10 @@ export function formatLocalHopDiagText(
         text: phys
           ? english
             ? `NIC ${phys}`
-            : `物理网卡 ${phys}`
+            : localizeTaiwan("物理网卡 {0}", phys)
           : english
             ? "Device"
-            : "当前设备",
+            : localizeTaiwan("当前设备"),
         tone: "neutral",
       };
   }
@@ -758,7 +760,7 @@ export function renderNetworkDiagWarningsHtml(
   const warnings = (diag?.warnings ?? []).filter((w) => w && w.trim().length > 0);
   if (warnings.length === 0) return "";
   return `<div class="hop-diag-warnings">${warnings
-    .map((w) => `<div class="hop-diag-warn-item">⚠ ${escHtml(w)}</div>`)
+    .map((w) => `<div class="hop-diag-warn-item">⚠ ${escHtml(tBackend(w))}</div>`)
     .join("")}</div>`;
 }
 
@@ -826,11 +828,11 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
     }
   }
 
-  const localText = english ? "Local" : "本机";
+  const localText = english ? "Local" : localizeTaiwan("本机");
   const localDiag = formatLocalHopDiagText(state.networkDiag, english);
-  const relayTitle = english ? "Pre-Proxy" : "前置代理";
-  const landingTitle = english ? "Landing" : "落地节点";
-  const targetTitle = shortenLabel(state.targetLabel || state.targetHost || (english ? "Target" : "目标"), 16);
+  const relayTitle = english ? "Pre-Proxy" : localizeTaiwan("前置代理");
+  const landingTitle = english ? "Landing" : localizeTaiwan("落地节点");
+  const targetTitle = shortenLabel(state.targetLabel || state.targetHost || (english ? "Target" : localizeTaiwan("目标")), 16);
 
   const relaySubRaw = shortenLabel(state.relayLabel, 18);
   const landingSubRaw = shortenLabel(state.landingLabel, 18);
@@ -843,13 +845,13 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
       : state.stage === "exit_ip"
         ? english
           ? "Geo..."
-          : "查地区..."
+          : localizeTaiwan("查地区...")
         : state.testing && !doneOk && !doneErr
           ? "..."
           : doneErr
             ? english
               ? "Failed"
-              : "失败"
+              : localizeTaiwan("失败")
             : "";
 
   const stageHint = doneOk
@@ -859,23 +861,23 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
       : state.stage === "relay"
         ? english
           ? "① Checking pre-proxy exit IP & region..."
-          : "① 正在检测前置代理并获取其出口地区与 IP..."
+          : localizeTaiwan("① 正在检测前置代理并获取其出口地区与 IP...")
         : state.stage === "landing"
           ? hasRelay
             ? english
               ? `② Pre-proxy ready, connecting to ${targetTitle} via landing node...`
-              : `② 前置代理已就绪，正在通过落地节点连接 ${targetTitle}...`
+              : localizeTaiwan("② 前置代理已就绪，正在通过落地节点连接 {0}...", targetTitle)
             : english
               ? `Connecting to ${targetTitle} via landing node...`
-              : `正在通过落地节点连接 ${targetTitle}...`
+              : localizeTaiwan("正在通过落地节点连接 {0}...", targetTitle)
           : state.stage === "exit_ip"
             ? hasLatency
               ? english
                 ? `③ Connected to ${targetTitle} (${roundedMs}ms end-to-end), resolving exit IP & region...`
-                : `③ 已通过落地节点连通 ${targetTitle}（全链路 ${roundedMs}ms），正在查询落地出口 IP 与地区...`
+                : localizeTaiwan("③ 已通过落地节点连通 {0}（全链路 {1}ms），正在查询落地出口 IP 与地区...", targetTitle, roundedMs)
               : english
                 ? `③ Connected to ${targetTitle}, resolving exit IP & region...`
-                : `③ 已通过落地节点连通 ${targetTitle}，正在查询落地出口 IP 与地区...`
+                : localizeTaiwan("③ 已通过落地节点连通 {0}，正在查询落地出口 IP 与地区...", targetTitle)
             : "";
 
   const containerCls = [
@@ -891,7 +893,7 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
   const relayRawLoc = state.relayLocation?.trim();
   const relayBlock = hasRelay
     ? `
-      ${renderHopConnector(c1Status, english ? "① Jump" : "① 跳转", 1)}
+      ${renderHopConnector(c1Status, english ? "① Jump" : localizeTaiwan("① 跳转"), 1)}
       <div class="hop-node is-${relayNodeStatus}" data-hop="relay" title="${escHtml(state.relayLabel || "")}">
         <div class="hop-dot-wrap">
           <span class="hop-radar-ring"></span>
@@ -905,19 +907,19 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
               ? `<div class="hop-geo-pill">${escHtml(shortenLabel(relayRawLoc, 16))}</div>`
               : relaySubRaw
                 ? `<div class="hop-sub">${escHtml(relaySubRaw)}</div>`
-                : `<div class="hop-sub">${english ? "Routing" : "中转中"}</div>`
+                : `<div class="hop-sub">${english ? "Routing" : localizeTaiwan("中转中")}</div>`
         }
         ${
           state.relayIp
             ? `<div class="hop-ip-pill">${escHtml(state.relayIp)}</div>`
             : state.stage === "relay"
-              ? `<div class="hop-sub">${english ? "Probing..." : "探测中..."}</div>`
+              ? `<div class="hop-sub">${english ? "Probing..." : localizeTaiwan("探测中...")}</div>`
               : ""
         }
       </div>
-      ${renderHopConnector(c2Status, english ? "② Relay" : "② 落地", 2)}
+      ${renderHopConnector(c2Status, english ? "② Relay" : localizeTaiwan("② 落地"), 2)}
     `
-    : renderHopConnector(c2Status, english ? "Connect" : "直连落地", 2);
+    : renderHopConnector(c2Status, english ? "Connect" : localizeTaiwan("直连落地"), 2);
 
   const landingRawLoc = state.exitLocation?.trim();
   const relaySummaryText = formatHopExitText(relayGeo, state.relayLocation, state.relayIp);
@@ -935,32 +937,32 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
     const pathLabel = hasRelay
       ? english
         ? "pre-proxy → landing"
-        : "前置 → 落地节点"
+        : localizeTaiwan("前置 → 落地节点")
       : english
         ? "landing node"
-        : "落地节点";
+        : localizeTaiwan("落地节点");
     const latencyLabel = hasLatency
       ? english
         ? ` · ${hasRelay ? "E2E " : ""}${roundedMs}ms`
-        : ` · ${hasRelay ? "全链路" : ""}延迟 ${roundedMs}ms`
+        : localizeTaiwan(" · {0}延迟 {1}ms", hasRelay ? localizeTaiwan("全链路") : "", roundedMs)
       : "";
     const headText = english
       ? `✓ Connected to ${targetTitle} via ${pathLabel}${latencyLabel}`
-      : `✓ 已通过${pathLabel}连通 ${targetTitle}${latencyLabel}`;
+      : localizeTaiwan("✓ 已通过{0}连通 {1}{2}", pathLabel, targetTitle, latencyLabel);
     footerHtml = `
       <div class="hop-footer-msg is-ok hop-summary">
         <div class="hop-summary-head">${escHtml(headText)}</div>
         <div class="hop-summary-meta">
           ${
             hasRelay
-              ? `<span class="hop-summary-kv"><b>${english ? "Pre-proxy exit" : "前置出口"}：</b>${escHtml(relaySummaryText || (english ? "Unavailable" : "未获取"))}</span>`
+              ? `<span class="hop-summary-kv"><b>${english ? "Pre-proxy exit" : localizeTaiwan("前置出口")}：</b>${escHtml(relaySummaryText || (english ? "Unavailable" : localizeTaiwan("未获取")))}</span>`
               : ""
           }
-          <span class="hop-summary-kv"><b>${english ? "Final exit" : "最终出口"}：</b>${escHtml(landingSummaryText || (english ? "Reachable, IP lookup timed out" : "节点已通，出口 IP 查询超时"))}</span>
+          <span class="hop-summary-kv"><b>${english ? "Final exit" : localizeTaiwan("最终出口")}：</b>${escHtml(landingSummaryText || (english ? "Reachable, IP lookup timed out" : localizeTaiwan("节点已通，出口 IP 查询超时")))}</span>
         </div>
         ${
           sameExitIp
-            ? `<div class="hop-summary-warn">${english ? "⚠ Final exit IP matches pre-proxy IP — landing node may not be taking effect." : "⚠ 最终出口 IP 与前置代理一致，落地节点可能未生效，请检查落地配置"}</div>`
+            ? `<div class="hop-summary-warn">${english ? "⚠ Final exit IP matches pre-proxy IP — landing node may not be taking effect." : localizeTaiwan("⚠ 最终出口 IP 与前置代理一致，落地节点可能未生效，请检查落地配置")}</div>`
             : ""
         }
       </div>
@@ -970,10 +972,10 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
       failedHop === "relay"
         ? english
           ? "✕ Pre-proxy error"
-          : "✕ 前置代理异常"
+          : localizeTaiwan("✕ 前置代理异常")
         : english
           ? "✕ Landing node unavailable"
-          : "✕ 落地节点不可用";
+          : localizeTaiwan("✕ 落地节点不可用");
     const reason = cleanHopFailureReason(state.message);
     footerHtml = `<div class="hop-footer-msg is-err">${escHtml(reason ? `${prefix}：${reason}` : prefix)}</div>`;
   } else if (state.message) {
@@ -981,7 +983,7 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
   }
 
   const diag = state.networkDiag;
-  const endpointText = diag?.nodeEndpoint?.trim() || landingSubRaw || (english ? "Landing" : "落地节点");
+  const endpointText = diag?.nodeEndpoint?.trim() || landingSubRaw || (english ? "Landing" : localizeTaiwan("落地节点"));
   const pathSegments: string[] = [
     `${localText}(${localDiag.text})`,
   ];
@@ -1019,17 +1021,17 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
                 ? `<div class="hop-geo-pill">${escHtml(shortenLabel(landingRawLoc, 16))}</div>`
                 : landingSubRaw
                   ? `<div class="hop-sub">${escHtml(landingSubRaw)}</div>`
-                  : `<div class="hop-sub">${english ? "Probing" : "探测中"}</div>`
+                  : `<div class="hop-sub">${english ? "Probing" : localizeTaiwan("探测中")}</div>`
           }
           ${
             state.exitIp
               ? `<div class="hop-ip-pill">${escHtml(state.exitIp)}</div>`
               : state.stage === "exit_ip"
-                ? `<div class="hop-ip-pill is-pending">${english ? "Resolving IP..." : "查询地区/IP..."}</div>`
+                ? `<div class="hop-ip-pill is-pending">${english ? "Resolving IP..." : localizeTaiwan("查询地区/IP...")}</div>`
                 : ""
           }
         </div>
-        ${renderHopConnector(c3Status, hasRelay ? (english ? "③ Reach" : "③ 抵达") : (english ? "Probe" : "探测"), 3)}
+        ${renderHopConnector(c3Status, hasRelay ? (english ? "③ Reach" : localizeTaiwan("③ 抵达")) : (english ? "Probe" : localizeTaiwan("探测")), 3)}
         <div class="hop-node is-${targetNodeStatus}" data-hop="target">
           <div class="hop-dot-wrap">
             <span class="hop-dot">●</span>
@@ -1049,9 +1051,9 @@ export function renderProxyHopTraceHtml(state: ProxyTestStageState, english = fa
         doneOk && state.exitPurity
           ? `<div class="hop-purity-wrap">${renderIpPurityCardHtml(state.exitPurity, english)}</div>`
           : doneOk && !state.exitIp && state.purityLoading
-            ? `<div class="hop-purity-loading">${english ? "Node reachable, resolving exit IP & purity in background..." : "节点已通，后台查询出口地区与纯净度…"}</div>`
+            ? `<div class="hop-purity-loading">${english ? "Node reachable, resolving exit IP & purity in background..." : localizeTaiwan("节点已通，后台查询出口地区与纯净度…")}</div>`
             : doneOk && state.exitIp && state.purityLoading
-              ? `<div class="hop-purity-loading">${english ? "Checking exit IP purity..." : "正在交叉检测出口 IP 纯净度…"}</div>`
+              ? `<div class="hop-purity-loading">${english ? "Checking exit IP purity..." : localizeTaiwan("正在交叉检测出口 IP 纯净度…")}</div>`
               : ""
       }
     </div>
@@ -1121,10 +1123,10 @@ export function renderPoolTelemetryStripHtml(opts: PoolTelemetryStripOptions): s
   const statusText = opts.testing
     ? english
       ? `Probing ${completed}/${total}`
-      : `测速中 ${completed}/${total}`
+      : localizeTaiwan("测速中 {0}/{1}", completed, total)
     : english
       ? `Ready ${okItems.length}/${total}`
-      : `可用 ${okItems.length}/${total}`;
+      : localizeTaiwan("可用 {0}/{1}", okItems.length, total);
 
   const fanoutCls = [
     "pool-telemetry-strip",
@@ -1154,7 +1156,7 @@ export function renderPoolTelemetryStripHtml(opts: PoolTelemetryStripOptions): s
           <span class="pool-fanout-dot is-local">⌘</span>
           ${
             opts.hasRelay
-              ? `<span class="pool-fanout-link"></span><span class="pool-fanout-relay">${relayGeo ? escHtml(relayGeo.flag) : "⇄"} ${escHtml(relayGeo ? (english ? relayGeo.regionEn : relayGeo.regionZh) : (english ? "Relay" : "前置"))}</span>`
+              ? `<span class="pool-fanout-link"></span><span class="pool-fanout-relay">${relayGeo ? escHtml(relayGeo.flag) : "⇄"} ${escHtml(relayGeo ? (english ? relayGeo.regionEn : relayGeo.regionZh) : (english ? "Relay" : localizeTaiwan("前置")))}</span>`
               : ""
           }
           <svg class="pool-fanout-svg" viewBox="0 0 46 26" preserveAspectRatio="none">
@@ -1168,10 +1170,10 @@ export function renderPoolTelemetryStripHtml(opts: PoolTelemetryStripOptions): s
             <span class="pool-telemetry-status">${escHtml(statusText)}</span>
             ${
               champion
-                ? `<span class="pool-champion-pill">⚡ ${english ? "Fastest" : "最快"}: ${championGeo ? `${escHtml(championGeo.shortLabel)} · ` : `${escHtml(shortenLabel(champion.label, 14))} · `}${Math.round(champion.latencyMs ?? 0)}ms</span>`
+                ? `<span class="pool-champion-pill">⚡ ${english ? "Fastest" : localizeTaiwan("最快")}: ${championGeo ? `${escHtml(championGeo.shortLabel)} · ` : `${escHtml(shortenLabel(champion.label, 14))} · `}${Math.round(champion.latencyMs ?? 0)}ms</span>`
                 : opts.testing
-                  ? `<span class="pool-champion-pill is-waiting">${english ? "Racing..." : "竞速探测中..."}</span>`
-                  : `<span class="pool-champion-pill is-err">${english ? "No reachable node" : "暂无可用节点"}</span>`
+                  ? `<span class="pool-champion-pill is-waiting">${english ? "Racing..." : localizeTaiwan("竞速探测中...")}</span>`
+                  : `<span class="pool-champion-pill is-err">${english ? "No reachable node" : localizeTaiwan("暂无可用节点")}</span>`
             }
           </div>
           <div class="pool-progress-track">
@@ -1187,7 +1189,7 @@ export function renderPoolTelemetryStripHtml(opts: PoolTelemetryStripOptions): s
                 .map((r) => {
                   const isAct = activeFilterLow === r.filterKey.toLowerCase();
                   const cls = latencyTierClass(r.bestMs);
-                  return `<button class="pool-geo-chip ${cls}${isAct ? " active" : ""}" data-pool-geo-filter="${escHtml(r.filterKey)}" type="button" title="${english ? `Filter by ${r.label} (${r.count} ready)` : `按${r.label}筛选（${r.count} 个可用）`}">${r.flag} ${escHtml(r.label)} <b>${Math.round(r.bestMs)}ms</b></button>`;
+                  return `<button class="pool-geo-chip ${cls}${isAct ? " active" : ""}" data-pool-geo-filter="${escHtml(r.filterKey)}" type="button" title="${english ? `Filter by ${r.label} (${r.count} ready)` : localizeTaiwan("按{0}筛选（{1} 个可用）", r.label, r.count)}">${r.flag} ${escHtml(r.label)} <b>${Math.round(r.bestMs)}ms</b></button>`;
                 })
                 .join("")}
             </div>`

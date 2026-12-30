@@ -40,7 +40,7 @@ ${StrLoc}
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
-!define INSTALLDIRNAME "Diehao"
+!define INSTALLDIRNAME "MAAM Taiwan"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -928,6 +928,13 @@ Section Uninstall
     ${EndIf}
   {{/each}}
 
+
+  ; The fork registers its unique Cue callback at runtime (HKCU).
+  ; Remove it only if this installation is still the registered handler.
+  ReadRegStr $R7 HKCU "Software\Classes\maam-taiwan-cue\shell\open\command" ""
+  ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --cue-callback $\"%1$\""
+    DeleteRegKey HKCU "Software\Classes\maam-taiwan-cue"
+  ${EndIf}
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"

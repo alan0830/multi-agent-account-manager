@@ -74,6 +74,81 @@ const I18N = {
     updateNowBtn: "立即更新",
     updateRetryBtn: "重试",
   },
+  "zh-TW": {
+    brand: "疊號伴侶",
+    connected: "已連線",
+    connecting: "連線中",
+    authenticating: "鑑權中",
+    disconnected: "未連線",
+    auth_failed: "金鑰錯誤",
+    port: "本地連接埠",
+    token: "配對金鑰",
+    tokenPlaceholder: "從疊號設定複製金鑰",
+    saveReconnect: "儲存並重連",
+    cfgHint: "在疊號桌面端「設定 → Chrome 瀏覽器伴侶」開啟服務並複製配對金鑰。",
+    noAccounts: "暫無可用已登入帳號，請在疊號登入或設定 API/CLI",
+    connectFirst: "請先在右上角⚙設定並連線疊號桌面端...",
+    modeChat: "頁面問答",
+    modeAgent: "自動操控",
+    includePage: "帶網頁",
+    includeShot: "帶截圖",
+    emptyTitle: "使用疊號裡的任意 AI 操控當前瀏覽器",
+    emptyDesc: "支援 Muse、Hark、Cue、ChatGPT Dot、小豆及自訂 API/CLI，保留各帳號獨立登入狀態與代理。",
+    inputPlaceholderChat: "針對當前網頁提問（Enter 傳送，Shift+Enter 換行）",
+    inputPlaceholderAgent: "輸入要自動完成的網頁任務，例如：提取本頁價格並填入表格（Enter 啟動）",
+    clear: "清空",
+    stop: "停止",
+    send: "傳送",
+    you: "我",
+    externalTag: "API/CLI",
+    visionTag: "支援截圖",
+    approvalTitle: "高危操作確認",
+    approveBtn: "允許執行",
+    rejectBtn: "拒絕並終止",
+    userStepTitle: "需要人工操作",
+    resumeBtn: "我已完成，繼續執行",
+    cancelled: "任務已取消",
+    stepPrefix: "步驟",
+    loadingReply: "正在思考或讀取頁面...",
+    takeoverBtn: "人工接管",
+    engineCdp: "CDP",
+    engineDom: "DOM",
+    clipBtn: "剪藏",
+    clipSave: "儲存到筆記本",
+    clipClose: "收起",
+    clipSaving: "儲存中...",
+    clipSaved: "已儲存到「{0}」",
+    saveReplyNote: "存筆記",
+    savedReplyNote: "已存 ✓",
+    noteConfirm: "確認執行",
+    noteReject: "忽略",
+    noteUndo: "撤銷",
+    noteStatusExecuted: "已執行",
+    noteStatusPending: "待確認",
+    noteStatusRejected: "已忽略",
+    noteStatusUndone: "已撤銷",
+    noteStatusError: "失敗",
+    noteKindCreate: "新建",
+    noteKindAppend: "追加",
+    noteKindReplace: "改寫",
+    noteKindDelete: "刪除",
+    noteKindRead: "讀取",
+    refreshAccountsTitle: "重新整理帳號",
+    settingsTitle: "連線設定",
+    includeShotTitle: "僅支援圖片輸入的帳號生效",
+    clipNoteTitle: "把網頁內容儲存到筆記本",
+    clipTitlePlaceholder: "筆記標題（留空用當前網頁標題）",
+    clipModeCreate: "新建筆記",
+    clipModeAppend: "追加到已有筆記",
+    clipScopeAuto: "智慧（有選中取選中）",
+    clipScopePage: "整頁可見正文",
+    updateReloading: "正在自動熱更新至 v{0}…",
+    updatePendingIdle: "發現新版 v{0}，任務完成後自動更新",
+    updateUpdated: "✓ 已自動熱更新至 v{0}",
+    updateManualRequired: "桌面端已升級至 v{0}（當前 v{1}），若使用自選目錄請重新載入",
+    updateNowBtn: "立即更新",
+    updateRetryBtn: "重試",
+  },
   en: {
     brand: "Diehao Companion",
     connected: "Connected",
@@ -153,9 +228,14 @@ const I18N = {
 
 const RELOAD_SNAPSHOT_KEY = "diehao_reload_snapshot";
 
-const isChineseLocale = (raw) => /^zh(?:[-_]|$)/i.test(String(raw || "").trim());
+function resolvePanelLang(raw) {
+  const tag = String(raw || "").trim().replace(/_/g, "-").split(".")[0].split("@")[0];
+  if (!/^zh(?:-|$)/i.test(tag)) return "en";
+  if (!/(?:^|-)Hans(?:-|$)/i.test(tag) && /(?:^|-)(?:Hant|TW|HK|MO)(?:-|$)/i.test(tag)) return "zh-TW";
+  return "zh";
+}
 
-let lang = isChineseLocale(navigator.language || navigator.languages?.[0]) ? "zh" : "en";
+let lang = resolvePanelLang(navigator.language || navigator.languages?.[0]);
 let mode = "chat";
 let state = {
   connectionStatus: "disconnected",
@@ -176,12 +256,13 @@ function tr(key) {
 }
 
 function applyLanguage() {
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
   document.title = tr("brand");
   const ver = chrome.runtime.getManifest?.()?.version || "";
   const verEl = $("#version-badge");
   if (verEl) verEl.textContent = ver ? `v${ver}` : "";
-  $("#lang-btn").textContent = lang === "zh" ? "EN" : "中";
+  $("#lang-btn").textContent = lang === "zh" ? "簡" : lang === "zh-TW" ? "繁" : "EN";
+  $("#lang-btn").title = lang === "zh" ? "切换界面语言" : lang === "zh-TW" ? "切換介面語言" : "Switch language";
   $("#refresh-btn").title = tr("refreshAccountsTitle");
   $("#settings-toggle-btn").title = tr("settingsTitle");
   $("#wrap-include-shot").title = tr("includeShotTitle");
@@ -795,7 +876,7 @@ $("#settings-toggle-btn").addEventListener("click", () => {
 });
 
 $("#lang-btn").addEventListener("click", () => {
-  lang = lang === "zh" ? "en" : "zh";
+  lang = lang === "zh" ? "zh-TW" : lang === "zh-TW" ? "en" : "zh";
   void chrome.storage.local.set({ diehao_panel_lang: lang });
   applyLanguage();
 });
@@ -921,7 +1002,7 @@ async function bootstrap() {
     "diehao_panel_mode",
     RELOAD_SNAPSHOT_KEY,
   ]);
-  if (saved?.diehao_panel_lang === "zh" || saved?.diehao_panel_lang === "en") {
+  if (saved?.diehao_panel_lang === "zh" || saved?.diehao_panel_lang === "zh-TW" || saved?.diehao_panel_lang === "en") {
     lang = saved.diehao_panel_lang;
   }
   if (typeof saved?.diehao_selected_account === "string") {

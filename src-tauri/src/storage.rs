@@ -2,12 +2,12 @@ use crate::providers::ProviderId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+pub(crate) mod credential_protection;
 mod database;
 pub use database::{AccountStorage, MessageWrites};
 pub const STORE_VERSION: u32 = 2;
@@ -3828,32 +3828,13 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
   }
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
-  let tmp_name = format!(
-    ".accounts.json.tmp.{}",
-    Uuid::new_v4().simple()
-  );
-  let tmp_path = path.with_file_name(tmp_name);
-
-  {
-    let mut file = File::create(&tmp_path).map_err(|e| format!("创建临时配置文件失败: {e}"))?;
-    file
-      .write_all(&bytes)
-      .map_err(|e| format!("写入临时配置文件失败: {e}"))?;
-    file
-      .sync_all()
-      .map_err(|e| format!("同步临时配置文件失败: {e}"))?;
-  }
-
-  fs::rename(&tmp_path, path).map_err(|e| {
-    let _ = fs::remove_file(&tmp_path);
-    format!("原子替换 accounts.json 失败: {e}")
-  })
+  credential_protection::write_json(path, store)
 }
 
 fn read_legacy(path: &Path) -> Result<AccountsStoreFile, String> {
   let bytes = fs::read(path).map_err(|error| format!("读取旧账号文件失败：{error}"))?;
-  let raw: Value = serde_json::from_slice(&bytes).map_err(|error| format!("旧账号文件格式错误：{error}"))?;
+  let bytes = credential_protection::unprotect_from_disk(&bytes)?;
+  let raw: Value = serde_json::from_slice(&bytes).map_err(|_| "旧账号文件格式错误".to_string())?;
   drop(bytes);
   let version = raw.get("version").map_or(Some(1), Value::as_u64)
     .ok_or_else(|| "旧账号文件版本无效".to_string())?;

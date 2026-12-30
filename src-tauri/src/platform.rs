@@ -5264,7 +5264,7 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
 
 #[cfg(target_os = "macos")]
 fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), String> {
-  const RELAY_MARKER: &str = "v4";
+  const RELAY_MARKER: &str = "maam-taiwan-v1";
   let lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
   let _ = std::fs::create_dir_all(app_data_dir);
 
@@ -5281,7 +5281,7 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
 
   let relay_dir = app_data_dir.join("cue-relay");
   let _ = std::fs::create_dir_all(&relay_dir);
-  let relay_app = relay_dir.join("叠号.app");
+  let relay_app = relay_dir.join("MAAM Taiwan.app");
   let plist_path = relay_app.join("Contents/Info.plist");
   let marker_path = relay_app.join("Contents/Resources/relay-version");
   if relay_app.exists()
@@ -5322,11 +5322,11 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
   }
 
   let url_types_json =
-    r#"[{"CFBundleURLName":"Cue Auth Callback","CFBundleURLSchemes":["cuedev"]}]"#;
+    r#"[{"CFBundleURLName":"Cue Auth Callback","CFBundleURLSchemes":["maam-taiwan-cue"]}]"#;
   let plutil_args: [&[&str]; 5] = [
-    &["-replace", "CFBundleIdentifier", "-string", "com.ldjx.accountmanager.cue-relay"],
-    &["-replace", "CFBundleName", "-string", "叠号"],
-    &["-replace", "CFBundleDisplayName", "-string", "叠号"],
+    &["-replace", "CFBundleIdentifier", "-string", "io.github.alan0830.maam.cue-relay"],
+    &["-replace", "CFBundleName", "-string", "MAAM Taiwan"],
+    &["-replace", "CFBundleDisplayName", "-string", "MAAM Taiwan"],
     &["-replace", "LSUIElement", "-bool", "true"],
     &["-replace", "CFBundleURLTypes", "-json", url_types_json],
   ];
@@ -5359,7 +5359,7 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
     .map_err(|e| format!("注册 Cue 回调协议失败: {e}"))?;
   if !reg.status.success() {
     let err = String::from_utf8_lossy(&reg.stderr);
-    return Err(format!("注册 cuedev:// 协议失败: {}", err.trim()));
+    return Err(format!("注册 maam-taiwan-cue:// 协议失败: {}", err.trim()));
   }
 
   let _ = std::fs::create_dir_all(relay_app.join("Contents/Resources"));
@@ -5376,9 +5376,9 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
   let cmd_val = format!("\"{}\" --cue-callback \"%1\"", exe.display());
 
   let cmds: [&[&str]; 3] = [
-    &["add", r"HKCU\Software\Classes\cuedev", "/ve", "/d", "URL:Cue Auth Callback", "/f"],
-    &["add", r"HKCU\Software\Classes\cuedev", "/v", "URL Protocol", "/t", "REG_SZ", "/d", "", "/f"],
-    &["add", r"HKCU\Software\Classes\cuedev\shell\open\command", "/ve", "/d", &cmd_val, "/f"],
+    &["add", r"HKCU\Software\Classes\maam-taiwan-cue", "/ve", "/d", "URL:Cue Auth Callback", "/f"],
+    &["add", r"HKCU\Software\Classes\maam-taiwan-cue", "/v", "URL Protocol", "/t", "REG_SZ", "/d", "", "/f"],
+    &["add", r"HKCU\Software\Classes\maam-taiwan-cue\shell\open\command", "/ve", "/d", &cmd_val, "/f"],
   ];
   for args in cmds {
     let out = std::process::Command::new("reg.exe")
@@ -5388,7 +5388,7 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
       .map_err(|e| format!("注册 Windows 协议处理器失败: {e}"))?;
     if !out.status.success() {
       let err = String::from_utf8_lossy(&out.stderr);
-      return Err(format!("写入 cuedev:// 注册表失败: {}", err.trim()));
+      return Err(format!("写入 maam-taiwan-cue:// 注册表失败: {}", err.trim()));
     }
   }
   Ok(())
@@ -5495,7 +5495,7 @@ where
             };
             let valid_scheme = url::Url::parse(callback_url.trim())
               .ok()
-              .is_some_and(|u| matches!(u.scheme(), "cue" | "cuedev"));
+              .is_some_and(|u| u.scheme() == "maam-taiwan-cue");
             if !valid_scheme {
               let _ = socket
                 .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")

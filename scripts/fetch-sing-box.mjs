@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
 const SING_BOX_VERSION = "1.12.24";
@@ -20,6 +21,10 @@ const TARGET_ASSETS = {
     archive: `sing-box-${SING_BOX_VERSION}-windows-amd64.zip`,
     binName: "sing-box.exe",
     outName: "sing-box-x86_64-pc-windows-msvc.exe",
+    // Archive digest is published with the official v1.12.24 GitHub asset.
+    // Binary digest pins the extracted EXE and validates any cached copy.
+    archiveSha256: "41b9cc397ca6a0b364b3ac7abb6ce4fcc2fd925fde11b99e68441176a7014d0a",
+    binarySha256: "262572a38006974ad65f65fd94f38cb2c7fb5ebce1f01a9fe09f1a704e561dcc",
     isZip: true,
   },
   "x86_64-unknown-linux-gnu": {
@@ -62,6 +67,10 @@ function parseTargetsArg(argv) {
   return defaultHostTargets();
 }
 
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 async function fetchBinaryForTarget(target, binDir) {
   const spec = TARGET_ASSETS[target];
   if (!spec) {
@@ -73,7 +82,8 @@ async function fetchBinaryForTarget(target, binDir) {
   if (
     existsSync(destPath) &&
     statSync(destPath).size > 1024 * 1024 &&
-    stampedVersion === SING_BOX_VERSION
+    stampedVersion === SING_BOX_VERSION &&
+    (!spec.binarySha256 || sha256(readFileSync(destPath)) === spec.binarySha256)
   ) {
     console.log(`[sing-box] already present (v${SING_BOX_VERSION}): ${destPath}`);
     return;
@@ -86,6 +96,9 @@ async function fetchBinaryForTarget(target, binDir) {
     throw new Error(`Failed to download ${url}: HTTP ${resp.status}`);
   }
   const bytes = Buffer.from(await resp.arrayBuffer());
+  if (spec.archiveSha256 && sha256(bytes) !== spec.archiveSha256) {
+    throw new Error(`sing-box ${target} archive SHA-256 mismatch; refusing to package it.`);
+  }
   const tmpDir = join(binDir, `.tmp-${target}`);
   rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
@@ -119,6 +132,9 @@ async function fetchBinaryForTarget(target, binDir) {
     const extracted = join(tmpDir, innerFolder, spec.binName);
     if (!existsSync(extracted)) {
       throw new Error(`Expected binary not found in archive: ${extracted}`);
+    }
+    if (spec.binarySha256 && sha256(readFileSync(extracted)) !== spec.binarySha256) {
+      throw new Error(`sing-box ${target} binary SHA-256 mismatch; refusing to package it.`);
     }
     const stagingPath = `${destPath}.tmp-${process.pid}`;
     copyFileSync(extracted, stagingPath);

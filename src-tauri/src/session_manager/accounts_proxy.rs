@@ -3112,17 +3112,8 @@ impl SessionManager {
       specs: specs.to_vec(),
       saved_at_ms: now_ms(),
     };
-    let json = serde_json::to_vec(&payload)
-      .map_err(|e| format!("序列化延迟 Cookie 缓存失败: {e}"))?;
     let dest = profile_dir.join(DEFERRED_WINDOWS_COOKIES_FILE);
-    let tmp = profile_dir.join(format!("{DEFERRED_WINDOWS_COOKIES_FILE}.tmp"));
-    std::fs::write(&tmp, &json)
-      .map_err(|e| format!("写入延迟 Cookie 缓存失败: {e}"))?;
-    if let Err(e) = std::fs::rename(&tmp, &dest) {
-      let _ = std::fs::remove_file(&tmp);
-      return Err(format!("落盘延迟 Cookie 缓存失败: {e}"));
-    }
-    Ok(())
+    crate::storage::credential_protection::write_json(&dest, &payload)
   }
 
   #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -3130,13 +3121,18 @@ impl SessionManager {
     profile_dir: &Path,
   ) -> Option<DeferredWindowsCookieImport> {
     let path = profile_dir.join(DEFERRED_WINDOWS_COOKIES_FILE);
-    let raw = std::fs::read(&path).ok()?;
-    let parsed = serde_json::from_slice::<DeferredWindowsCookieImport>(&raw).ok()?;
+    let parsed = match crate::storage::credential_protection::read_json::<DeferredWindowsCookieImport>(&path) {
+      Ok(parsed) => parsed?,
+      Err(error) => {
+        eprintln!("[sync] 無法讀取延遲 Cookie 快取：{error}");
+        return None;
+      }
+    };
     (!parsed.specs.is_empty()).then_some(parsed)
   }
 
   pub(super) fn clear_deferred_windows_cookies(profile_dir: &Path) {
-    let _ = std::fs::remove_file(profile_dir.join(DEFERRED_WINDOWS_COOKIES_FILE));
+    let _ = crate::storage::credential_protection::remove_file(&profile_dir.join(DEFERRED_WINDOWS_COOKIES_FILE));
   }
 
   #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]

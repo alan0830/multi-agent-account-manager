@@ -1,15 +1,24 @@
 import { english } from "./locales/en";
+import { traditionalChineseTaiwan } from "./locales/zh-TW";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "zh-CN" | "zh-TW" | "en";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
 const translations: Readonly<Record<string, string>> = english;
+
+export function isTraditionalChineseLocale(raw?: string | null): boolean {
+  const tag = (raw ?? "").trim().replace(/_/g, "-").split(".")[0].split("@")[0];
+  if (!isChineseLocale(tag)) return false;
+  if (/(?:^|-)Hans(?:-|$)/i.test(tag)) return false;
+  return /(?:^|-)(?:Hant|TW|HK|MO)(?:-|$)/i.test(tag);
+}
 
 export function isChineseLocale(raw?: string | null): boolean {
   return /^zh(?:[-_]|$)/i.test((raw ?? "").trim());
 }
 
 export function resolveAppLanguage(raw?: string | null): AppLanguage {
+  if (isTraditionalChineseLocale(raw)) return "zh-TW";
   return isChineseLocale(raw) ? "zh-CN" : "en";
 }
 
@@ -25,7 +34,7 @@ function loadLanguage(): AppLanguage {
 
 let language = loadLanguage();
 document.documentElement.lang = language;
-document.title = language === "en" ? "Diehao · AI Account Manager" : "叠号";
+document.title = "MAAM Taiwan";
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -35,7 +44,7 @@ export function setLanguage(next: AppLanguage): void {
   const normalized = resolveAppLanguage(next);
   language = normalized;
   document.documentElement.lang = normalized;
-  document.title = normalized === "en" ? "Diehao · AI Account Manager" : "叠号";
+  document.title = "MAAM Taiwan";
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, normalized);
   } catch {
@@ -60,14 +69,30 @@ function interpolate(message: string, values: MessageValue[]): string {
   );
 }
 
+// Use the chosen locale's immutable dictionary; do not translate arbitrary user data.
+function lookup(source: string): string | undefined {
+  if (source === "叠号") return "MAAM Taiwan";
+  const dictionary = language === "en" ? translations
+    : language === "zh-TW" ? traditionalChineseTaiwan : undefined;
+  return dictionary && Object.hasOwn(dictionary, source) ? dictionary[source] : undefined;
+}
+
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
-  return interpolate(message, values);
+  return interpolate(lookup(source) ?? source, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
+  const localized = lookup(source);
+  const message = localized !== undefined ? escapeHtml(localized) : source;
   return interpolate(message, values);
+}
+
+// For display helpers that already choose between their own English and
+// Simplified Chinese labels, localize just the Chinese label in Taiwan mode.
+export function localizeTaiwan(source: string, ...values: MessageValue[]): string {
+  const localized = language === "zh-TW" && Object.hasOwn(traditionalChineseTaiwan, source)
+    ? traditionalChineseTaiwan[source] : source;
+  return interpolate(localized, values);
 }
 
 const CJK_RE = /[\u4e00-\u9fff]/;
@@ -529,11 +554,101 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];
 
+// Dynamic app-generated statuses: retain captured usernames, filenames and
+// API values exactly as supplied rather than converting arbitrary user content.
+const BACKEND_PATTERN_RULES_TW: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
+  [/^(.+?)\s*·\s*每日$/, (_, p) => `${tBackend(p)} · 每日`],
+  [/^(.+?)\s*·\s*每月$/, (_, p) => `${tBackend(p)} · 每月`],
+  [/^(?:已使用|已用)\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `已使用 ${pct}%`],
+  [/^已用\s*(.+?)\s*\/\s*(.+)$/, (_, u, total) => `已使用 ${u} / ${total}`],
+  [/^(\d+(?:\.\d+)?)%（剩余\s*(.+?)）$/, (_, pct, rem) => `${pct}%（剩餘 ${rem}）`],
+  [/^剩余\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `剩餘 ${pct}%`],
+  [/^剩余(?:额度)?\s*(.+)$/, (_, rem) => `剩餘 ${rem}`],
+  [/^余\s*(.+?)\s*积分$/, (_, rem) => `剩餘 ${rem} 點`],
+  [/^余\s*(.+)$/, (_, rem) => `剩餘 ${rem}`],
+  [/^(.+?)\s*积分$/, (_, n) => `${n} 點`],
+  [/^Credits 余额\s*(.+)$/, (_, bal) => `Credits 餘額 ${bal}`],
+  [/^当前\s*(.+?)\s*\/\s*(.+)$/, (_, cur, max) => `目前 ${cur} / ${max}`],
+  [/^今天\s*(.+?)\s*重置$/, (_, tm) => `今天 ${tm} 重設`],
+  [/^明天\s*(.+?)\s*重置$/, (_, tm) => `明天 ${tm} 重設`],
+  [/^(?:将在\s*)?(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, y, m, d, tm) => `${y}年${m}月${d}日${tm ? ` ${tm}` : ""} 重設`],
+  [/^(?:将在\s*)?(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, m, d, tm) => `${m}月${d}日${tm ? ` ${tm}` : ""} 重設`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `將於 ${val} 重設`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `重設時間：${val}`],
+  [/^约\s*(\d+)\s*天后重置$/, (_, d) => `約 ${d} 天後重設`],
+  [/^约\s*(\d+)\s*小时\s*(\d+)\s*分\s*后重置$/, (_, h, m) => `約 ${h} 小時 ${m} 分鐘後重設`],
+  [/^约\s*(\d+)\s*小时后重置$/, (_, h) => `約 ${h} 小時後重設`],
+  [/^约\s*(\d+)\s*分钟后重置$/, (_, m) => `約 ${m} 分鐘後重設`],
+  [/^(.+?)\s*重置$/, (_, tm) => `${tm} 重設`],
+  [/^周期[:：]\s*(.+)$/, (_, period) => `週期：${period}`],
+  [/^有效期至\s*(.+)$/, (_, d) => `有效期限至 ${d}`],
+  [/^(.+?)额度$/, (_, name) => `${tBackend(name)} 額度`],
+  [/^已开启自动同步（每\s*(\d+)\s*分钟\s*\/\s*登录变更即时触发）$/, (_, mins) => `已啟用自動同步（每 ${mins} 分鐘／登入變更時立即同步）`],
+  [/^已开启自动同步（每\s*(\d+)\s*分钟）$/, (_, mins) => `已啟用自動同步（每 ${mins} 分鐘）`],
+  [/^(启动|恢复)检查：本地已是最新$/, (_, phase) => `${phase === "启动" ? "啟動" : "恢復"}檢查：本機已是最新狀態`],
+  [/^(启动|恢复)已自动合并（新增\s*(\d+)\s*\/\s*更新\s*(\d+)\s*账号(?:\s*\/\s*同步\s*(\d+)\s*登录态)?）$/, (_, phase, a, u, c) =>
+    `${phase === "启动" ? "啟動" : "恢復"}時已自動合併（新增 ${a}／更新 ${u} 個帳號${c ? `／同步 ${c} 個登入狀態` : ""}）`],
+  [/^已注册并登录自建账号\s+(.+)$/, (_, u) => `已註冊並登入自架帳號 ${u}`],
+  [/^已登录自建账号\s+(.+)$/, (_, u) => `已登入自架帳號 ${u}`],
+  [/^已同步\s*(\d+)\s*条最新消息与变更$/, (_, n) => `已同步 ${n} 則最新訊息與變更`],
+  [/^自建同步连接成功，云端已有快照（版本\s*#(\d+)）$/, (_, rev) => `自架同步連線成功，雲端已有快照（版本 #${rev}）`],
+  [/^Muse VM 状态异常 \(([^)]+)\)，回退 WebView$/, (_, s) => `Muse VM 狀態異常（${s}），改用 WebView`],
+  [/^(启动|恢复)自动拉取跳过：(.*)$/, (_, phase, reason) => `${phase === "启动" ? "啟動" : "恢復"}時略過自動擷取：${tBackend(reason)}`],
+  [/^(启动|恢复)自动合并失败：(.*)$/, (_, phase, reason) => `${phase === "启动" ? "啟動" : "恢復"}時自動合併失敗：${tBackend(reason)}`],
+  [/^同步完成：新增\s*(\d+)\s*个账号，更新\s*(\d+)\s*个账号，写入\s*(\d+)\s*个账号登录态(?:，合并\s*(\d+)\s*个代理池)?(?:，代理池启动失败（(.*?)）)?(?:，(\d+)\s*个账号登录态写入失败（(.*)）)?$/, (_, a, u, c, pools, proxyErr, failCnt, failErr) =>
+    `同步完成：新增 ${a} 個帳號、更新 ${u} 個帳號、寫入 ${c} 個登入狀態${pools ? `、合併 ${pools} 個代理池` : ""}${proxyErr ? `、代理池啟動失敗（${tBackend(proxyErr)}）` : ""}${failCnt ? `、${failCnt} 個登入狀態寫入失敗（${tBackend(failErr || "")}）` : ""}`],
+  [/^自动(上传|加密|解密|同步打包)失败：(.*)$/, (_, kind, reason) => {
+    const label = ({ "上传": "上傳", "加密": "加密", "解密": "解密", "同步打包": "同步封裝" })[kind as "上传" | "加密" | "解密" | "同步打包"];
+    return `自動${label}失敗：${tBackend(reason)}`;
+  }],
+  [/^已同步 Cue Agent\/角色列表（共\s*(\d+)\s*个）$/, (_, count) => `已同步 Cue Agent／角色清單（共 ${count} 個）`],
+  [/^已为「(.+?)」开启原生轻量单聊，已释放网页视图$/, (_, alias) => `已為「${alias}」啟用原生輕量單獨聊天，已釋放網頁檢視`],
+  [/^已将「(.+?)」切换回网页端模式$/, (_, alias) => `已將「${alias}」切換回網頁模式`],
+  [/^已为「(.+?)」刷新代理会话 IP$/, (_, alias) => `已為「${alias}」重新整理代理工作階段 IP`],
+  [/^已切换 Cue 角色：(.+)$/, (_, name) => `已切換 Cue 角色：${name}`],
+  [/^已切换到话题：(.+)$/, (_, title) => `已切換至主題：${title}`],
+  [/^已归档并开启新的\s*(.+?)\s*对话$/, (_, name) => `已封存並開啟新的 ${tBackend(name)} 對話`],
+  [/^已添加自定义隔离站点「(.+?)」$/, (_, name) => `已新增自訂隔離網站「${name}」`],
+  [/^已删除自定义站点「(.+?)」$/, (_, name) => `已刪除自訂網站「${name}」`],
+  [/^已导出对话记录至下载目录：(.+)$/, (_, file) => `已將對話紀錄匯出至下載目錄：${file}`],
+  [/^已导出抓包诊断（(\d+)\s*条请求\/帧，(\d+)\s*条脚本线索）：(.+)$/, (_, r, s, p) => `已匯出封包診斷（${r} 筆請求／影格，${s} 筆指令稿線索）：${p}`],
+  [/^Cloudflare 槽位 \[(.+?)\] 连接成功，已检测到云端备份$/, (_, slot) => `Cloudflare 槽位 [${slot}] 連線成功，已偵測到雲端備份`],
+  [/^Cloudflare 槽位 \[(.+?)\] 可用（尚无数据，上传后将自动绑定此口令）$/, (_, slot) => `Cloudflare 槽位 [${slot}] 可用（尚無資料，上傳後將自動綁定此密碼）`],
+  [/^GitHub Gist 连接成功，已检测到文件\s*(.+)$/, (_, file) => `GitHub Gist 連線成功，已偵測到檔案 ${file}`],
+  [/^GitHub Gist 连接成功（尚未包含\s*(.+?)，上传后将写入）$/, (_, file) => `GitHub Gist 連線成功（尚未包含 ${file}，上傳後將寫入）`],
+  [/^GitHub Token 验证通过（(.+?)），首次上传将自动创建私有 Gist$/, (_, login) => `GitHub Token 驗證成功（${login}），首次上傳將自動建立私有 Gist`],
+  [/^(打开独立会话页面失败|连接云同步服务失败|页面加载失败|OpenAI 授权失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|Hark 授权失败|写入 Cookie 失败|读取账号 Cookie 失败|访问 Windows WebView2 失败|提交账号记录写盘失败|下载更新包失败|网络请求失败|拉取交流群配置失败|加密上传失败|上传到 Cloudflare 槽位失败|上传到 GitHub Gist 失败|上传到 HTTP 端点失败|从 GitHub Gist 拉取失败|从 Cloudflare 槽位拉取失败|从 HTTP 端点拉取失败|构造 WS 请求失败|连接实时同步通道失败|创建媒体缓存目录失败|写入下载媒体失败|序列化增量事件失败|编码增量事件失败|编码加密附件失败|Muse lease-vm 失败|无法创建临时下载目录|代理配置未就绪)[:：]?\s*(.*)$/, (_, prefix, rest) => {
+    const head = localizeTaiwan(prefix);
+    return rest ? `${head}：${tBackend(rest)}` : head;
+  }],
+  [/^(?:ChatGPT|Cue) 登录已失效 \(HTTP (\d+)\)$/, (_, code) => `登入已失效（HTTP ${code}）`],
+  [/^小豆(?:会话|登录态)已失效\s*\(([^)]+)\)$/, (_, code) => `小豆登入狀態已失效（${code}）`],
+  [/^(.+?)（HTTP\s*(\d+)）$/, (_, msg, code) => `${tBackend(msg)}（HTTP ${code}）`],
+  [/^(.+?)\s*\(HTTP\s*(\d+)\)$/, (_, msg, code) => `${tBackend(msg)}（HTTP ${code}）`],
+  [/^解析上传附件「(.+?)」失败[:：]\s*(.*)$/, (_, name, err) => `解析上傳附件「${name}」失敗：${tBackend(err)}`],
+  [/^缓存上传附件「(.+?)」失败[:：]\s*(.*)$/, (_, name, err) => `快取上傳附件「${name}」失敗：${tBackend(err)}`],
+  [/^读取缓存媒体失败[:：]\s*(.*)$/, (_, err) => `讀取快取媒體失敗：${tBackend(err)}`],
+  [/^保存文件失败[:：]\s*(.*)$/, (_, err) => `儲存檔案失敗：${tBackend(err)}`],
+  [/^指挥派单\s*·\s*R(\d+)$/, (_, r) => `指揮官分派 · R${r}`],
+  [/^需升级到\s*v([^\s]+)\s*及以上版本方可参与抽奖$/, (_, v) => `須升級至 v${v} 或更新版本才能參加抽獎`],
+  [/^账号需注册满\s*(\d+)\s*小时才能参与本期抽奖$/, (_, h) => `帳號須註冊滿 ${h} 小時才能參加本期抽獎`],
+  [/^已将\s*(\d+)\s*个账号切换为原生轻量模式$/, (_, n) => `已將 ${n} 個帳號切換為原生輕量模式`],
+  [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `已將 ${n} 個帳號切回網頁模式`],
+];
+
 export function tBackend(source: string): string {
-  if (language !== "en" || !source || !CJK_RE.test(source)) {
+  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
+  if (language === "zh-TW") {
+    if (Object.hasOwn(traditionalChineseTaiwan, trimmed)) return traditionalChineseTaiwan[trimmed];
+    for (const [re, formatter] of BACKEND_PATTERN_RULES_TW) {
+      const match = trimmed.match(re);
+      if (match) return formatter(...match);
+    }
+    return source;
+  }
   if (Object.hasOwn(translations, trimmed)) {
     return translations[trimmed];
   }

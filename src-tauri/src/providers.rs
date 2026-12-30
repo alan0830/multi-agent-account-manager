@@ -268,7 +268,11 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         short_name: "Cue".to_string(),
         enabled: true,
         status_text: "已启用".to_string(),
-        entry_url: "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcuedev".to_string(),
+        entry_url: (if cfg!(desktop) {
+          "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dmaam-taiwan-cue"
+        } else {
+          "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcuedev"
+        }).to_string(),
         homepage_url: "https://cue.im/".to_string(),
         callback_origins: vec![
           "https://cue.im".to_string(),
