@@ -521,6 +521,21 @@ impl InnerState {
   }
 }
 
+#[cfg(desktop)]
+type DesktopLayoutCache = std::sync::Mutex<HashMap<String, Option<(i32, i32, u32, u32)>>>;
+type GroupInteractionWaiters =
+  std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<(String, Option<String>)>>>;
+type ProxyPoolRouteCandidates = (String, Vec<(String, String, Url)>, usize, bool, bool);
+#[cfg(desktop)]
+type DesktopProfileCacheCandidates = Vec<(String, PathBuf)>;
+type ReviewPipelineJob = (
+  usize,
+  AccountKey,
+  String,
+  Option<String>,
+  Option<ProviderId>,
+);
+
 pub(crate) struct InnerState {
   storage: AccountStorage,
   pub(crate) app_data_dir: PathBuf,
@@ -583,7 +598,7 @@ pub(crate) struct InnerState {
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   desktop_extra_blocked: bool,
   #[cfg(desktop)]
-  desktop_layout_cache: std::sync::Mutex<HashMap<String, Option<(i32, i32, u32, u32)>>>,
+  desktop_layout_cache: DesktopLayoutCache,
   #[cfg(desktop)]
   desktop_extra_zoom_cache: std::sync::Mutex<HashMap<String, f64>>,
   global_shortcut_active: bool,
@@ -1246,8 +1261,7 @@ pub struct SessionManager {
     std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
   dot_followup_watchers:
     std::sync::Mutex<HashMap<String, (String, tokio::sync::watch::Sender<bool>)>>,
-  group_webview_interactions:
-    std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<(String, Option<String>)>>>,
+  group_webview_interactions: GroupInteractionWaiters,
   remote_tool_waiters:
     std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<RemoteToolExecResult>>>,
   #[cfg(desktop)]
@@ -3112,7 +3126,7 @@ impl SessionManager {
     session_nonce: Option<&str>,
     preferred_node_id: Option<&str>,
     expand_rand: bool,
-  ) -> Result<Option<(String, Vec<(String, String, Url)>, usize, bool, bool)>, String> {
+  ) -> Result<Option<ProxyPoolRouteCandidates>, String> {
     let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) else {
       return Ok(None);
     };
@@ -4334,7 +4348,7 @@ impl SessionManager {
     app_data_dir: &Path,
     valid_uuids: &HashSet<String>,
     active_uuids: &HashSet<String>,
-  ) -> (Vec<(String, PathBuf)>, Vec<(String, PathBuf)>) {
+  ) -> (DesktopProfileCacheCandidates, DesktopProfileCacheCandidates) {
     const PER_ACCOUNT_CACHE_LIMIT_BYTES: u64 = 48 * 1024 * 1024;
     const TOTAL_COLD_CACHE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
     const CACHE_SUBDIRS: &[&str] = &[

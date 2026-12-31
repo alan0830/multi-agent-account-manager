@@ -2220,8 +2220,8 @@ impl SessionManager {
       serde_json::json!(Self::LINK_SHIM_HOSTS),
     );
 
-    let pending_downloads: Arc<std::sync::Mutex<HashMap<String, VecDeque<(u64, PathBuf)>>>> =
-      Arc::new(std::sync::Mutex::new(HashMap::new()));
+    type PendingDownloads = Arc<std::sync::Mutex<HashMap<String, VecDeque<(u64, PathBuf)>>>>;
+    let pending_downloads: PendingDownloads = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let mgr_for_dl = Arc::clone(self);
     let app_for_dl = app.clone();
     let pending_for_dl = Arc::clone(&pending_downloads);

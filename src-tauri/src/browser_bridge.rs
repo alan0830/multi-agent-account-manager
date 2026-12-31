@@ -1095,11 +1095,13 @@ struct ClientPendingRpc {
   gemini_waiters: StdMutex<HashMap<String, oneshot::Sender<GeminiBridgeRpcOutcome>>>,
 }
 
+type BrowserApprovalWaiters = Arc<StdMutex<HashMap<(String, String), oneshot::Sender<bool>>>>;
+
 #[derive(Clone)]
 struct ClientSession {
   ws_tx: mpsc::UnboundedSender<String>,
   rpc: Arc<ClientPendingRpc>,
-  approval_waiters: Arc<StdMutex<HashMap<(String, String), oneshot::Sender<bool>>>>,
+  approval_waiters: BrowserApprovalWaiters,
   user_step_waiters: Arc<StdMutex<HashMap<String, oneshot::Sender<String>>>>,
   active_cancels: Arc<StdMutex<HashMap<String, oneshot::Sender<()>>>>,
   takeover_senders: Arc<StdMutex<HashMap<String, watch::Sender<bool>>>>,

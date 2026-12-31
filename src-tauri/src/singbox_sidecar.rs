@@ -2554,9 +2554,11 @@ async fn run_sub_dns_forwarder(sock: std::sync::Arc<tokio::net::UdpSocket>, serv
   else {
     return;
   };
-  let cache: std::sync::Arc<
+  type DnsResponseCache = std::sync::Arc<
     std::sync::Mutex<std::collections::HashMap<(String, u16), (Vec<u8>, std::time::Instant)>>,
-  > = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+  >;
+  let cache: DnsResponseCache =
+    std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
   let mut buf = vec![0u8; 4096];
   loop {
     let Ok((n, peer)) = sock.recv_from(&mut buf).await else {
@@ -3518,15 +3520,14 @@ mod desktop_runtime {
     std::sync::atomic::AtomicBool::new(false);
   static ACTIVE_BYPASS_REQUIRED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-  static LAST_ROUTE_FINGERPRINT: OnceLock<
-    Mutex<
-      Option<(
-        Option<std::net::IpAddr>,
-        Option<std::net::IpAddr>,
-        Option<std::net::IpAddr>,
-      )>,
-    >,
-  > = OnceLock::new();
+  type PoolProbeOutcome = Result<(u64, String), String>;
+  type PoolNodeProbeResult = (String, String, PoolProbeOutcome);
+  type RouteFingerprint = (
+    Option<std::net::IpAddr>,
+    Option<std::net::IpAddr>,
+    Option<std::net::IpAddr>,
+  );
+  static LAST_ROUTE_FINGERPRINT: OnceLock<Mutex<Option<RouteFingerprint>>> = OnceLock::new();
   static WATCHDOG_STARTED: OnceLock<()> = OnceLock::new();
   static CHILD_STATE: OnceLock<Mutex<Option<ManagedChild>>> = OnceLock::new();
   static POOL_LOCAL_URLS: OnceLock<std::sync::RwLock<HashMap<String, Vec<PoolLocalNode>>>> =
@@ -3556,13 +3557,12 @@ mod desktop_runtime {
     Some(cleaned.chars().take(160).collect())
   }
 
-  fn spawn_stderr_drainer(
-    child: &mut Child,
-    capture_ring: bool,
-  ) -> Option<(
+  type StderrDrainer = (
     Option<std::sync::Arc<Mutex<Vec<String>>>>,
     std::thread::JoinHandle<()>,
-  )> {
+  );
+
+  fn spawn_stderr_drainer(child: &mut Child, capture_ring: bool) -> Option<StderrDrainer> {
     let stderr = child.stderr.take()?;
     let local_buf = if capture_ring {
       None
@@ -4862,7 +4862,8 @@ mod desktop_runtime {
       active_items.len() + if relay_spec.is_some() { 1 } else { 0 } + chained_specs.len() + 1;
 
     let mut last_start_err: Option<String> = None;
-    let mut started_tuple: Option<(Vec<u16>, Option<u16>, Vec<u16>, u16, PathBuf, Child)> = None;
+    type StartedProxyProcess = (Vec<u16>, Option<u16>, Vec<u16>, u16, PathBuf, Child);
+    let mut started_tuple: Option<StartedProxyProcess> = None;
     let mut use_clash_api = true;
     for attempt in 0..3 {
       let ports = allocate_free_ports(total_ports)?;
@@ -5346,10 +5347,12 @@ mod desktop_runtime {
 
   const DELAY_PROBE_URL_ENCODED: &str = "http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204";
 
+  type ClashApiNodes = HashMap<String, (String, String, bool)>;
+
   fn get_persistent_clash_api_info(
     bypass_iface: Option<&str>,
     enable_ipv6: bool,
-  ) -> Option<(u16, HashMap<String, (String, String, bool)>)> {
+  ) -> Option<(u16, ClashApiNodes)> {
     let lock = CHILD_STATE.get()?;
     let mut guard = lock.lock().ok()?;
     let managed = guard.as_mut()?;
@@ -5454,7 +5457,7 @@ mod desktop_runtime {
     progress: Option<&PoolTestProgressCtx>,
   ) -> Result<Vec<(String, String, Result<(u64, String), String>)>, String> {
     let rt_dir = runtime_dir(app)?;
-    let mut invalid_results: Vec<(String, String, Result<(u64, String), String>)> = Vec::new();
+    let mut invalid_results: Vec<PoolNodeProbeResult> = Vec::new();
     let active_owned: Vec<SubscriptionNode> = active.iter().map(|n| (*n).clone()).collect();
     let valid_nodes: Vec<SubscriptionNode> = if check_nodes_subset_async(
       rt_dir.clone(),
@@ -5559,7 +5562,7 @@ mod desktop_runtime {
     progress: Option<&PoolTestProgressCtx>,
   ) -> Result<Vec<(String, String, Result<(u64, String), String>)>, String> {
     let rt_dir = runtime_dir(app)?;
-    let mut invalid_results: Vec<(String, String, Result<(u64, String), String>)> = Vec::new();
+    let mut invalid_results: Vec<PoolNodeProbeResult> = Vec::new();
     let active_owned: Vec<SubscriptionNode> = active.iter().map(|n| (*n).clone()).collect();
     let valid_nodes: Vec<SubscriptionNode> = if check_nodes_subset_async(
       rt_dir.clone(),
@@ -5978,8 +5981,7 @@ mod desktop_runtime {
       }
     }
 
-    let mut results: Vec<(String, Result<(u64, String), String>)> =
-      Vec::with_capacity(proxies.len());
+    let mut results: Vec<(String, PoolProbeOutcome)> = Vec::with_capacity(proxies.len());
     for (raw, resolved) in direct_items {
       let outcome =
         crate::platform::test_proxy_node_for_target_with_options(&resolved, target_url, false)

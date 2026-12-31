@@ -10,6 +10,13 @@ pub(crate) enum ResolvedBrainTarget {
   External(ExternalAgentRecord),
 }
 
+type PreparedDirectTarget = (
+  String,
+  Option<ExternalAgentRecord>,
+  Option<String>,
+  Vec<ResolvedBrainTarget>,
+);
+
 enum DirectOutcomeData {
   Protocol {
     target_key: AccountKey,
@@ -349,15 +356,7 @@ impl SessionManager {
   fn prepare_direct_external_or_brain_send(
     locked: &InnerState,
     key: &AccountKey,
-  ) -> Result<
-    (
-      String,
-      Option<ExternalAgentRecord>,
-      Option<String>,
-      Vec<ResolvedBrainTarget>,
-    ),
-    String,
-  > {
+  ) -> Result<PreparedDirectTarget, String> {
     let ext_opt = locked
       .store
       .external_agents

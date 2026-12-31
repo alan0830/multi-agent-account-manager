@@ -409,7 +409,8 @@ struct EncryptedEventEnvelope {
 }
 
 fn cached_event_master_key(passphrase: &str, scope: &str) -> [u8; 32] {
-  static CACHE: OnceLock<StdMutex<HashMap<(String, String), [u8; 32]>>> = OnceLock::new();
+  type EventMasterKeyCache = StdMutex<HashMap<(String, String), [u8; 32]>>;
+  static CACHE: OnceLock<EventMasterKeyCache> = OnceLock::new();
   let map = CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
   let key_id = (passphrase.to_string(), scope.to_string());
   if let Ok(guard) = map.lock() {

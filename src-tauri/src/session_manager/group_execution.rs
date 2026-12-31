@@ -4544,13 +4544,7 @@ impl SessionManager {
     group_id: String,
     user_msg_id: String,
     raw_user_content: String,
-    jobs: Vec<(
-      usize,
-      AccountKey,
-      String,
-      Option<String>,
-      Option<ProviderId>,
-    )>,
+    jobs: Vec<ReviewPipelineJob>,
   ) {
     self
       .run_group_review_pipeline_from(
@@ -4571,13 +4565,7 @@ impl SessionManager {
     user_msg_id: String,
     raw_user_content: String,
     initial_completed: Vec<(String, String)>,
-    jobs: Vec<(
-      usize,
-      AccountKey,
-      String,
-      Option<String>,
-      Option<ProviderId>,
-    )>,
+    jobs: Vec<ReviewPipelineJob>,
   ) {
     let stop_ver = self.group_stop_version(&group_id);
     let mut completed: Vec<(String, String)> = initial_completed;

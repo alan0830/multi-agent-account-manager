@@ -1,5 +1,7 @@
 use super::*;
 
+type CommanderWorkerResult = (String, String, Result<String, String>);
+
 impl SessionManager {
   pub(crate) fn normalize_group_member_key(raw: &AccountKey) -> Option<AccountKey> {
     if raw.provider_id.is_cue() {
@@ -2627,7 +2629,7 @@ impl SessionManager {
     group: &GroupChatRecord,
     user_msg_id: &str,
     round: u8,
-  ) -> Result<Vec<(String, String, Result<String, String>)>, String> {
+  ) -> Result<Vec<CommanderWorkerResult>, String> {
     let mut results = Vec::new();
     for message in &group.messages {
       let Some(task) = message.task.as_ref().filter(|task| {
@@ -2754,13 +2756,7 @@ impl SessionManager {
         user_msg_id: String,
         prompt: String,
         completed: Vec<(String, String)>,
-        remaining_jobs: Vec<(
-          usize,
-          AccountKey,
-          String,
-          Option<String>,
-          Option<ProviderId>,
-        )>,
+        remaining_jobs: Vec<ReviewPipelineJob>,
       },
       Commander,
       CommanderParent(String),

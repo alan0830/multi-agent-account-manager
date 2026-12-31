@@ -37,7 +37,8 @@ fn is_transient_accept_error(err: &std::io::Error) -> bool {
 const MAX_WEBVIEW_BRIDGE_ENTRIES: usize = 48;
 const MAX_MEDIA_BRIDGE_ENTRIES: usize = 32;
 
-static BRIDGE_MAP: OnceLock<Mutex<HashMap<(String, bool, bool), BridgeEntry>>> = OnceLock::new();
+type BridgeRegistry = Mutex<HashMap<(String, bool, bool), BridgeEntry>>;
+static BRIDGE_MAP: OnceLock<BridgeRegistry> = OnceLock::new();
 static BRIDGE_LAST_ERRORS: OnceLock<Mutex<HashMap<u16, (Instant, String)>>> = OnceLock::new();
 
 fn is_client_disconnect_noise(message: &str) -> bool {
