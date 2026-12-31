@@ -233,12 +233,11 @@ fn inject_local_build_env() {
         continue;
       }
       let mut val = v.trim();
-      if (val.starts_with('"') && val.ends_with('"'))
-        || (val.starts_with('\'') && val.ends_with('\''))
+      if val.len() >= 2
+        && ((val.starts_with('"') && val.ends_with('"'))
+          || (val.starts_with('\'') && val.ends_with('\'')))
       {
-        if val.len() >= 2 {
-          val = &val[1..val.len() - 1];
-        }
+        val = &val[1..val.len() - 1];
       }
       let val = val.trim();
       if !val.is_empty() {
