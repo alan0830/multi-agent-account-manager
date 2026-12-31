@@ -1,0 +1,81 @@
+name: Publish approved MAAM Taiwan 1.1.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-maam-1.1.1.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-maam-1.1.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    # One-time explicitly approved publication; no future push or other version can publish.
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.ref == 'refs/heads/main' && github.event.before == 'b1f5ba95247236b293eec34fa77b79fba5878596'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TESTED_SHA: b1f5ba95247236b293eec34fa77b79fba5878596
+      RUN_ID: '52896142225'
+      ARTIFACT_ID: '18302769351'
+      ARTIFACT_SHA256: '4a29a9f2b8db66d234d4223f44411deb3e3a8d0b89023c874b4e3bf53b6cf4a1'
+      TAG: v1.1.1-community
+    steps:
+      - name: Verify approved main commit and successful original Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/commits/$GITHUB_SHA" | jq -e --arg sha "$TESTED_SHA" '.parents | length == 1 and .[0].sha == $sha'
+          gh api "repos/$GH_REPO/commits/$GITHUB_SHA" | jq -e '.files | length == 1 and .[0].filename == ".github/workflows/publish-maam-1.1.1.yml" and .[0].status == "added"'
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$TESTED_SHA" '.head_sha == $sha and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg sha "$TESTED_SHA" --arg digest "sha256:$ARTIFACT_SHA256" --argjson run "$RUN_ID" '.name == "maam-taiwan-windows-x64-1.1.1" and .expired == false and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+      - name: Download the exact installer Alan tested and validate release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          echo "$ARTIFACT_SHA256  artifact.zip" | sha256sum -c -
+          unzip -q artifact.zip -d release-assets
+          cd release-assets
+          sha256sum -c SHA256SUMS-community.txt
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          name = 'maam-taiwan-community-windows-x64-setup.exe'
+          expected = {name, 'latest-community.json', 'SHA256SUMS-community.txt', 'LICENSE-Apache-2.0.txt', 'LICENSE-sing-box-GPL-3.0.txt', 'RELEASE-AND-LICENSE-NOTES.md'}
+          assert {p.name for p in Path('.').iterdir()} == expected
+          assert all(Path(x).is_file() for x in expected)
+          data = json.loads(Path('latest-community.json').read_text())
+          repo = 'https://github.com/alan0830/multi-agent-account-manager/releases'
+          assert data['edition'] == 'community' and data['version'] == '1.1.1'
+          assert data['release_page_url'] == repo + '/tag/v1.1.1-community'
+          assert set(data['platforms']) == {'windows'}
+          meta = data['platforms']['windows']
+          assert meta['filename'] == name and meta['size'] == Path(name).stat().st_size
+          assert meta['sha256'] == hashlib.file_digest(Path(name).open('rb'), 'sha256').hexdigest()
+          assert meta['url'] == repo + '/download/v1.1.1-community/' + name
+          assert hashlib.file_digest(Path('LICENSE-sing-box-GPL-3.0.txt').open('rb'), 'sha256').hexdigest() == '650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c'
+          PY
+      - name: Create new release with verified assets, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Atomic tag creation prevents replacing any existing tag/release.
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$TESTED_SHA"
+          cat > release-notes.md <<'NOTES'
+          ## MAAM Taiwan 1.1.1（Windows x64 社群版）
+
+          - 帳號列表、訊息列表、會話標題及詳細資料新增常駐鉛筆／修改備註名稱入口。
+          - 新增專用備註名稱編輯對話框：只傳送帳號識別及新名稱，不改動 Cookie、代理或時區設定；保留原完整帳號設定。
+          - 保留繁體中文（臺灣）、獨立 App ID、自主更新來源及 Windows 目前使用者 DPAPI 憑據加密。
+          - 與 MAAM Taiwan 1.1.0 使用相同安裝識別，可直接升級；已安裝 1.1.1 測試版不必重裝。
+
+          此版本使用原始 [Windows CI #4](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52896142225) 的已驗證安裝包。安裝程式未簽署，請核對隨附 SHA-256。附有自動更新清單、授權資訊及校驗碼。sing-box v1.12.24 的對應原始碼：[官方來源](https://github.com/SagerNet/sing-box/tree/v1.12.24)。
+          NOTES
+          gh release create "$TAG" release-assets/* --verify-tag --draft --title "MAAM Taiwan 1.1.1 (Community)" --notes-file release-notes.md
+          gh release view "$TAG" --json tagName,isDraft,assets | jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == true and (.assets | map(.name) | sort) == (["maam-taiwan-community-windows-x64-setup.exe","latest-community.json","SHA256SUMS-community.txt","LICENSE-Apache-2.0.txt","LICENSE-sing-box-GPL-3.0.txt","RELEASE-AND-LICENSE-NOTES.md"] | sort)'
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,tagName,isDraft,assets
