@@ -2106,8 +2106,8 @@ pub mod desktop_browser_login {
       }
       let mut raw = crate::storage::credential_protection::unprotect_raw_dpapi(&decoded[5..])
         .map_err(|_| format!("解密 {display_name} DPAPI 密钥失败，请使用手动粘贴 Cookie"))?;
-      let res = <[u8; 32]>::try_from(raw.as_slice())
-        .map_err(|_| format!("{display_name} 主密钥长度异常"));
+      let res =
+        <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| format!("{display_name} 主密钥长度异常"));
       raw.fill(0);
       res
     }
