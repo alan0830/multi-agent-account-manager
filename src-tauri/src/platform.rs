@@ -4453,14 +4453,12 @@ fn parse_imported_cookies_inner(
                     }
                   }
                 }
-                "expires" => {
-                  if max_age_secs.is_none() {
-                    if let Some(exp) = parse_http_cookie_expires_utc_secs(v_clean) {
-                      if exp <= now_secs {
-                        expired = true;
-                      } else {
-                        max_age_secs = Some((exp - now_secs).clamp(60, 365 * 86_400));
-                      }
+                "expires" if max_age_secs.is_none() => {
+                  if let Some(exp) = parse_http_cookie_expires_utc_secs(v_clean) {
+                    if exp <= now_secs {
+                      expired = true;
+                    } else {
+                      max_age_secs = Some((exp - now_secs).clamp(60, 365 * 86_400));
                     }
                   }
                 }

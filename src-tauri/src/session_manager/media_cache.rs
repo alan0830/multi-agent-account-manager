@@ -2139,22 +2139,20 @@ impl SessionManager {
                 mutated = true;
                 any_new_or_grown = true;
               }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "direct_message_upsert",
-                      format!("{}:{}:{}", key.provider_id.as_str(), key.uuid, mid),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
+              if mutated && locked.persist().is_ok() {
+                mgr.mark_store_dirty();
+                for (mid, payload) in push_events {
+                  Self::spawn_self_hosted_event_push_with_media(
+                    &app_h,
+                    &webdav_cfg,
+                    &mgr.self_hosted_rt,
+                    Some(app_data_dir.clone()),
+                    "direct_message_upsert",
+                    format!("{}:{}:{}", key.provider_id.as_str(), key.uuid, mid),
+                    payload,
+                  );
                 }
+                emitted_snap = Some(Self::snapshot_from_locked(&locked));
               }
             }
           } else {
@@ -2493,22 +2491,20 @@ impl SessionManager {
                 mutated = true;
                 any_new_or_grown = true;
               }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "group_message_upsert",
-                      format!("{group_id}:{mid}"),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
+              if mutated && locked.persist().is_ok() {
+                mgr.mark_store_dirty();
+                for (mid, payload) in push_events {
+                  Self::spawn_self_hosted_event_push_with_media(
+                    &app_h,
+                    &webdav_cfg,
+                    &mgr.self_hosted_rt,
+                    Some(app_data_dir.clone()),
+                    "group_message_upsert",
+                    format!("{group_id}:{mid}"),
+                    payload,
+                  );
                 }
+                emitted_snap = Some(Self::snapshot_from_locked(&locked));
               }
             }
           } else {

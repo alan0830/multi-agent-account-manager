@@ -1992,18 +1992,17 @@ impl SessionManager {
     if oauth_paths.iter().any(|kw| path.contains(kw)) {
       return true;
     }
-    if crate::providers::host_matches(&host_lc, "github.com") {
-      if path == "/login"
+    if crate::providers::host_matches(&host_lc, "github.com")
+      && (path == "/login"
         || path.starts_with("/login/")
         || path == "/session"
         || path.starts_with("/sessions/")
         || path.starts_with("/settings/installations")
         || path.starts_with("/settings/connections")
         || (path.starts_with("/apps/") && path.contains("/installations"))
-        || (has_github_flow_param && (path.starts_with("/apps/") || path.starts_with("/login")))
-      {
-        return true;
-      }
+        || (has_github_flow_param && (path.starts_with("/apps/") || path.starts_with("/login"))))
+    {
+      return true;
     }
     let broker_and_auth_hosts = [
       "pipedream.com",
@@ -2372,12 +2371,8 @@ impl SessionManager {
             muse_connector_nav_active.store(true, Ordering::SeqCst);
             return true;
           }
-          if Self::is_trusted_storage_or_cdn_host(url)
+          Self::is_trusted_storage_or_cdn_host(url)
             && (Self::has_explicit_download_hint(url) || Self::is_probable_download_url(url))
-          {
-            return true;
-          }
-          false
         }
       }
     })
@@ -3136,9 +3131,7 @@ impl SessionManager {
           let (deadline, wv_label, alive_flag) = state;
           let now = now_ms();
           if deadline > now {
-            let sleep_ms = (deadline - now)
-              .min(Self::INITIAL_PROXY_LOAD_TIMEOUT_MS)
-              .max(50);
+            let sleep_ms = (deadline - now).clamp(50, Self::INITIAL_PROXY_LOAD_TIMEOUT_MS);
             tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
             continue;
           }
@@ -5389,19 +5382,20 @@ impl SessionManager {
             let _ = mgr_hotkey.switch_account_by_index(&app_hotkey, idx).await;
           });
         }
-        if key.provider_id.is_muse() && probe.video_limit_hit && !last_video_limit_hit {
-          if !mgr
+        if key.provider_id.is_muse()
+          && probe.video_limit_hit
+          && !last_video_limit_hit
+          && !mgr
             .is_account_video_cooled(&key.provider_id, &key.uuid)
             .await
-          {
-            mgr
-              .mark_muse_video_quota_cooldown_with_reason(
-                &app,
-                &key.uuid,
-                probe.video_limit_reason.as_deref(),
-              )
-              .await;
-          }
+        {
+          mgr
+            .mark_muse_video_quota_cooldown_with_reason(
+              &app,
+              &key.uuid,
+              probe.video_limit_reason.as_deref(),
+            )
+            .await;
         }
         last_video_limit_hit = probe.video_limit_hit;
 

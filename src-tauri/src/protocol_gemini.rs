@@ -394,7 +394,7 @@ pub fn extract_avatar_url(html: &str) -> Option<String> {
     let start = offset + pos;
     let slice = &html[start..];
     let end = slice
-      .find(|c: char| matches!(c, '"' | '\'' | '\\' | '<' | '>' | ' ' | '\n' | '\r' | ','))
+      .find(['"', '\'', '\\', '<', '>', ' ', '\n', '\r', ','])
       .unwrap_or(slice.len());
     let candidate = slice[..end].trim();
     if candidate.len() > marker.len() + 6 && candidate.len() < 400 {

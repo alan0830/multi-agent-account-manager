@@ -4104,8 +4104,8 @@ fn resolve_default_app_data_dir() -> Option<std::path::PathBuf> {
   }
   #[cfg(windows)]
   {
-    return std::env::var_os("APPDATA")
-      .map(|appdata| std::path::PathBuf::from(appdata).join("io.github.alan0830.maam"));
+    std::env::var_os("APPDATA")
+      .map(|appdata| std::path::PathBuf::from(appdata).join("io.github.alan0830.maam"))
   }
   #[cfg(all(not(target_os = "macos"), not(windows)))]
   {

@@ -4426,7 +4426,7 @@ async fn send_and_stream_with_session(
   };
 
   match fetch_dot_profiles(&client, proxy_url, session).await {
-    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+    ProtocolOutcome::NeedsAuth(m) => ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
     ProtocolOutcome::Ok(profiles) => {
       let mut selected = match select_dot_profile(&profiles, bound_thread_url) {
@@ -4500,7 +4500,7 @@ async fn send_and_stream_with_session(
         )
         .await;
       }
-      return ProtocolOutcome::FallbackWebView("未能定位当前 Dot 助手的聊天房间".to_string());
+      ProtocolOutcome::FallbackWebView("未能定位当前 Dot 助手的聊天房间".to_string())
     }
     ProtocolOutcome::FallbackWebView(tbo_err) => {
       let (thread_id, canonical_url) =

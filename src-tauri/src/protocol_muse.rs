@@ -5839,20 +5839,19 @@ async fn try_recover_muse_reply_from_history(
       Duration::from_secs(8),
     )
     .await;
-  if hist_res.is_err() {
-    if reconnect_and_resubscribe_muse(conn, proxy_url, cookie_header, state.session_id.as_deref())
+  if hist_res.is_err()
+    && reconnect_and_resubscribe_muse(conn, proxy_url, cookie_header, state.session_id.as_deref())
       .await
-    {
-      hist_res = conn
-        .unary_json(
-          SERVICE_DAEMON,
-          "GET",
-          &hist_path,
-          &[],
-          Duration::from_secs(8),
-        )
-        .await;
-    }
+  {
+    hist_res = conn
+      .unary_json(
+        SERVICE_DAEMON,
+        "GET",
+        &hist_path,
+        &[],
+        Duration::from_secs(8),
+      )
+      .await;
   }
   let mut recovered_any = false;
   if let Ok((st, hist_val)) = hist_res {

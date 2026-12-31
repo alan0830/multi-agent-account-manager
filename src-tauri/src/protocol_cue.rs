@@ -2597,11 +2597,11 @@ pub async fn run_cue_session_listener(
                 acc.active_order.clear();
                 acc.settled = false;
               }
-              if !out_batch.is_empty() {
-                if event_tx.send((thread_url.clone(), latest_id, out_batch)).is_err() {
-                  let _ = ws.close(None).await;
-                  return CueListenerOutcome::Stopped;
-                }
+              if !out_batch.is_empty()
+                && event_tx.send((thread_url.clone(), latest_id, out_batch)).is_err()
+              {
+                let _ = ws.close(None).await;
+                return CueListenerOutcome::Stopped;
               }
             }
           }

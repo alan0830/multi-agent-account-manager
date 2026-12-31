@@ -498,7 +498,7 @@ fn read_desktop_os_device_name() -> String {
         return clean.to_string();
       }
     }
-    return "Windows".to_string();
+    "Windows".to_string()
   }
   #[cfg(all(not(target_os = "macos"), not(windows), not(mobile)))]
   {

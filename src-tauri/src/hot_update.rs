@@ -612,8 +612,8 @@ pub async fn apply_frontend_hot_update(
     std::fs::write(&tmp, &bytes).map_err(|e| format!("写入缓存文件失败: {e}"))?;
     std::fs::rename(&tmp, &dst).map_err(|e| format!("保存缓存文件失败: {e}"))?;
     done_bytes = done_bytes.saturating_add(bytes.len() as u64);
-    let pct = if total_bytes > 0 {
-      ((done_bytes.saturating_mul(100)) / total_bytes).min(99) as u8
+    let pct = if let Some(ratio) = done_bytes.saturating_mul(100).checked_div(total_bytes) {
+      ratio.min(99) as u8
     } else {
       (((idx + 1) * 100) / missing.len().max(1)).min(99) as u8
     };

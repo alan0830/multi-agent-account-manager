@@ -86,14 +86,14 @@ impl SessionManager {
       let specs = self
         .read_windows_cookie_specs_for_hosts(app, key, hosts)
         .await?;
-      return Ok(
+      Ok(
         specs
           .into_iter()
           .filter(|c| !c.name.trim().is_empty())
           .map(|c| format!("{}={}", c.name.trim(), c.value))
           .collect::<Vec<_>>()
           .join("; "),
-      );
+      )
     }
     #[cfg(mobile)]
     {
@@ -1102,7 +1102,7 @@ impl SessionManager {
           }
         }
       });
-      return Ok(snap);
+      Ok(snap)
     }
 
     #[cfg(not(any(

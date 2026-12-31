@@ -3831,42 +3831,37 @@ mod desktop_runtime {
           let Some((expected_hash, bin_path, config_path, ports)) = exited_info else {
             continue;
           };
-          match spawn_singbox_process(&bin_path, &config_path) {
-            Ok(mut new_child) => {
-              if wait_ports_ready(&ports, &mut new_child).await.is_ok() {
-                let _ = spawn_stderr_drainer(&mut new_child, true);
-                let mut swapped = false;
-                if let Some(lock) = CHILD_STATE.get() {
-                  if let Ok(mut guard) = lock.lock() {
-                    if let Some(ref mut managed) = *guard {
-                      if managed.config_hash == expected_hash {
-                        managed.child = new_child;
-                        swapped = true;
-                      } else {
-                        let _ = new_child.kill();
-                        let _ = new_child.wait();
-                      }
+          if let Ok(mut new_child) = spawn_singbox_process(&bin_path, &config_path) {
+            if wait_ports_ready(&ports, &mut new_child).await.is_ok() {
+              let _ = spawn_stderr_drainer(&mut new_child, true);
+              let mut swapped = false;
+              if let Some(lock) = CHILD_STATE.get() {
+                if let Ok(mut guard) = lock.lock() {
+                  if let Some(ref mut managed) = *guard {
+                    if managed.config_hash == expected_hash {
+                      managed.child = new_child;
+                      swapped = true;
                     } else {
                       let _ = new_child.kill();
                       let _ = new_child.wait();
                     }
+                  } else {
+                    let _ = new_child.kill();
+                    let _ = new_child.wait();
                   }
                 }
-                if swapped {
-                  crate::safe_runtime_eprintln!(
-                    "[sing-box] 检测到核心进程退出，已自动拉起恢复监听"
-                  );
-                  backoff_secs = 15;
-                  consecutive_failures = 0;
-                  last_healthy = std::time::Instant::now();
-                  continue;
-                }
-              } else {
-                let _ = new_child.kill();
-                let _ = new_child.wait();
               }
+              if swapped {
+                crate::safe_runtime_eprintln!("[sing-box] 检测到核心进程退出，已自动拉起恢复监听");
+                backoff_secs = 15;
+                consecutive_failures = 0;
+                last_healthy = std::time::Instant::now();
+                continue;
+              }
+            } else {
+              let _ = new_child.kill();
+              let _ = new_child.wait();
             }
-            Err(_) => {}
           }
           consecutive_failures = consecutive_failures.saturating_add(1);
           backoff_secs = (backoff_secs.saturating_mul(2)).min(300);
@@ -3946,7 +3941,7 @@ mod desktop_runtime {
   }
 
   fn check_nodes_subset(
-    dir: &PathBuf,
+    dir: &std::path::Path,
     bin: &PathBuf,
     nodes: &[&SubscriptionNode],
     bypass_iface: Option<&str>,
@@ -4328,11 +4323,11 @@ mod desktop_runtime {
         if detected_tun.is_none() {
           return TunDetection::default();
         }
-        return TunDetection {
+        TunDetection {
           detected_tun_iface: detected_tun,
           physical_iface: best_phys.map(|(_, n)| n),
           capability_warning: None,
-        };
+        }
       }
     }
     #[cfg(target_os = "linux")]

@@ -239,9 +239,9 @@ impl SessionManager {
           }
         }
       }
-      return ProtocolOutcome::FallbackWebView(
+      ProtocolOutcome::FallbackWebView(
         "等待指纹浏览器 Agent 回复超时，请切到指纹浏览器查看进度".to_string(),
-      );
+      )
     }
     #[cfg(not(desktop))]
     {
@@ -722,7 +722,7 @@ impl SessionManager {
           return Ok(hdr);
         }
       }
-      return res;
+      res
     }
     #[cfg(mobile)]
     {
@@ -912,7 +912,7 @@ impl SessionManager {
           }
         }
       }
-      return Ok(String::new());
+      Ok(String::new())
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -3380,7 +3380,7 @@ impl SessionManager {
         &cookie_header,
         prompt_for_proto,
         attachments,
-        bound_thread_url.as_deref(),
+        bound_thread_url,
         Some(prog_tx.clone()),
       )
       .await

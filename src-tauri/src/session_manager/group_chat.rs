@@ -4218,10 +4218,9 @@ impl SessionManager {
           NavigationDecision::AllowHttps
         ) && Self::normalize_url_for_thread(&target_url)
           != Self::normalize_url_for_thread(&cur_url)
+          && wv.navigate(target_url).is_ok()
         {
-          if wv.navigate(target_url).is_ok() {
-            Self::wait_webview_settled(wv, 24).await;
-          }
+          Self::wait_webview_settled(wv, 24).await;
         }
       }
       return;
@@ -4257,10 +4256,9 @@ impl SessionManager {
         classify_top_level_url(&spec, &new_url, false),
         NavigationDecision::AllowHttps
       ) && Self::normalize_url_for_thread(&new_url) != Self::normalize_url_for_thread(&cur_url)
+        && wv.navigate(new_url).is_ok()
       {
-        if wv.navigate(new_url).is_ok() {
-          Self::wait_webview_settled(wv, 20).await;
-        }
+        Self::wait_webview_settled(wv, 20).await;
       }
     }
   }

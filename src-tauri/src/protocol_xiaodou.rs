@@ -1571,8 +1571,8 @@ pub fn parse_quota_summary(val: &Value) -> (Option<String>, Option<u8>, Option<Q
 
   let computed_pct = if exhausted {
     Some(100)
-  } else if total_sum > 0 {
-    Some(((used_sum.saturating_mul(100)) / total_sum).min(100) as u8)
+  } else if let Some(ratio) = used_sum.saturating_mul(100).checked_div(total_sum) {
+    Some(ratio.min(100) as u8)
   } else {
     primary_pct
   };
