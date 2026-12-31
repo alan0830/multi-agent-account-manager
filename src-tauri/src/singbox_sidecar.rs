@@ -1032,12 +1032,10 @@ fn parse_uri_line(raw_line: &str) -> Option<SubscriptionNode> {
   let parsed = Url::parse(line).ok()?;
   let scheme = parsed.scheme().to_ascii_lowercase();
   let server = parsed.host_str()?.trim_matches(['[', ']']).to_string();
-  let port = parsed
-    .port_or_known_default()
-    .or_else(|| match scheme.as_str() {
-      "anytls" | "trojan" | "hysteria2" | "hy2" | "tuic" => Some(443),
-      _ => None,
-    })?;
+  let port = parsed.port_or_known_default().or(match scheme.as_str() {
+    "anytls" | "trojan" | "hysteria2" | "hy2" | "tuic" => Some(443),
+    _ => None,
+  })?;
   let name = parsed
     .fragment()
     .map(percent_decode)
@@ -2474,9 +2472,9 @@ async fn query_udp_upstream(upstream: &str, query: &[u8]) -> Option<Vec<u8>> {
     .trim()
     .strip_prefix("udp://")
     .unwrap_or_else(|| upstream.trim());
-  let addr = if stripped.contains(':') && !stripped.starts_with('[') {
-    stripped.to_string()
-  } else if stripped.starts_with('[') && stripped.contains("]:") {
+  let addr = if (stripped.contains(':') && !stripped.starts_with('['))
+    || (stripped.starts_with('[') && stripped.contains("]:"))
+  {
     stripped.to_string()
   } else {
     format!("{stripped}:53")
@@ -4268,8 +4266,10 @@ mod desktop_runtime {
           if !is_default_or_split {
             continue;
           }
-          let mut if_row = MIB_IF_ROW2::default();
-          if_row.InterfaceLuid = row.InterfaceLuid;
+          let mut if_row = MIB_IF_ROW2 {
+            InterfaceLuid: row.InterfaceLuid,
+            ..Default::default()
+          };
           if GetIfEntry2(&mut if_row).0 != 0 || if_row.OperStatus != IfOperStatusUp {
             continue;
           }
@@ -4687,9 +4687,7 @@ mod desktop_runtime {
             })
           }
           None => {
-            if relay_spec.is_none() {
-              return None;
-            }
+            relay_spec.as_ref()?;
             None
           }
         };
@@ -5109,9 +5107,7 @@ mod desktop_runtime {
     };
     let mut guard = ChildGuard::new(child, cfg_path);
     if let Some(c) = guard.child_mut() {
-      if let Err(err) = wait_ports_ready(&[port], c).await {
-        return Err(err);
-      }
+      wait_ports_ready(&[port], c).await?;
     }
     let drainer = guard
       .child_mut()
@@ -5238,9 +5234,7 @@ mod desktop_runtime {
     };
     let mut guard = ChildGuard::new(child, cfg_path);
     if let Some(c) = guard.child_mut() {
-      if let Err(err) = wait_ports_ready(&[port], c).await {
-        return Err(err);
-      }
+      wait_ports_ready(&[port], c).await?;
     }
     let drainer = guard
       .child_mut()
@@ -5524,9 +5518,7 @@ mod desktop_runtime {
     };
     let mut guard = ChildGuard::new(child, cfg_path);
     if let Some(c) = guard.child_mut() {
-      if let Err(err) = wait_ports_ready(&[clash_api_port], c).await {
-        return Err(err);
-      }
+      wait_ports_ready(&[clash_api_port], c).await?;
     }
     let _batch_drainer = guard
       .child_mut()
@@ -5645,9 +5637,7 @@ mod desktop_runtime {
       };
       let mut guard = ChildGuard::new(child, cfg_path);
       if let Some(c) = guard.child_mut() {
-        if let Err(err) = wait_ports_ready(&ports, c).await {
-          return Err(err);
-        }
+        wait_ports_ready(&ports, c).await?;
       }
       let _drainer = guard
         .child_mut()
@@ -5890,9 +5880,7 @@ mod desktop_runtime {
     };
     let mut guard = ChildGuard::new(child, cfg_path);
     if let Some(c) = guard.child_mut() {
-      if let Err(err) = wait_ports_ready(&ports, c).await {
-        return Err(err);
-      }
+      wait_ports_ready(&ports, c).await?;
     }
     let _drainer = guard
       .child_mut()

@@ -2457,12 +2457,12 @@ impl XiaodouSseAccumulator {
       self.block_order.push(key.clone());
     }
     let entry = self.blocks.entry(key).or_default();
-    if overwrite || entry.content.is_empty() {
-      entry.content = text.to_string();
-    } else if allow_prefix_replace
-      && entry.content.chars().count() >= 2
-      && text.starts_with(entry.content.as_str())
-      && text.len() >= entry.content.len()
+    if overwrite
+      || entry.content.is_empty()
+      || (allow_prefix_replace
+        && entry.content.chars().count() >= 2
+        && text.starts_with(entry.content.as_str())
+        && text.len() >= entry.content.len())
     {
       entry.content = text.to_string();
     } else {
@@ -2498,12 +2498,12 @@ impl XiaodouSseAccumulator {
     if code.is_empty() {
       return;
     }
-    if overwrite || entry.content.is_empty() {
-      entry.content = code.to_string();
-    } else if allow_prefix_replace
-      && entry.content.chars().count() >= 2
-      && code.starts_with(entry.content.as_str())
-      && code.len() >= entry.content.len()
+    if overwrite
+      || entry.content.is_empty()
+      || (allow_prefix_replace
+        && entry.content.chars().count() >= 2
+        && code.starts_with(entry.content.as_str())
+        && code.len() >= entry.content.len())
     {
       entry.content = code.to_string();
     } else {
@@ -2794,7 +2794,7 @@ fn merge_distinct_text_segment(target: &mut String, segment: &str) {
   if target.is_empty() {
     *target = clean.to_string();
   } else if target.contains(clean) {
-    return;
+    // Existing segment already contains all of this text.
   } else if clean.contains(target.as_str()) {
     *target = clean.to_string();
   } else {

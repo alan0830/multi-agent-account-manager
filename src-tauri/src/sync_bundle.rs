@@ -1572,8 +1572,7 @@ pub fn normalize_github_gist_id(raw: &str) -> Result<Option<String>, String> {
   let clean = if let Some(rest) = trimmed.strip_prefix("https://gist.github.com/") {
     rest
       .split('/')
-      .filter(|s| !s.is_empty())
-      .last()
+      .rfind(|s| !s.is_empty())
       .unwrap_or("")
       .trim()
   } else {

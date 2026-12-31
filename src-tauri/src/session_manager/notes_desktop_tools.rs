@@ -1723,7 +1723,7 @@ impl SessionManager {
           }
         }
         None if act.tool.starts_with("diehao_studio_") => {
-          match crate::extensions::execute_studio_mcp_tool(&app, self, &act.tool, &act.args).await {
+          match crate::extensions::execute_studio_mcp_tool(app, self, &act.tool, &act.args).await {
             Ok(val) => {
               let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
               let clipped: String = text.chars().take(6000).collect();
@@ -1846,7 +1846,7 @@ impl SessionManager {
             .map(|e| e.name.clone())
         })
         .unwrap_or_else(|| {
-          if crate::storage::is_local_brain_channel_key(&key) {
+          if crate::storage::is_local_brain_channel_key(key) {
             if cfg!(mobile) {
               "本机内置大脑".to_string()
             } else {
@@ -1925,7 +1925,7 @@ impl SessionManager {
         task: None,
       };
       let keep_ctx_history =
-        key.provider_id.is_muse() || crate::storage::is_local_brain_channel_key(&key);
+        key.provider_id.is_muse() || crate::storage::is_local_brain_channel_key(key);
       let (bound_thread_url, last_remote_event_id, muse_ctx_msgs) =
         if chat.messages.iter().any(|m| m.id == assistant_msg_id) {
           let ctx_msgs = if keep_ctx_history {
@@ -1986,7 +1986,7 @@ impl SessionManager {
       Self::build_context_desktop_prompt(&locked).unwrap_or_default()
     };
     let effective_followup =
-      if key.provider_id.is_muse() || crate::storage::is_local_brain_channel_key(&key) {
+      if key.provider_id.is_muse() || crate::storage::is_local_brain_channel_key(key) {
         Self::build_muse_direct_prompt(&prep.3, &followup_prompt).unwrap_or(followup_prompt)
       } else {
         followup_prompt
@@ -2457,7 +2457,7 @@ impl SessionManager {
               }
               None if act.tool.starts_with("diehao_studio_") => {
                 last_host = "创意工作台".to_string();
-                match crate::extensions::execute_studio_mcp_tool(&app, self, &act.tool, &act.args)
+                match crate::extensions::execute_studio_mcp_tool(app, self, &act.tool, &act.args)
                   .await
                 {
                   Ok(val) => {
@@ -3928,7 +3928,7 @@ impl SessionManager {
 
     if snap.settings.reply_notification_enabled {
       let app_perm = app.clone();
-      let _ = tokio::task::spawn_blocking(move || {
+      drop(tokio::task::spawn_blocking(move || {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
         let notif = app_perm.notification();
         if matches!(
@@ -3937,7 +3937,7 @@ impl SessionManager {
         ) {
           let _ = notif.request_permission();
         }
-      });
+      }));
     }
 
     Ok(snap)

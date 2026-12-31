@@ -426,18 +426,13 @@ pub struct ImWechatQrPollResult {
   pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ComputerUseApprovalMode {
   AlwaysAsk,
+  #[default]
   AutoGuiAskShell,
   AutoAll,
-}
-
-impl Default for ComputerUseApprovalMode {
-  fn default() -> Self {
-    Self::AutoGuiAskShell
-  }
 }
 
 pub fn default_computer_use_blocklist() -> Vec<String> {

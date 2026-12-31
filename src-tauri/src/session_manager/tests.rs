@@ -729,7 +729,7 @@ async fn hybrid_external_agents_a2a_anti_loop_and_thread_bindings() {
     "我先给出初稿，请 @DeepSeek-API 自查无意义，请 @ClaudeCLI 复核，也可问 @Muse-C",
     &api_key,
     &members,
-    &[api_key.clone()],
+    std::slice::from_ref(&api_key),
     2,
     false,
     3,

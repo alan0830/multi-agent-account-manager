@@ -1894,8 +1894,8 @@ impl SessionManager {
       let suffix = format!(":{uuid}");
       let direct_key = format!("direct:{uuid}");
       let keys_to_remove: Vec<String> = map
-        .iter()
-        .filter_map(|(k, _)| {
+        .keys()
+        .filter_map(|k| {
           if k == &direct_key || k.ends_with(&suffix) {
             Some(k.clone())
           } else {

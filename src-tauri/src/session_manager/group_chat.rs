@@ -2421,17 +2421,12 @@ impl SessionManager {
         locked
           .account_cooldown_until_ms
           .insert(current_key.clone(), now + AUTO_ROUTE_COOLDOWN_MS);
-        let Some(channel_pid) = auto_channel.filter(|_| attempt < 3) else {
-          return None;
-        };
-        let Some(g_idx) = locked
+        let channel_pid = auto_channel.filter(|_| attempt < 3)?;
+        let g_idx = locked
           .store
           .group_chats
           .iter()
-          .position(|g| g.id == group_id)
-        else {
-          return None;
-        };
+          .position(|g| g.id == group_id)?;
         let can_failover = self.group_stop_version(group_id) == initial_stop_ver
           && locked.store.group_chats[g_idx]
             .messages

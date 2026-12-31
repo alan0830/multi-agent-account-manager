@@ -4584,14 +4584,12 @@ impl SessionManager {
                 message.status,
                 GroupReplyStatus::Done | GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
               );
-              let should_update = if existing_terminal && !incoming_terminal {
-                false
-              } else if existing_msg.status == GroupReplyStatus::WaitingApproval
-                && matches!(
-                  message.status,
-                  GroupReplyStatus::Sending | GroupReplyStatus::Streaming
-                )
-              {
+              let should_update = if (existing_terminal && !incoming_terminal)
+                || (existing_msg.status == GroupReplyStatus::WaitingApproval
+                  && matches!(
+                    message.status,
+                    GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+                  )) {
                 false
               } else if message.status == GroupReplyStatus::WaitingApproval
                 && existing_msg.status == GroupReplyStatus::WaitingApproval

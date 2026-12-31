@@ -70,9 +70,7 @@ impl SessionManager {
               SetupAbort::Fallback
             })
           } else {
-            let Some(spec) = resolve_provider(&member_key.provider_id) else {
-              return None;
-            };
+            let spec = resolve_provider(&member_key.provider_id)?;
             match Self::resolve_account_effective_proxy(&locked.store, acc) {
               Err(err) => Err(if cfg!(not(desktop)) {
                 SetupAbort::MobileError(format!("代理配置未就绪：{err}"))
@@ -175,7 +173,7 @@ impl SessionManager {
       None => stage_instruction.map(ToString::to_string),
     };
 
-    let Some((_, _, base_prompt, fingerprint, context_ids)) = self
+    let (_, _, base_prompt, fingerprint, context_ids) = self
       .build_turn_prompt_for_member(
         group_id,
         member_key,
@@ -186,10 +184,7 @@ impl SessionManager {
         inlined_stage.as_deref(),
         hop_depth,
       )
-      .await
-    else {
-      return None;
-    };
+      .await?;
     let followup_atts = crate::desktop_tools::take_group_followup_attachments(msg_id);
     let needs_binary_uploads = member_key.provider_id.is_hark()
       || member_key.provider_id.is_muse()
@@ -1946,7 +1941,7 @@ impl SessionManager {
       return None;
     }
 
-    let Some((system_section, user_section, full_prompt, _, _)) = self
+    let (system_section, user_section, full_prompt, _, _) = self
       .build_turn_prompt_for_member(
         group_id,
         member_key,
@@ -1957,10 +1952,7 @@ impl SessionManager {
         stage_instruction,
         hop_depth,
       )
-      .await
-    else {
-      return None;
-    };
+      .await?;
 
     let user_uploads_with_paths = self
       .load_turn_attachments_for_msg(
@@ -2491,9 +2483,7 @@ impl SessionManager {
     if best_expanded.chars().count() <= card_preview.chars().count() + 24 {
       return preview_text.to_string();
     }
-    if intro_prefix.is_empty() {
-      best_expanded
-    } else if best_expanded.starts_with(&intro_prefix) {
+    if intro_prefix.is_empty() || best_expanded.starts_with(&intro_prefix) {
       best_expanded
     } else {
       format!("{intro_prefix}\n\n{best_expanded}")
@@ -2558,7 +2548,7 @@ impl SessionManager {
     {
       Self::wake_and_settle_group_webview(&wv).await;
 
-      let Some((_, _, prompt_text, mut fingerprint, mut context_ids)) = self
+      let (_, _, prompt_text, mut fingerprint, mut context_ids) = self
         .build_turn_prompt_for_member(
           group_id,
           member_key,
@@ -2569,10 +2559,7 @@ impl SessionManager {
           stage_instruction,
           hop_depth,
         )
-        .await
-      else {
-        return None;
-      };
+        .await?;
 
       let (adapter, pre_send_norm) = {
         let locked = self.inner.lock().await;

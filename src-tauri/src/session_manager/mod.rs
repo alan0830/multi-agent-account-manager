@@ -1583,8 +1583,7 @@ impl SessionManager {
     let tx = notifiers
       .entry(group_id.to_string())
       .or_insert_with(|| tokio::sync::watch::channel(cur).0);
-    let rx = tx.subscribe();
-    rx
+    tx.subscribe()
   }
 
   pub(crate) async fn acquire_account_protocol_channel(
@@ -2741,9 +2740,9 @@ impl SessionManager {
       let app_h = app.clone();
       let title_owned = title;
       let body_owned = body;
-      let _ = tokio::task::spawn_blocking(move || {
+      drop(tokio::task::spawn_blocking(move || {
         Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
-      });
+      }));
     }
   }
 
@@ -2793,7 +2792,7 @@ impl SessionManager {
         .store
         .accounts
         .iter()
-        .find(|a| &a.provider_id == &key.provider_id && a.uuid == key.uuid)
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .cloned()
     };
     let Some(acc) = acc_opt else {
@@ -4404,7 +4403,7 @@ impl SessionManager {
       }
     }
     if total_cold_bytes > TOTAL_COLD_CACHE_LIMIT_BYTES {
-      cold_profiles.sort_by(|a, b| b.2.cmp(&a.2));
+      cold_profiles.sort_by_key(|a| std::cmp::Reverse(a.2));
       for (name, path, bytes) in cold_profiles {
         if total_cold_bytes <= TOTAL_COLD_CACHE_LIMIT_BYTES {
           break;
@@ -4601,7 +4600,7 @@ impl SessionManager {
         }
         {
           let locked = self.inner.lock().await;
-          locked.invalidate_webview_layout_cache(&wv.label());
+          locked.invalidate_webview_layout_cache(wv.label());
         }
         let _ = wv.hide();
         if platform::try_suspend_windows_webview(&wv).await {

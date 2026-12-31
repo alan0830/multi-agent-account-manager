@@ -462,12 +462,11 @@ fn build_openai_user_content(
       "text": notice
     }));
   }
-  if parts.len() == 1
+  if (parts.len() == 1
     && !user_prompt.trim().is_empty()
-    && parts[0].get("type").and_then(|v| v.as_str()) == Some("text")
+    && parts[0].get("type").and_then(|v| v.as_str()) == Some("text"))
+    || parts.is_empty()
   {
-    Value::String(user_prompt.to_string())
-  } else if parts.is_empty() {
     Value::String(user_prompt.to_string())
   } else {
     Value::Array(parts)

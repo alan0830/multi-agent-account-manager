@@ -201,9 +201,7 @@ impl SessionManager {
       let labels = locked
         .warm_pool
         .values()
-        .flat_map(|e| {
-          std::iter::once(e.webview_label.clone()).chain(e.popup_label.clone().into_iter())
-        })
+        .flat_map(|e| std::iter::once(e.webview_label.clone()).chain(e.popup_label.clone()))
         .collect::<Vec<_>>();
       #[cfg(not(desktop))]
       let labels: Vec<String> = Vec::new();
@@ -1667,13 +1665,11 @@ impl SessionManager {
 
   fn take_prefix_within_limits(text: &str, max_chars: usize, max_bytes: usize) -> String {
     let mut out = String::new();
-    let mut chars = 0usize;
-    for ch in text.chars() {
+    for (chars, ch) in text.chars().enumerate() {
       if chars >= max_chars || out.len() + ch.len_utf8() > max_bytes {
         break;
       }
       out.push(ch);
-      chars += 1;
     }
     out
   }
@@ -2244,7 +2240,7 @@ impl SessionManager {
     .zoom_hotkeys_enabled(true)
     .focused(false)
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-    .initialization_script(&format!(
+    .initialization_script(format!(
       "window.__maamAutoApprove = {}; window.__maamProtoCapture = {};",
       if self.auto_approve.load(Ordering::SeqCst) {
         "true"

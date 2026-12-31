@@ -1352,10 +1352,7 @@ mod tests {
       ]]
     ])
     .to_string();
-    let frame = format!(
-      ")]}}'\n123\n{}\n",
-      json!([["wrb.fr", null, inner]]).to_string()
-    );
+    let frame = format!(")]}}'\n123\n{}\n", json!([["wrb.fr", null, inner]]));
     let parsed = parse_stream_generate_frames(&frame);
     assert_eq!(parsed.cid.as_deref(), Some("c_abc"));
     assert_eq!(parsed.rid.as_deref(), Some("r_def"));
