@@ -2,7 +2,7 @@
 
 基準：正式 `v1.1.1-community` 原始碼 `b1f5ba95247236b293eec34fa77b79fba5878596`，main `46b5da20f4a4a2564d772e87fffac289892769bc`，上游 v0.10.0。本輪僅在 `alan/security-validation` 候選分支工作，六個 App 版本欄位仍為 1.1.1；不可在平常使用的資料目錄測試此候選包。
 
-**發布狀態：禁止發布。** 未取得乾淨 Windows 11 x64 互動 VM、真實測試帳號證據；Alan 已確認暫無 Windows 11 VM，先完成 CI 與安全修正；實機與真實帳號驗證暫緩、尚未通過。RustSec 基準 23 個弱點實例，先修補 curve25519-dalek、再修補相容 D-Bus 與直接 XML 解析器，使用同一 advisory DB 重掃剩 15 個、Windows graph 12 個，仍為發布阻擋。品質 gate 仍須實際 Windows CI 驗證。此報告把已執行的測試與待驗證分開；候選 branch 的 GitHub PR 提供完整提交、CI 與 artifact 證據。無新 Release、無版本 bump、無 tag 覆寫。
+**發布狀態：禁止發布。** 未取得乾淨 Windows 11 x64 互動 VM、真實測試帳號證據；Alan 已確認暫無 Windows 11 VM，先完成 CI 與安全修正；實機與真實帳號驗證暫緩、尚未通過。RustSec 基準 23 個弱點實例，依序修補 curve25519-dalek、相容 D-Bus、XML、ZIP/Calamine 與 SQLite，使用同一 advisory DB 重掃剩 3 個（均不在 Windows/Linux x64 預設 normal/build graph；完整 lockfile audit 仍失敗），仍為發布阻擋。品質 gate 仍須實際 Windows CI 驗證。此報告把已執行的測試與待驗證分開；候選 branch 的 GitHub PR 提供完整提交、CI 與 artifact 證據。無新 Release、無版本 bump、無 tag 覆寫。
 
 ## P0 實際驗收狀態
 
@@ -30,7 +30,7 @@ Windows 操作細節、唯讀觀察腳本與 Cue 個別結果欄：[docs/p0-vali
 | 9 Browser Companion | `browser-extension/manifest.json`、`browser_bridge/security.rs`；[瀏覽器安全](browser-security.md) | 實際安全模組隔離 Rust 5/5（真實 loopback WS origin/錯誤 proof/輪替）；4 個 Node 瀏覽器政策測試，optional 網站/Cookie、移除 debugger、session-only 金鑰，相互驗證。需實機 reload、重新配對、驗證 Gemini。 |
 | 10 本機資料 | `storage/database.rs`、`observability.rs`、ACL 腳本；[DPAPI 與資料](security-storage.md)、[隱私](../PRIVACY.md) | Linux 實際 storage/providers/observability 隔離 harness 34/34；MSVC 目標 typecheck pass（無 Windows 執行，SQLite 未 bundled）；3 個 Node 診斷測試。Windows schema 2→3、pending 103/回滾、冷歷史、ACL 和 synthetic marker 測試需正式 CI。 |
 | 11 公告通道 | `welfare.rs`、`welfare-safety.ts`；[同源與 XSS](external-channel-security.md) | actual module isolated harness 10/10，包含 loopback 307 POST 不送第二來源、cross-origin artwork、秘密錯誤不回顯；3 Node 測試。預設停用，自架有效網址才啟用，同源/禁止轉址、純文字輸出。 |
-| 12 供應鏈 | `.github/workflows/windows-community.yml`、[供應鏈、稽核、簽章](supply-chain.md) | SHA pins、actionlint、npm audit/SBOM、sidecar 檔案 digest 已檢查；RustSec 同一 advisories DB 由 23→22→17→15（其中 Windows graph 12）；相容 D-Bus 定向 Linux check 及直接 XML 解析器實際來源隔離測試 6/6 通過；其餘 parser/SQLite 依賴仍需獨立處理，尚不可發布。PowerShell 腳本僅 Linux parser 4/4通過，runtime 留待 Windows。 |
+| 12 供應鏈 | `.github/workflows/windows-community.yml`、[供應鏈、稽核、簽章](supply-chain.md) | SHA pins、actionlint、npm audit/SBOM、sidecar 檔案 digest 已檢查；RustSec 同一 advisories DB 由 23→22→17→15→3（Windows/Linux x64 預設 graph 0）；相容 D-Bus 定向 Linux check、Office parser 實際來源隔離測試 10/10、SQLite 36/36 均通過，MSVC 目標型別檢查成功。剩餘三項 optional Pro keyring/D-Bus 無相容修補版本；完整 audit 未放行，尚不可發布。PowerShell 腳本僅 Linux parser 4/4通過，runtime 留待 Windows。 |
 
 整合本地檢查：`npm run build` 成功（既有 bundle 大小警告），`node --test scripts/test-*.mjs` 28/28 通過；`npm run version:check` = 1.1.1，Cargo metadata 鎖定檢查通過，35 個變更 Rust 檔案 rustfmt 語法解析通過，actionlint 與 PowerShell parser（4/4）通過。首次完整 `cargo fmt --all --check` 不通過（含缺少私有 overlay 與既有格式差異）。後續僅針對私有模組宣告設定 rustfmt skip、公開原始碼實際執行格式化，使用 2 空格縮排；本機 `cargo fmt --all --check` 已通過，29/29 Node 測試通過；Windows CI 品質門檻與 Clippy 尚待重新驗證。
 

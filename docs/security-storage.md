@@ -6,6 +6,8 @@ machine-wide 保護。加密、解密或遷移失敗時不回退明文寫入。�
 候選分支版本號在 Alan 選定前仍為 1.1.1，**不得安裝到真實帳號／現有 1.1.1
 資料目錄**（schema 3 遷移後舊正式版無法讀取）；只用乾淨 VM 與虛構資料。
 
+候選桌面程式升級 bundled SQLite 至 3.54.1（rusqlite 0.41.1），修補 WAL/page-cache 相關已知漏洞；SQLite schema 3、DPAPI 封套及遷移交易邏輯不變。隔離 bundled SQLite 測試 36/36 通過，Windows 實際 DPAPI 執行仍待 CI。自建 sync-server 的相依性獨立管理，尚有 SQLite 修補待完成。
+
 ## 保護範圍
 
 - 保留原 `MAAM-DPAPI-V1:` 封套及 ChatGPT Dot OAuth token、Gemini 更新

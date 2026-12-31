@@ -2,6 +2,8 @@
 
 基準：已發布 1.1.1（`v1.1.1-community`，main `46b5da20f4a4a2564d772e87fffac289892769bc`）；2026-12-31。此變更是安全驗證分支，不調整產品版號、不公開發行或覆寫舊版。
 
+**本地整合結果：** 同一 RustSec DB 23→3，剩餘三項非預設 Pro/keyring D-Bus 相依。Windows/Linux x64 預設 normal/build 依賴圖沒有這三項；完整 lockfile 稽核仍 exit 1，不能發布。下列各階段數字是當時的歷史驗證，而非目前剩餘數量。
+
 ## CI 與候選包
 
 - 所有現有 GitHub Actions 引用改成官方儲存庫的完整 commit SHA（2026-12-31 用 `git ls-remote` 對照原 tag／branch；annotated tag 取 peeled commit）；參考版本留在註解。原作者 release、Docker、贊助 workflow 的 repository guards 不變。
@@ -9,7 +11,7 @@
 - `alan/security-validation` push 只產生 TEST-ONLY artifact（檔名包含 commit 前 12 字元及現有版號），附 `SHA256SUMS-validation.txt` 和 `TEST-ONLY.txt`，不建立更新可讀的 `latest-community.json` 或正式 EXE 檔名。**勿在真實有帳號的 1.1.1 環境安裝**；App ID 及版號刻意未變更，用於隔離的測試 VM。
 - 正式發布仍限定自行儲存庫、預設分支、使用者手動明確勾選發布參數，且不能是 security-validation 分支；須建置、smoke、依賴安全檢查與 Rust 品質 gate 成功。舊 tag 不覆蓋。此輪不觸發發布。
 - 依賴檢查另行收集 JSON：npm audit（high/critical 門檻，低中風險仍列在報告）、RustSec cargo-audit（已知漏洞預設失敗，警告亦列出；未自動忽略任何 advisory）、npm SBOM、Rust Windows 目標 CycloneDX SBOM。Rust 掃描工具由官方固定 commit 編譯，RustSBOM 驗證原 lockfile 無變動。不可用的掃描與 SBOM 視為失敗，不當作通過；證據 artifact 保留。SBOM 是鎖定依賴清單，非 Authenticode 簽章或簽署 provenance；不保證列出 WebView2、NSIS、外部系統 DLL 等運行環境全部元件。工具版本與 lockfile SHA-256 一併記錄。
-- Windows rustfmt、clippy（`-D warnings`）、既有及新增的前端、Rust 安全性/核心測試、PowerShell 腳本解析、合成 WebView ACL fixture。格式或 lint debt 使用獨立 gate，讓測試包、其他測試及報告仍能產生，但整體 CI 不得綠燈或正式發布。避免整專案無關格式變更。
+- Windows rustfmt、clippy（`-D warnings`）、既有及新增的前端、Rust 安全性/核心測試、PowerShell 腳本解析、合成 WebView ACL fixture。格式或 lint debt 使用獨立 gate，讓測試包、其他測試及報告仍能產生，但整體 CI 不得綠燈或正式發布。實際公開原始碼的格式整理另立獨立 commit，私有 overlay 不存在且不讀取；格式 gate 不忽略公開模組。
 - CI 的 npm／Rust 掃描結果只反映執行當時已知 advisory，不代表無漏洞；不能把掃描服務不可達誤寫成零漏洞。
 
 ### 動作與工具來源
@@ -123,3 +125,31 @@
 - Cargo resolver 的實際 `Cargo.lock` 差異只改 App 直接引用的 XML 版本、移除舊 0.37.5 區段；未新增 crate 或更新其他版本。Windows x64 MSVC 與 Linux x64 normal/build `cargo tree --locked` 均成功；差異只有 0.37.5 改為現有 0.42.0、重複樹枝折疊及 checkout 路徑。0.31.0 仍由 calamine 引入，並未遮蔽。
 - 同一 RustSec DB commit `3231c6234257742c4c9db43aa07cf9eaad7f9279`：17 → **15** advisory instances；僅移除 quick-xml 0.37.5 的 2026-0194／0195，沒有新增 findings。前後 9 unmaintained、1 unsound、1 yanked；audit 仍失敗，Windows graph 剩 12（calamine 2、quick-xml 0.31.0 2、zip 7、SQLite 1），完整 lockfile 另外 3 項 D-Bus 舊版。所有高／重大剩餘漏洞仍阻擋發布。
 - Linux 專用隔離 harness 使用實際修訂後的 `doc_extract.rs`，只替代 `DirectUploadAttachment` 結構、鎖定本次 parser 及其他原版本，執行 `cargo test --locked --offline`：6 passed（DOCX 段落表格、XLSX sheet/cell、長文件截斷、MIME/Markdown、XML entity/CDATA/臺灣字元與單次解碼、DTD/未知 entity/非法字元/明確 malformed XML 拒絕）。未使用真實文件、未啟動 App；Windows 整合測試新增 `cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --lib doc_extract::tests -- --test-threads=1`（既有 CI filter 先驗證測試數非零），待 CI 執行。actionlint 與版本檢查通過，仍為 1.1.1。
+
+### 下一輪 SQLite 依賴修補（候選版，尚未發布）
+
+- [RUSTSEC-2026-0459 / CVE-2026-119375](https://rustsec.org/advisories/RUSTSEC-2026-0459.html)：SQLite 在開啟不可信資料庫及其 WAL 時可能暴露未初始化的 page-cache 記憶體。桌面 App 將直接依賴從 `rusqlite 0.32.1` 升為 `0.41.1`，保留 `bundled` 功能；lockfile 鎖定 `libsqlite3-sys 0.39.1`（官方 crate 內含 SQLite **3.54.1**，修補版本為 ≥3.54.0）。未改用依賴環境的系統 SQLite，也未引入 SQLCipher。
+- API 調整僅限本機 SQLite 位置、歷史分頁索引和數量限制：0.41 取消 `usize` 直接讀寫 SQL；改用有界檢查的 `i64`／`usize` 轉換，負數或超界直接拒絕，保留所有欄位的 SQL INTEGER 格式。**DPAPI 封套、schema 1/2→3、pending-cleanup 103、交易與 VACUUM/WAL 清理邏輯完全不變。** Gemini 瀏覽器 SQLite 查詢原先已使用 `i64`、字串與 blob，無 API 調整。rusqlite 需要 Rust ≥1.89、libsqlite3-sys 需要 ≥1.88；現有 Tauri 2.12.6 已要求 ≥1.90，因此 desktop manifest 與 README 更新至 Rust stable（≥1.90）。本機驗證使用 stable 1.101.0，不代表整個依賴圖已在 1.90 實測。
+- 同一 RustSec DB commit `3231c6234257742c4c9db43aa07cf9eaad7f9279`：15 → **14** advisory instances（僅移除 SQLite 2026-0459；仍有 Windows graph 11 項及另 3 項 D-Bus，9 unmaintained、1 unsound、既有 yanked package；不得以此宣稱 audit 通過）。自建 `sync-server/` 為獨立 manifest/lockfile，仍使用 rusqlite 0.32 / libsqlite3-sys 0.30.1，需另行修補及伺服器資料庫回歸後才能部署。
+- Linux 隔離 harness 以實際候選 storage/providers/observability 原始檔及 bundled SQLite 3.54.1 執行 **36/36** 測試（含冷歷史分頁、單筆 message/task 寫入、資料毀損拒絕、legacy JSON、schema 2/3/103 非 Windows 拒絕開啟）。新增 `bundled_sqlite_contains_wal_page_cache_fix` 驗證實際連結 SQLite 的版本及 SQL 回報一致；`sqlite_signed_indexes_are_checked` 驗證負值與溢位拒絕。Windows x64 MSVC 隔離 harness（不含 Windows C 連結器，故採未 bundled 的 FFI 形式）僅 typecheck 通過，**不是** Windows DPAPI/SQLite runtime 測試。Windows CI 現有 `storage::database::tests` 與 `windows_dpapi` regression filters 必須實際執行既有 schema 1/2→3 遷移、DPAPI 明文 marker、rollback/pending 清理與新版本檢查；完成前不宣稱 Windows 遷移已通過。沒有動到使用者資料或既有 Release。
+
+### Office ZIP／試算表解析器相容性修補（隔離驗證候選）
+
+以整合草稿 `cb7ad95` 的等同 tree（本地 `ced3f73`）為基準。官方 registry metadata： [calamine 0.39.0](https://crates.io/crates/calamine/0.39.0)（MIT，Rust ≥1.89）需要 zip ^9.1 及 quick-xml ^0.42（encoding feature）；選擇最小相容修補組合 [zip 9.1.0](https://crates.io/crates/zip/9.1.0)（MIT，Rust ≥1.88），不開啟額外 ZIP 預設壓縮／加密功能，沿用既有 deflate。以兩個精確版本約束，避免大版本更新帶入無關套件。既有 Windows 鎖定依賴（Tauri 2.12.6 等）已要求 Rust ≥1.90，本次並未提高實際最低需求；CI stable 1.101 驗證。本地候選未修改 App 版號、發布或簽章。
+
+- 真正的 Cargo resolver：calamine 0.26.1 → 0.39.0、zip 2.2.3 → 9.1.0；去除 arbitrary／derive_arbitrary／quick-xml 0.31.0，加入 atoi_simd 0.18.1、cfb 0.16.0、debug_unsafe 0.1.4、fast-float2 0.2.4、typed-path 0.13.0（皆 MIT 或 MIT OR Apache-2.0）、非 Windows nix 0.31.4。現有 infer 的 cfb 仍為原 0.14.0，只因同名第二版需標註；現有 quick-xml 0.42.0 加上 encoding_rs feature。沒有改動其他既有 package/version/checksum。Windows／Linux 預設 normal/build `cargo tree --locked` 成功；Windows 只有同一 zip 9.1.0（直接及 calamine）、calamine 0.39.0、quick-xml 0.42.0。`cargo check --locked --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu -p zip@9.1.0 -p calamine@0.39.0` 成功（5.10s）。
+- 使用同一 RustSec advisory DB `3231c6234257742c4c9db43aa07cf9eaad7f9279`，`cargo audit --file <各 lockfile> --db <same-db> --no-fetch --json`：**15 → 4**，移除原 zip 7 個（2025-0168、2026-0367/0368/0369/0429/0545/0548，含 critical）、calamine 2 個（2026-0436/0628）及 quick-xml 0.31.0 2 個（2026-0194/0195），零新增 findings；前後皆 9 unmaintained、1 unsound、1 yanked。剩餘 libsqlite3-sys 0.30.1（2026-0459，Windows 運行依賴）及非預設圖 zbus 4.4.0（2026-0724/0740）／zvariant 4.2.0（2026-0741）。Audit 仍 exit 1，未忽略警告或解除發布 gate。
+- 實際 `doc_extract.rs` 僅在既有 DOCX／試算表入口調整 API 及加上資源上限：保留 50 MiB 原始檔案限制（先檢查 base64 長度、檔案內容有限讀取）；ZIP 入口最多 4,096 個成員、單一成員 32 MiB、展開合計 128 MiB；檢查 metadata、重複名稱、目錄／絕對／上層路徑、symlink、加密 entry 等。DOCX 僅按原有文字 XML 名稱讀取、每次限制實際讀出 bytes 和驗證 CRC；ZIP 試算表（XLSX/XLSB/ODS）在 Calamine 解析前進行一次有限串流檢查實際展開量／CRC，不保留驗證內容、不寫任何 archive 成員到磁碟。MIME 檢查只讀成員 metadata。舊 CFB XLS 仍使用原有原始檔案大小限制及 Calamine 解析，不做 ZIP 檢查。可能拒絕原本可開啟但超出上限、加密、缺失必要 ODS manifest 或不合法的文件；驗證 ZIP 試算表多一次解壓縮，會增加 CPU 時間。這不是對 ZIP central-directory 解析、legacy XLS、PDF 或完整記憶體／CPU 的 process-level sandbox；仍不要開啟不可信附件。
+- Linux 隔離 harness 使用實際修訂的 `doc_extract.rs`、原 lockfile 解析版本、只替代附件資料結構；`cargo test --locked --offline`：**10 passed**。包含 DOCX 段落/表格、XLSX、ODS（合成且符合規格的 manifest）、文字截斷/MIME、原 XML entity/CDATA/拒絕 DTD 等，以及小尺寸合成 ZIP fixture 的 entry count／單項及合計展開限制、宣告與實際長度不符、普通檔案 CRC 損壞、非法相對路徑及截斷檔拒絕。沒有真實文件、利用漏洞 payload 或從 ZIP 寫檔。未驗證實際 XLS／XLSB fixture 與 Windows GUI；已有 CI filter `doc_extract::tests` 可涵蓋這些測試，保留 Windows 運行回歸。版本一致性與 diff check 通過。
+
+### 合併 Office 與 SQLite 修補（候選本地整合驗證）
+
+- 共同基準 `ced3f73`（與 `cb7ad95` 同 tree），整合兩個已驗證的精確依賴 closure，而非更新整份 lockfile。Cargo resolver 重新合併時只恢復 ZIP 的 `getrandom 0.4.4` 既有 wasm feature 邊（`js-sys`／`wasm-bindgen`）。逐項比較 package/version/source/checksum：除兩個提案原本的新增、刪除、相容版本升級之外，沒有其他新提案或版本／checksum 更新；同版本條目僅 `infer 0.22.0` 的 cfb 0.14.0 消歧和 `quick-xml 0.42.0` 的 encoding_rs feature 修改。
+- 同一 RustSec DB commit `3231c6234257742c4c9db43aa07cf9eaad7f9279`：**15 → 3**，移除 Office 11 項、SQLite 1 項，無新 finding。剩餘 `zbus 4.4.0`（2026-0740、2026-0724）、`zvariant 4.2.0`（2026-0741）。Windows x64 MSVC 與 Linux x64 的 `cargo tree --locked --offline -e normal,build`（預設社群版 features）均成功，以上三項 **均不在這兩個預設 normal/build 圖**。仍有 9 unmaintained、1 unsound、1 yanked warnings；全 lockfile 的 audit 仍 exit 1，未改 gate、未加入 ignore、不宣稱可發布。
+- 兩份已實際測試的來源（`doc_extract.rs`、`storage.rs`、`storage/database.rs`、`storage/credential_protection.rs`、`providers.rs`、`observability.rs`）在依賴合併（格式化前）均 byte-for-byte 保持獨立 harness 測試版本，後續公開原始碼僅 rustfmt 格式改動；實際 Windows 完整 App/DPAPI runtime 尚待候選 CI。桌面 manifest 保持 Rust stable ≥1.90，App 版號仍 1.1.1，不用以同版號在正式資料目錄安裝。
+
+#### 尚餘非預設 D-Bus 依賴的處理界線
+
+完整 Cargo.lock 反向檢查：`zbus@4.4.0 ← secret-service@4.0.0 ← keyring@3.6.3 ← app`；`zvariant@4.2.0` 由 zbus 直接及經 zbus_names 3.0.0 引入。keyring 是 `pro-plugins` 選用依賴，原平台設定 Windows windows-native、macOS／iOS apple-native、Linux sync-secret-service／crypto-rust／vendored。僅作 Cargo metadata（未建置／啟用私有 overlay），`cargo tree --locked --manifest-path src-tauri/Cargo.toml --target <x86_64-unknown-linux-gnu 或 x86_64-pc-windows-msvc> --features pro-plugins -e normal,build -i zbus@4.4.0` 均成功但沒有選中該 package；預設社群版亦未選中。完整解析 lockfile 仍有 keyring 3.6.3 的 optional／weak-feature secret-service 4.0.0 鏈。
+
+官方 registry 查詢： [keyring 3.6.3](https://crates.io/crates/keyring/3.6.3) 已是 3.x 最新，維持 secret-service ^4／zbus ^4；[secret-service 4.0.0](https://crates.io/crates/secret-service/4.0.0) 已是 4.x 最新，仍依賴 zbus ^4。這些範圍無 RustSec 修補版。 [keyring 4.2.0](https://crates.io/crates/keyring/4.2.0) 重構為 keyring-core／平台 store，feature 名稱改變（原 windows-native／apple-native／sync-secret-service 等不能照搬）。不擅自重構未提供的私有 Pro API、不刪除其宣告來消除告警、不直接修改 RustSec gate。需要上游 Pro 相容性確認、Linux／Windows／Apple 憑據讀寫、輪替與既有資料相容測試後，另案採用已維護的 keyring major 或 upstream patch。社群版目前不啟用 Pro 的事實不等同完整 lockfile 通過 audit。

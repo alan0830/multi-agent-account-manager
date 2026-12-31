@@ -44,6 +44,17 @@ type DbResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Key = (&'static str, String, String);
 type Fingerprint = (usize, [u8; 32]);
 
+// SQLite INTEGER is signed 64-bit; rusqlite 0.41 no longer accepts usize.
+// Keep the on-disk representation and reject out-of-range offsets explicitly.
+fn sql_index(value: usize) -> rusqlite::Result<i64> {
+  i64::try_from(value).map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+}
+
+fn read_sql_index(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<usize> {
+  let raw: i64 = row.get(column)?;
+  usize::try_from(raw).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, raw))
+}
+
 #[derive(Clone, Copy)]
 pub enum MessageWrites<'a> {
   All,
@@ -326,7 +337,7 @@ impl Writer<'_> {
             "INSERT INTO {table}(owner,id,position,payload) VALUES(?1,?2,?3,?4)
            ON CONFLICT(owner,id) DO UPDATE SET position=excluded.position,payload=excluded.payload"
           ))?
-          .execute(params![owner, id, position, payload])?;
+          .execute(params![owner, id, sql_index(position)?, payload])?;
       }
     }
     if self.next.rows.insert(key, stamp).is_some() {
@@ -369,7 +380,7 @@ impl Writer<'_> {
           "INSERT INTO threads(owner,first_live) VALUES(?1,?2)
          ON CONFLICT(owner) DO UPDATE SET first_live=excluded.first_live",
         )?
-        .execute(params![owner, start])?;
+        .execute(params![owner, sql_index(start)?])?;
     }
     for (offset, message) in messages.iter().enumerate() {
       let position = base + offset;
@@ -546,7 +557,7 @@ impl Reader<'_> {
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
       let id = row.get(0)?;
-      let position = row.get(1)?;
+      let position = read_sql_index(row, 1)?;
       let payload = decode_payload(table, row.get(2)?)?;
       self.index.rows.insert(
         (table, owner.to_owned(), id),
@@ -567,11 +578,11 @@ impl Reader<'_> {
        WHERE m.owner=?1 AND m.position>=?2 ORDER BY m.position",
     )?;
     let first = if self.full { 0 } else { start };
-    let mut rows = statement.query(params![&owner, first])?;
+    let mut rows = statement.query(params![&owner, sql_index(first)?])?;
     let mut messages = Vec::new();
     while let Some(row) = rows.next()? {
       let id: String = row.get(0)?;
-      let position: usize = row.get(1)?;
+      let position = read_sql_index(row, 1)?;
       let payload = decode_payload("messages", row.get(2)?)?;
       let mut message: GroupChatMessage = parse_payload("messages", &payload)?;
       if message.id != id || position != first + messages.len() {
@@ -609,7 +620,7 @@ impl Reader<'_> {
     };
     let mut statement = connection.prepare("SELECT owner,first_live FROM threads")?;
     reader.index.starts = statement
-      .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+      .query_map([], |row| Ok((row.get(0)?, read_sql_index(row, 1)?)))?
       .collect::<rusqlite::Result<_>>()?;
     let mut state: Vec<Value> = reader.collection("state", "")?;
     if state.len() < 2 || state.len() > 3 {
@@ -777,7 +788,7 @@ impl Database {
           .index
           .rows
           .contains_key(&("messages", owner.clone(), message.id.clone()))
-          && query.query_row(params![owner, &message.id, start], |row| {
+          && query.query_row(params![owner, &message.id, sql_index(start)?], |row| {
             row.get::<_, bool>(0)
           })?
         {
@@ -974,7 +985,7 @@ impl Database {
           "INSERT INTO messages(owner,id,position,payload) VALUES(?1,?2,?3,?4)
            ON CONFLICT(owner,id) DO UPDATE SET position=excluded.position,payload=excluded.payload",
         )?
-        .execute(params![&owner, target_id, position, protected])?;
+        .execute(params![&owner, target_id, sql_index(position)?, protected])?;
     }
     if task_upsert {
       if let Some((ref tp, _)) = task_data {
@@ -1247,7 +1258,7 @@ impl AccountStorage {
       .query_row(
         "SELECT COALESCE((SELECT first_live FROM threads WHERE owner=?1), 0)",
         [owner],
-        |row| row.get(0),
+        |row| read_sql_index(row, 0),
       )
       .map_err(|error| error.to_string())?;
     if before == 0 || before > start {
@@ -1269,8 +1280,10 @@ impl AccountStorage {
        WHERE m.owner=?1 AND m.position<?2 ORDER BY m.position DESC LIMIT ?3",
       )
       .map_err(|error| error.to_string())?;
+    let sql_before = sql_index(before).map_err(|error| error.to_string())?;
+    let sql_limit = sql_index(limit).map_err(|error| error.to_string())?;
     let rows = statement
-      .query_map(params![owner, before, limit], |row| {
+      .query_map(params![owner, sql_before, sql_limit], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
       })
       .map_err(|error| error.to_string())?;
@@ -1323,6 +1336,39 @@ impl AccountStorage {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn bundled_sqlite_contains_wal_page_cache_fix() {
+    // RUSTSEC-2026-0459 / CVE-2026-119375: check the library actually
+    // linked into the app rather than trusting Cargo.lock alone.
+    assert!(rusqlite::version_number() >= 3_054_000);
+    let conn = Connection::open_in_memory().unwrap();
+    let sql_version: String = conn
+      .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+      .unwrap();
+    assert_eq!(sql_version, rusqlite::version());
+  }
+
+  #[test]
+  fn sqlite_signed_indexes_are_checked() {
+    let conn = Connection::open_in_memory().unwrap();
+    assert_eq!(sql_index(42).unwrap(), 42);
+    assert_eq!(
+      conn
+        .query_row("SELECT 42", [], |row| read_sql_index(row, 0))
+        .unwrap(),
+      42
+    );
+    assert!(conn
+      .query_row("SELECT -1", [], |row| read_sql_index(row, 0))
+      .is_err());
+    #[cfg(target_pointer_width = "64")]
+    assert!(sql_index(usize::MAX).is_err());
+    #[cfg(target_pointer_width = "32")]
+    assert!(conn
+      .query_row("SELECT 4294967296", [], |row| read_sql_index(row, 0))
+      .is_err());
+  }
 
   struct TempDir(PathBuf);
 
