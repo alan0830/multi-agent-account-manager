@@ -2329,6 +2329,17 @@ pub fn parse_hark_callback_url(
   Some(payload)
 }
 
+fn hark_retry_after_hint(retry_after_secs: Option<u64>) -> String {
+  match retry_after_secs {
+    Some(s) if s >= 60 => format!(
+      "，约需等待 {} 分钟，或更换该账号代理节点后重试",
+      s.div_ceil(60)
+    ),
+    Some(s) => format!("，约需等待 {s} 秒，或更换该账号代理节点后重试"),
+    None => "，请稍后或更换该账号代理节点后重试".to_string(),
+  }
+}
+
 pub async fn start_hark_desktop_oauth(
   proxy_url: Option<&url::Url>,
   provider: &str,
@@ -2375,14 +2386,7 @@ pub async fn start_hark_desktop_oauth(
     .map_err(|e| format!("读取 Hark OAuth 启动响应失败: {e}"))?;
   if !status.is_success() {
     if status.as_u16() == 429 {
-      let wait_hint = match retry_after_secs {
-        Some(s) if s >= 60 => format!(
-          "，约需等待 {} 分钟，或更换该账号代理节点后重试",
-          (s + 59) / 60
-        ),
-        Some(s) => format!("，约需等待 {s} 秒，或更换该账号代理节点后重试"),
-        None => "，请稍后或更换该账号代理节点后重试".to_string(),
-      };
+      let wait_hint = hark_retry_after_hint(retry_after_secs);
       return Err(format!("Hark 接口触发临时限流（HTTP 429{wait_hint}）"));
     }
     let msg = serde_json::from_str::<Value>(&text)
@@ -2594,6 +2598,35 @@ pub async fn redeem_hark_desktop_code(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn hark_retry_after_hint_rounds_up_without_overflow() {
+    assert_eq!(
+      hark_retry_after_hint(None),
+      "，请稍后或更换该账号代理节点后重试"
+    );
+    for seconds in [0, 1, 59] {
+      assert_eq!(
+        hark_retry_after_hint(Some(seconds)),
+        format!("，约需等待 {seconds} 秒，或更换该账号代理节点后重试")
+      );
+    }
+    for (seconds, minutes) in [
+      (60, 1),
+      (61, 2),
+      (119, 2),
+      (120, 2),
+      (121, 3),
+      (u64::MAX - 59, 307_445_734_561_825_860_u64),
+      (u64::MAX - 58, 307_445_734_561_825_860),
+      (u64::MAX, 307_445_734_561_825_861),
+    ] {
+      assert_eq!(
+        hark_retry_after_hint(Some(seconds)),
+        format!("，约需等待 {minutes} 分钟，或更换该账号代理节点后重试")
+      );
+    }
+  }
 
   #[test]
   fn apply_hark_snapshot_and_patch_extracts_text_and_artifacts() {

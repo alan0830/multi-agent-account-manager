@@ -75,6 +75,8 @@ jobs:
         run: node scripts/windows-lib-tests.mjs run updater::tests
       - name: Test Cue callback parser
         run: node scripts/windows-lib-tests.mjs run protocol_cue::tests
+      - name: Test Hark protocol regressions (synthetic only)
+        run: node scripts/windows-lib-tests.mjs run protocol_hark::tests
       - name: Test open-source backend isolation
         run: node scripts/windows-lib-tests.mjs run community_no_plugin_runtime_but_builtin_backends_available
       - name: Test account and role compatibility
