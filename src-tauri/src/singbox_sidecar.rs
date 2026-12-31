@@ -3969,6 +3969,11 @@ mod desktop_runtime {
     res
   }
 
+  struct PartitionOutcomes<'a> {
+    valid: &'a mut Vec<usize>,
+    invalid: &'a mut Vec<(usize, String)>,
+  }
+
   fn partition_valid_nodes_recursive(
     dir: &PathBuf,
     bin: &PathBuf,
@@ -3976,8 +3981,7 @@ mod desktop_runtime {
     indices: &[usize],
     bypass_iface: Option<&str>,
     enable_ipv6: bool,
-    valid: &mut Vec<usize>,
-    invalid: &mut Vec<(usize, String)>,
+    results: &mut PartitionOutcomes<'_>,
   ) {
     if indices.is_empty() {
       return;
@@ -3985,11 +3989,11 @@ mod desktop_runtime {
     let subset: Vec<&SubscriptionNode> = indices.iter().map(|&i| nodes[i]).collect();
     match check_nodes_subset(dir, bin, &subset, bypass_iface, enable_ipv6) {
       Ok(()) => {
-        valid.extend_from_slice(indices);
+        results.valid.extend_from_slice(indices);
       }
       Err(err) => {
         if indices.len() == 1 {
-          invalid.push((indices[0], err));
+          results.invalid.push((indices[0], err));
         } else {
           let mid = indices.len() / 2;
           partition_valid_nodes_recursive(
@@ -3999,8 +4003,7 @@ mod desktop_runtime {
             &indices[..mid],
             bypass_iface,
             enable_ipv6,
-            valid,
-            invalid,
+            results,
           );
           partition_valid_nodes_recursive(
             dir,
@@ -4009,8 +4012,7 @@ mod desktop_runtime {
             &indices[mid..],
             bypass_iface,
             enable_ipv6,
-            valid,
-            invalid,
+            results,
           );
         }
       }
@@ -4034,8 +4036,10 @@ mod desktop_runtime {
       &all,
       bypass_iface,
       enable_ipv6,
-      &mut valid,
-      &mut invalid,
+      &mut PartitionOutcomes {
+        valid: &mut valid,
+        invalid: &mut invalid,
+      },
     );
     (valid, invalid)
   }
@@ -5551,16 +5555,25 @@ mod desktop_runtime {
     Ok(results)
   }
 
+  struct ProxyProbeNetwork<'a> {
+    bypass_iface: Option<&'a str>,
+    bypass_dns_server: Option<&'a str>,
+    enable_ipv6: bool,
+  }
+
   async fn run_singbox_target_test_batch(
     app: &AppHandle,
     bin: &PathBuf,
     active: &[&SubscriptionNode],
-    bypass_iface: Option<&str>,
-    bypass_dns_server: Option<&str>,
-    enable_ipv6: bool,
+    network: ProxyProbeNetwork<'_>,
     target_url: &str,
     progress: Option<&PoolTestProgressCtx>,
   ) -> Result<Vec<(String, String, Result<(u64, String), String>)>, String> {
+    let ProxyProbeNetwork {
+      bypass_iface,
+      bypass_dns_server,
+      enable_ipv6,
+    } = network;
     let rt_dir = runtime_dir(app)?;
     let mut invalid_results: Vec<PoolNodeProbeResult> = Vec::new();
     let active_owned: Vec<SubscriptionNode> = active.iter().map(|n| (*n).clone()).collect();
@@ -5715,9 +5728,11 @@ mod desktop_runtime {
         app,
         &bin,
         &active,
-        bypass_iface,
-        bypass_dns_server,
-        enable_ipv6,
+        ProxyProbeNetwork {
+          bypass_iface,
+          bypass_dns_server,
+          enable_ipv6,
+        },
         url,
         progress,
       )
@@ -5840,12 +5855,15 @@ mod desktop_runtime {
     bin: &PathBuf,
     relay_spec: &RelayOutboundSpec,
     batch: &[(String, String)],
-    bypass_iface: Option<&str>,
-    bypass_dns_server: Option<&str>,
-    enable_ipv6: bool,
+    network: ProxyProbeNetwork<'_>,
     target_url: Option<&str>,
     progress: Option<&PoolTestProgressCtx>,
   ) -> Result<Vec<(String, Result<(u64, String), String>)>, String> {
+    let ProxyProbeNetwork {
+      bypass_iface,
+      bypass_dns_server,
+      enable_ipv6,
+    } = network;
     let rt_dir = runtime_dir(app)?;
     let ports = allocate_free_ports(batch.len())?;
     let chain_specs: Vec<ChainedAccountSpec> = batch
@@ -6007,9 +6025,11 @@ mod desktop_runtime {
         &bin,
         relay_spec,
         batch,
-        bypass_iface,
-        bypass_dns_server,
-        enable_ipv6,
+        ProxyProbeNetwork {
+          bypass_iface,
+          bypass_dns_server,
+          enable_ipv6,
+        },
         target_url,
         progress,
       )

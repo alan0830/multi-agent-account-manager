@@ -1176,16 +1176,21 @@ impl ImChannelRuntime {
   }
 }
 
-async fn handle_inbound_message(
+struct InboundChannelContext {
   runtime: Arc<ImChannelRuntime>,
   mgr: Arc<SessionManager>,
   app: AppHandle,
+}
+
+async fn handle_inbound_message(
+  context: InboundChannelContext,
   channel_id: String,
   gen_id: u64,
   mut stop_rx: watch::Receiver<bool>,
   msg: InboundMessage,
   sink: OutboundSink,
 ) {
+  let InboundChannelContext { runtime, mgr, app } = context;
   let permit = tokio::select! {
     _ = stop_rx.changed() => return,
     res = runtime.inbound_sem.acquire() => match res {
@@ -1750,7 +1755,16 @@ async fn run_wechat_ilink_worker(
           let stop_child = stop_rx.clone();
           tauri::async_runtime::spawn(async move {
             handle_inbound_message(
-              rt, mgr_task, app_task, ch_id, gen_id, stop_child, inbound, sink,
+              InboundChannelContext {
+                runtime: rt,
+                mgr: mgr_task,
+                app: app_task,
+              },
+              ch_id,
+              gen_id,
+              stop_child,
+              inbound,
+              sink,
             )
             .await;
           });
@@ -2118,9 +2132,7 @@ async fn run_qq_bot_worker(
                 let stop_child = stop_rx.clone();
                 tauri::async_runtime::spawn(async move {
                   handle_inbound_message(
-                    rt,
-                    mgr_task,
-                    app_task,
+                    InboundChannelContext { runtime: rt, mgr: mgr_task, app: app_task },
                     ch_id,
                     gen_id,
                     stop_child,

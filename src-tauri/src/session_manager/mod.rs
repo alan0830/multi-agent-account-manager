@@ -526,6 +526,12 @@ type DesktopLayoutCache = std::sync::Mutex<HashMap<String, Option<(i32, i32, u32
 type GroupInteractionWaiters =
   std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<(String, Option<String>)>>>;
 type ProxyPoolRouteCandidates = (String, Vec<(String, String, Url)>, usize, bool, bool);
+struct PoolRouteIdentity<'a> {
+  account_uuid: &'a str,
+  provider_id: &'a str,
+  alias: Option<&'a str>,
+  session_nonce: Option<&'a str>,
+}
 #[cfg(desktop)]
 type DesktopProfileCacheCandidates = Vec<(String, PathBuf)>;
 type ReviewPipelineJob = (
@@ -3120,13 +3126,16 @@ impl SessionManager {
   fn resolve_account_pool_route_candidates(
     store: &AccountsStoreFile,
     pool_id: &str,
-    account_uuid: &str,
-    provider_id: &str,
-    alias: Option<&str>,
-    session_nonce: Option<&str>,
+    identity: PoolRouteIdentity<'_>,
     preferred_node_id: Option<&str>,
     expand_rand: bool,
   ) -> Result<Option<ProxyPoolRouteCandidates>, String> {
+    let PoolRouteIdentity {
+      account_uuid,
+      provider_id,
+      alias,
+      session_nonce,
+    } = identity;
     let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) else {
       return Ok(None);
     };
@@ -3224,10 +3233,12 @@ impl SessionManager {
         Self::resolve_account_pool_route_candidates(
           &locked.store,
           pool_id,
-          scope_id,
-          platform_tag,
-          label,
-          None,
+          PoolRouteIdentity {
+            account_uuid: scope_id,
+            provider_id: platform_tag,
+            alias: label,
+            session_nonce: None,
+          },
           None,
           false,
         )?
@@ -3268,10 +3279,12 @@ impl SessionManager {
         Self::resolve_account_pool_route_candidates(
           store,
           pool_id,
-          &account.uuid,
-          account.provider_id.as_str(),
-          Some(&account.alias),
-          account.proxy_session_nonce.as_deref(),
+          PoolRouteIdentity {
+            account_uuid: &account.uuid,
+            provider_id: account.provider_id.as_str(),
+            alias: Some(&account.alias),
+            session_nonce: account.proxy_session_nonce.as_deref(),
+          },
           account.proxy_pool_node_id.as_deref(),
           false,
         )?
@@ -3394,10 +3407,12 @@ impl SessionManager {
         Self::resolve_account_pool_route_candidates(
           store,
           pool_id,
-          &acc.uuid,
-          acc.provider_id.as_str(),
-          Some(&acc.alias),
-          acc.proxy_session_nonce.as_deref(),
+          PoolRouteIdentity {
+            account_uuid: &acc.uuid,
+            provider_id: acc.provider_id.as_str(),
+            alias: Some(&acc.alias),
+            session_nonce: acc.proxy_session_nonce.as_deref(),
+          },
           acc.proxy_pool_node_id.as_deref(),
           false,
         )

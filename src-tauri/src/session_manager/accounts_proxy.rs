@@ -934,10 +934,12 @@ impl SessionManager {
           let resolved = Self::resolve_account_pool_route_candidates(
             store,
             pool_id,
-            probe_uuid,
-            provider_id.as_str(),
-            acc.map(|a| a.alias.as_str()),
-            acc.and_then(|a| a.proxy_session_nonce.as_deref()),
+            PoolRouteIdentity {
+              account_uuid: probe_uuid,
+              provider_id: provider_id.as_str(),
+              alias: acc.map(|a| a.alias.as_str()),
+              session_nonce: acc.and_then(|a| a.proxy_session_nonce.as_deref()),
+            },
             clean_pref_node_id,
             true,
           )?;
@@ -1100,10 +1102,12 @@ impl SessionManager {
               Self::resolve_account_pool_route_candidates(
                 &locked.store,
                 pool_id,
-                probe_uuid,
-                provider_id.as_str(),
-                acc.map(|a| a.alias.as_str()),
-                acc.and_then(|a| a.proxy_session_nonce.as_deref()),
+                PoolRouteIdentity {
+                  account_uuid: probe_uuid,
+                  provider_id: provider_id.as_str(),
+                  alias: acc.map(|a| a.alias.as_str()),
+                  session_nonce: acc.and_then(|a| a.proxy_session_nonce.as_deref()),
+                },
                 clean_pref_node_id,
                 true,
               )

@@ -2075,20 +2075,41 @@ async fn upload_dot_room_attachments(
   ProtocolOutcome::Ok(file_ids)
 }
 
-async fn send_and_receive_via_messaging_room(
-  client: &reqwest::Client,
-  proxy_url: Option<&Url>,
-  session: &DotSessionInfo,
-  dot_id: &str,
-  room_id: &str,
-  prompt: &str,
-  attachments: &[crate::protocol_client::DirectUploadAttachment],
-  progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
-  group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
+struct DotRoute<'a> {
+  client: &'a reqwest::Client,
+  proxy_url: Option<&'a Url>,
+  session: &'a DotSessionInfo,
+}
+
+#[derive(Clone, Copy)]
+struct DotSendOptions<'a> {
+  prompt: &'a str,
+  attachments: &'a [crate::protocol_client::DirectUploadAttachment],
   await_dispatch: bool,
   await_media: bool,
   studio_multi_msg_grace: bool,
+}
+
+async fn send_and_receive_via_messaging_room(
+  route: DotRoute<'_>,
+  dot_id: &str,
+  room_id: &str,
+  options: DotSendOptions<'_>,
+  progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
+  group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
 ) -> ProtocolOutcome<DotSendResult> {
+  let DotRoute {
+    client,
+    proxy_url,
+    session,
+  } = route;
+  let DotSendOptions {
+    prompt,
+    attachments,
+    await_dispatch,
+    await_media,
+    studio_multi_msg_grace,
+  } = options;
   let canonical_url = format!("https://chatgpt.com/dots/{dot_id}");
   let uploaded_file_ids = if attachments.is_empty() {
     Vec::new()
@@ -4160,15 +4181,18 @@ pub fn assemble_asb_turn_text(completed: &[String], current_delta: &str) -> Stri
 }
 
 async fn send_and_stream_via_asb(
-  client: &reqwest::Client,
-  proxy_url: Option<&Url>,
-  session: &DotSessionInfo,
+  route: DotRoute<'_>,
   thread_id: &str,
   canonical_url: &str,
   prompt: &str,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
 ) -> ProtocolOutcome<DotSendResult> {
+  let DotRoute {
+    client,
+    proxy_url,
+    session,
+  } = route;
   let attach_payload = serde_json::json!({
     "method": format!("{DOT_THREAD_SERVICE}/Attach"),
     "request": { "threadId": thread_id },
@@ -4411,14 +4435,10 @@ async fn send_and_stream_via_asb(
 async fn send_and_stream_with_session(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
-  prompt: &str,
-  attachments: &[crate::protocol_client::DirectUploadAttachment],
+  options: DotSendOptions<'_>,
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
-  await_dispatch: bool,
-  await_media: bool,
-  studio_multi_msg_grace: bool,
 ) -> ProtocolOutcome<DotSendResult> {
   let client = match build_protocol_http_client(proxy_url, 240) {
     Ok(c) => c,
@@ -4450,18 +4470,16 @@ async fn send_and_stream_with_session(
 
       if let ProtocolOutcome::Ok(room_id) = room_outcome {
         let room_reply = send_and_receive_via_messaging_room(
-          &client,
-          proxy_url,
-          session,
+          DotRoute {
+            client: &client,
+            proxy_url,
+            session,
+          },
           &selected.id,
           &room_id,
-          prompt,
-          attachments,
+          options,
           progress_tx.as_ref(),
           group_checkpoint,
-          await_dispatch,
-          await_media,
-          studio_multi_msg_grace,
         )
         .await;
         match room_reply {
@@ -4471,12 +4489,14 @@ async fn send_and_stream_with_session(
           ProtocolOutcome::FallbackWebView(err) => {
             if let Some(ref root_tid) = selected.active_root_thread_id {
               return send_and_stream_via_asb(
-                &client,
-                proxy_url,
-                session,
+                DotRoute {
+                  client: &client,
+                  proxy_url,
+                  session,
+                },
                 root_tid,
                 &canonical_url,
-                prompt,
+                options.prompt,
                 progress_tx,
                 group_checkpoint,
               )
@@ -4489,12 +4509,14 @@ async fn send_and_stream_with_session(
 
       if let Some(ref root_tid) = selected.active_root_thread_id {
         return send_and_stream_via_asb(
-          &client,
-          proxy_url,
-          session,
+          DotRoute {
+            client: &client,
+            proxy_url,
+            session,
+          },
           root_tid,
           &canonical_url,
-          prompt,
+          options.prompt,
           progress_tx,
           group_checkpoint,
         )
@@ -4511,12 +4533,14 @@ async fn send_and_stream_with_session(
           ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
         };
       return send_and_stream_via_asb(
-        &client,
-        proxy_url,
-        session,
+        DotRoute {
+          client: &client,
+          proxy_url,
+          session,
+        },
         &thread_id,
         &canonical_url,
-        prompt,
+        options.prompt,
         progress_tx,
         group_checkpoint,
       )
@@ -4547,14 +4571,16 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
   let first = send_and_stream_with_session(
     proxy_url,
     &session,
-    prompt,
-    attachments,
+    DotSendOptions {
+      prompt,
+      attachments,
+      await_dispatch,
+      await_media: false,
+      studio_multi_msg_grace: false,
+    },
     bound_thread_url,
     progress_tx.clone(),
     group_checkpoint,
-    await_dispatch,
-    false,
-    false,
   )
   .await;
   if let ProtocolOutcome::NeedsAuth(_) = &first {
@@ -4567,14 +4593,16 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
           return send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
-            prompt,
-            attachments,
+            DotSendOptions {
+              prompt,
+              attachments,
+              await_dispatch,
+              await_media: false,
+              studio_multi_msg_grace: false,
+            },
             bound_thread_url,
             progress_tx,
             group_checkpoint,
-            await_dispatch,
-            false,
-            false,
           )
           .await;
         }
@@ -4628,14 +4656,16 @@ pub async fn send_and_stream_reply_for_studio(
   let mut outcome = send_and_stream_with_session(
     proxy_url,
     &session,
-    prompt,
-    &[],
+    DotSendOptions {
+      prompt,
+      attachments: &[],
+      await_dispatch: false,
+      await_media,
+      studio_multi_msg_grace: true,
+    },
     None,
     progress_tx.clone(),
     None,
-    false,
-    await_media,
-    true,
   )
   .await;
   if let ProtocolOutcome::NeedsAuth(_) = &outcome {
@@ -4648,14 +4678,16 @@ pub async fn send_and_stream_reply_for_studio(
           outcome = send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
-            prompt,
-            &[],
+            DotSendOptions {
+              prompt,
+              attachments: &[],
+              await_dispatch: false,
+              await_media,
+              studio_multi_msg_grace: true,
+            },
             None,
             progress_tx,
             None,
-            false,
-            await_media,
-            true,
           )
           .await;
         }
@@ -4730,14 +4762,16 @@ pub async fn send_and_stream_reply(
   match send_and_stream_with_session(
     proxy_url,
     &session,
-    prompt,
-    &[],
+    DotSendOptions {
+      prompt,
+      attachments: &[],
+      await_dispatch: false,
+      await_media: false,
+      studio_multi_msg_grace: false,
+    },
     bound_thread_url,
     progress_tx,
     None,
-    false,
-    false,
-    false,
   )
   .await
   {

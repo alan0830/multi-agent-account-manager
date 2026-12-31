@@ -51,6 +51,12 @@ fn translate_thread_cache_key(provider_id: &ProviderId, uuid: &str) -> String {
   )
 }
 
+struct TranslationInput<'a> {
+  engine_label: &'a str,
+  target_lang_name: &'a str,
+  clipped_text: &'a str,
+}
+
 impl SessionManager {
   pub async fn upsert_note(
     &self,
@@ -3972,13 +3978,16 @@ impl SessionManager {
   async fn run_translate_candidates(
     &self,
     app: &AppHandle,
-    engine_label: &str,
     candidates: &[TranslateCandidate],
     app_data_dir: &std::path::Path,
-    target_lang_name: &str,
-    clipped_text: &str,
+    translation: TranslationInput<'_>,
     rr_counter: &std::sync::atomic::AtomicUsize,
   ) -> Result<TranslateTextResult, String> {
+    let TranslationInput {
+      engine_label,
+      target_lang_name,
+      clipped_text,
+    } = translation;
     let total = candidates.len();
     let start = rr_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % total;
     let prompt = format!(
@@ -4425,11 +4434,13 @@ impl SessionManager {
       return self
         .run_translate_candidates(
           app,
-          "muse_side_chat",
           &candidates,
           &app_data_dir,
-          target_lang_name,
-          &clipped_text,
+          TranslationInput {
+            engine_label: "muse_side_chat",
+            target_lang_name,
+            clipped_text: &clipped_text,
+          },
           &RR_IDX_SIDE_CHAT,
         )
         .await;
@@ -4446,11 +4457,13 @@ impl SessionManager {
       return self
         .run_translate_candidates(
           app,
-          "brain",
           &brain_candidates,
           &app_data_dir,
-          target_lang_name,
-          &clipped_text,
+          TranslationInput {
+            engine_label: "brain",
+            target_lang_name,
+            clipped_text: &clipped_text,
+          },
           &RR_IDX_BRAIN,
         )
         .await;
