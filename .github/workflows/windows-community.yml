@@ -69,16 +69,18 @@ jobs:
         run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - name: Validate frontend build
         run: npm run build
+      - name: Compile exact Windows library test executable once
+        run: node scripts/windows-lib-tests.mjs compile
       - name: Test updater policy
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc updater::tests
+        run: node scripts/windows-lib-tests.mjs run updater::tests
       - name: Test Cue callback parser
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc protocol_cue::tests
+        run: node scripts/windows-lib-tests.mjs run protocol_cue::tests
       - name: Test open-source backend isolation
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc community_no_plugin_runtime_but_builtin_backends_available
+        run: node scripts/windows-lib-tests.mjs run community_no_plugin_runtime_but_builtin_backends_available
       - name: Test account and role compatibility
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc parse_cue_role_uuid_commander_and_notes_roundtrip
+        run: node scripts/windows-lib-tests.mjs run parse_cue_role_uuid_commander_and_notes_roundtrip
       - name: Test Windows credential protection
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc windows_dpapi
+        run: node scripts/windows-lib-tests.mjs run windows_dpapi
       - name: Test P0 and security regression suites
         shell: pwsh
         run: |
@@ -97,13 +99,8 @@ jobs:
             'sync_error_formatter_expands_root_causes',
             'windows_proxy_args_and_error_matching'
           )
-          foreach ($filter in $filters) {
-            $listing = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --lib $filter -- --list)
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not ($listing -match ': test$')) { throw "Regression filter matched zero tests: $filter" }
-            cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --lib $filter -- --test-threads=1
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          node scripts/windows-lib-tests.mjs run @filters
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Parse PowerShell validation scripts and test synthetic ACL fixture
         shell: pwsh
         run: |
