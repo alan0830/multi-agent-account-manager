@@ -2080,32 +2080,7 @@ pub mod desktop_browser_login {
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
     use base64::Engine as _;
     use serde_json::Value;
-    use std::ffi::c_void;
     use std::path::Path;
-
-    #[repr(C)]
-    struct DataBlob {
-      cb_data: u32,
-      pb_data: *mut u8,
-    }
-
-    #[link(name = "crypt32")]
-    extern "system" {
-      fn CryptUnprotectData(
-        p_data_in: *mut DataBlob,
-        ppsz_data_descr: *mut *mut u16,
-        p_optional_entropy: *mut DataBlob,
-        pv_reserved: *mut c_void,
-        p_prompt_struct: *mut c_void,
-        dw_flags: u32,
-        p_data_out: *mut DataBlob,
-      ) -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-      fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
-    }
 
     pub fn load_chromium_master_key(
       user_data_dir: &Path,
@@ -2129,43 +2104,11 @@ pub mod desktop_browser_login {
           "{display_name} 密钥格式不受支持，请使用手动粘贴 Cookie"
         ));
       }
-      let mut enc_bytes = decoded[5..].to_vec();
-      let mut in_blob = DataBlob {
-        cb_data: enc_bytes.len() as u32,
-        pb_data: enc_bytes.as_mut_ptr(),
-      };
-      let mut out_blob = DataBlob {
-        cb_data: 0,
-        pb_data: std::ptr::null_mut(),
-      };
-      let ok = unsafe {
-        CryptUnprotectData(
-          &mut in_blob,
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          0,
-          &mut out_blob,
-        )
-      };
-      if ok == 0 || out_blob.pb_data.is_null() {
-        return Err(format!(
-          "解密 {display_name} DPAPI 密钥失败，请使用手动粘贴 Cookie"
-        ));
-      }
-      let slice =
-        unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
-      let res = if slice.len() == 32 {
-        let mut key = [0u8; 32];
-        key.copy_from_slice(slice);
-        Ok(key)
-      } else {
-        Err(format!("{display_name} 主密钥长度异常"))
-      };
-      unsafe {
-        let _ = LocalFree(out_blob.pb_data as *mut c_void);
-      }
+      let mut raw = crate::storage::credential_protection::unprotect_raw_dpapi(&decoded[5..])
+        .map_err(|_| format!("解密 {display_name} DPAPI 密钥失败，请使用手动粘贴 Cookie"))?;
+      let res = <[u8; 32]>::try_from(raw.as_slice())
+        .map_err(|_| format!("{display_name} 主密钥长度异常"));
+      raw.fill(0);
       res
     }
 
