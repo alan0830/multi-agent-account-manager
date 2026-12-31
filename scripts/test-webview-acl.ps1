@@ -40,3 +40,8 @@ try {
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
+
+# The malicious synthetic case must exit 1; its expected native exit code
+# otherwise survives as LASTEXITCODE in the Actions PowerShell wrapper.
+# Reaching here means both assertions and cleanup succeeded.
+exit 0
