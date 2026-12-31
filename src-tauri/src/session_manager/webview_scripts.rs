@@ -4,76 +4,40 @@ use super::*;
 #[cfg(desktop)]
 pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
   try {
-    if (window !== window.top) return;
-    if (window.__maamProtoCaptureInstalled) return;
+    if (window !== window.top || window.__maamProtoCaptureInstalled) return;
     window.__maamProtoCaptureInstalled = true;
-    window.__maamProtoCaptureLogs = window.__maamProtoCaptureLogs || [];
-    window.__maamProtoScriptHints = window.__maamProtoScriptHints || [];
-    const SENSITIVE_KEY_RE = /(cookie|authorization|x-csrf-token|csrf|password|passwd|apikey|api_key|secret|\btoken\b|session_token|refresh_token|access_token|jwt|bearer)/i;
-    const SENSITIVE_URL_RE = /\/secrets(?:\/|\?|$)/i;
+    window.__maamProtoCaptureLogs = [];
+    window.__maamProtoScriptHints = [];
     const IGNORE_URL_RE = /google-analytics|googletagmanager|\/_mp\/|\/cdn-cgi\/rum|\/otlp\/|\/pixel\/|\/_next\/static\/|\/assets\/|\.(?:js|css|png|jpg|jpeg|svg|gif|webp|woff2?|ico|map)(?:\?|$)/i;
-    const redactVal = (val, depth = 0) => {
-      if (depth > 4 || val == null) return val;
-      if (Array.isArray(val)) return val.slice(0, 20).map((x) => redactVal(x, depth + 1));
-      if (typeof val === 'object') {
-        const out = {};
-        for (const [k, v] of Object.entries(val)) {
-          out[k] = SENSITIVE_KEY_RE.test(k) ? '***REDACTED***' : redactVal(v, depth + 1);
-        }
-        return out;
-      }
-      return typeof val === 'string' && val.length > 800 ? val.slice(0, 800) + '…' : val;
+    const routeClass = (url) => {
+      let path = '';
+      try { path = new URL(url, location.href).pathname; } catch (_) {}
+      if (/approval|authorize|egress/i.test(path)) return 'approval';
+      if (/upload|attachment|presign|\/files(?:\/|$)|\/fs(?:\/|$)/i.test(path)) return 'upload';
+      return 'other';
     };
-    const summarizeBody = (body) => {
-      if (body == null) return null;
-      try {
-        if (typeof body === 'string') {
-          const trimmed = body.trim();
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            return redactVal(JSON.parse(trimmed));
-          }
-          return trimmed.slice(0, 2500);
-        }
-        if (typeof FormData !== 'undefined' && body instanceof FormData) {
-          const fields = [];
-          for (const [k, v] of body.entries()) {
-            if (typeof File !== 'undefined' && v instanceof File) {
-              fields.push({ key: k, kind: 'file', fileName: v.name, mime: v.type, size: v.size });
-            } else {
-              fields.push({ key: k, kind: 'text', value: String(v).slice(0, 400) });
-            }
-          }
-          return { formData: fields };
-        }
-        if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
-          return { searchParams: body.toString().slice(0, 2000) };
-        }
-        if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-          return { binaryBytes: body.byteLength };
-        }
-        if (typeof Blob !== 'undefined' && body instanceof Blob) {
-          return { blobBytes: body.size, mime: body.type || '' };
-        }
-      } catch (_) {}
-      return String(body).slice(0, 600);
+    const methodClass = (method) => {
+      const upper = String(method || 'GET').toUpperCase();
+      return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(upper) ? upper : null;
     };
-    const pushLog = (entry) => {
+    const pushLog = (kind, method, route, status = null) => {
       if (window.__maamProtoCapture !== true) return;
       try {
+        // Only code-owned labels and bounded status codes; no body, header,
+        // cookie, raw URL, script/source snippet, frame or UI label.
         const arr = window.__maamProtoCaptureLogs || (window.__maamProtoCaptureLogs = []);
-        arr.push(Object.assign({ ts: Date.now(), page: location.href.slice(0, 180) }, entry));
+        arr.push({ kind, method: method == null ? null : methodClass(method), route, status });
         if (arr.length > 150) arr.shift();
       } catch (_) {}
     };
     window.__maamProtoCaptureReset = () => {
       window.__maamProtoCaptureLogs = [];
       window.__maamProtoScriptHints = [];
+      window.__maamProtoScripts = [];
     };
-
     window.__maamInstallProtoCaptureHooks = () => {
       if (window.__maamProtoCaptureHooksInstalled) return;
       window.__maamProtoCaptureHooksInstalled = true;
-
       if (typeof window.fetch === 'function') {
         const prevFetch = window.fetch.bind(window);
         window.fetch = function(input, init) {
@@ -82,91 +46,43 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
             if (window.__maamProtoCapture === true) {
               const url = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
               if (url && !IGNORE_URL_RE.test(url)) {
-                const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-                const isSensitiveUrl = SENSITIVE_URL_RE.test(url);
-                const reqBody = isSensitiveUrl ? '***REDACTED***' : summarizeBody(init && init.body);
-                p.then((resp) => {
-                  try {
-                    if (!resp || resp.bodyUsed) return;
-                    const ct = (resp.headers && resp.headers.get && (resp.headers.get('content-type') || '')) || '';
-                    if (isSensitiveUrl) {
-                      pushLog({ kind: 'fetch', method, url: url.slice(0, 320), reqBody, status: resp.status, ct, resBody: '***REDACTED***' });
-                    } else if (resp.clone && !ct.includes('event-stream') && !ct.includes('ndjson') && (ct.includes('json') || ct.includes('text') || !ct)) {
-                      resp.clone().text().then((txt) => {
-                        let resPreview = txt.slice(0, 2500);
-                        if (ct.includes('json')) {
-                          try { resPreview = redactVal(JSON.parse(txt)); } catch (_) {}
-                        }
-                        pushLog({ kind: 'fetch', method, url: url.slice(0, 320), reqBody, status: resp.status, ct, resBody: resPreview });
-                      }).catch(() => {
-                        pushLog({ kind: 'fetch', method, url: url.slice(0, 320), reqBody, status: resp.status, ct });
-                      });
-                    } else {
-                      pushLog({ kind: 'fetch', method, url: url.slice(0, 320), reqBody, status: resp.status, ct });
-                    }
-                  } catch (_) {}
-                }).catch((err) => {
-                  pushLog({ kind: 'fetch_err', method, url: url.slice(0, 320), reqBody, error: String(err).slice(0, 240) });
-                });
+                const method = methodClass((init && init.method) || (input && input.method));
+                const route = routeClass(url);
+                p.then(resp => { if (resp) pushLog('fetch', method, route, resp.status); })
+                  .catch(() => pushLog('fetch_err', method, route));
               }
             }
           } catch (_) {}
           return p;
         };
       }
-
       if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
         const origOpen = XMLHttpRequest.prototype.open;
         const origSend = XMLHttpRequest.prototype.send;
         XMLHttpRequest.prototype.open = function(method, url) {
           try {
-            this.__maamCap = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+            this.__maamCap = { method: methodClass(method), route: routeClass(url), ignored: IGNORE_URL_RE.test(String(url || '')) };
           } catch (_) {}
           return origOpen.apply(this, arguments);
         };
-        XMLHttpRequest.prototype.send = function(body) {
+        XMLHttpRequest.prototype.send = function() {
           try {
-            if (window.__maamProtoCapture === true && this.__maamCap && !IGNORE_URL_RE.test(this.__maamCap.url)) {
-              const isSensitiveUrl = SENSITIVE_URL_RE.test(this.__maamCap.url);
-              const meta = { kind: 'xhr', method: this.__maamCap.method, url: this.__maamCap.url.slice(0, 320), reqBody: isSensitiveUrl ? '***REDACTED***' : summarizeBody(body) };
-              this.addEventListener('loadend', () => {
-                try {
-                  let resPreview = '';
-                  if (isSensitiveUrl) {
-                    resPreview = '***REDACTED***';
-                  } else if (typeof this.responseText === 'string') {
-                    resPreview = this.responseText.slice(0, 2500);
-                  }
-                  pushLog(Object.assign({}, meta, { status: this.status, resBody: resPreview }));
-                } catch (_) {}
-              }, { once: true });
+            if (window.__maamProtoCapture === true && this.__maamCap && !this.__maamCap.ignored) {
+              const { method, route } = this.__maamCap;
+              this.addEventListener('loadend', () => pushLog('xhr', method, route, this.status), { once: true });
             }
           } catch (_) {}
           return origSend.apply(this, arguments);
         };
       }
-
       const capHost = (location.hostname || '').toLowerCase();
       const skipProtoWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
       if (!skipProtoWsHook && typeof window.WebSocket === 'function') {
         const PrevWS = window.WebSocket;
         const origWsSend = PrevWS.prototype.send;
-        PrevWS.prototype.send = function(data) {
+        PrevWS.prototype.send = function() {
           try {
-            if (window.__maamProtoCapture === true) {
-              const url = String(this.url || '').slice(0, 200);
-              if (!IGNORE_URL_RE.test(url)) {
-                if (typeof data === 'string') {
-                  pushLog({ kind: 'ws_send', url, text: data.slice(0, 2500) });
-                } else if (data && (data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
-                  const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-                  let bin = '';
-                  const take = Math.min(bytes.length, 96);
-                  for (let i = 0; i < take; i++) bin += String.fromCharCode(bytes[i]);
-                  pushLog({ kind: 'ws_send', url, bytes: bytes.length, b64Head: btoa(bin) });
-                }
-              }
-            }
+            if (window.__maamProtoCapture === true && !IGNORE_URL_RE.test(String(this.url || ''))) pushLog('ws_send', null, routeClass(this.url));
           } catch (_) {}
           return origWsSend.apply(this, arguments);
         };
@@ -174,16 +90,10 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
           construct(target, args, newTarget) {
             const ws = Reflect.construct(target, args, newTarget);
             try {
-              const url = String((args && args[0]) || '').slice(0, 200);
+              const url = String((args && args[0]) || '');
               if (!IGNORE_URL_RE.test(url)) {
-                ws.addEventListener('message', (ev) => {
-                  if (window.__maamProtoCapture !== true) return;
-                  if (typeof ev.data === 'string') {
-                    pushLog({ kind: 'ws_recv', url, text: ev.data.slice(0, 2500) });
-                  } else if (ev.data instanceof ArrayBuffer) {
-                    pushLog({ kind: 'ws_recv', url, bytes: ev.data.byteLength });
-                  }
-                });
+                const route = routeClass(url);
+                ws.addEventListener('message', () => pushLog('ws_recv', null, route));
               }
             } catch (_) {}
             return ws;
@@ -191,66 +101,23 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
         });
       }
     };
-    if (window.__maamProtoCapture === true) {
-      window.__maamInstallProtoCaptureHooks();
-    }
-
+    if (window.__maamProtoCapture === true) window.__maamInstallProtoCaptureHooks();
     document.addEventListener('click', (e) => {
       if (window.__maamProtoCapture !== true) return;
       try {
         const el = e.target && e.target.closest ? e.target.closest('button, [role="button"], [role="dialog"] *') : null;
         if (!el) return;
-        const txt = ((el.innerText || el.textContent || el.getAttribute && el.getAttribute('aria-label')) || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-        if (/允许|拒绝|批准|授权|上传|图片|文件|allow|approve|deny|reject|upload|attach|file|image/i.test(txt)) {
-          pushLog({ kind: 'ui_click', text: txt, tag: el.tagName });
-        }
+        const txt = ((el.innerText || el.textContent || el.getAttribute && el.getAttribute('aria-label')) || '').trim().slice(0, 120);
+        if (/允许|拒绝|批准|授权|allow|approve|deny|reject/i.test(txt)) pushLog('ui_click', null, 'approval');
+        else if (/上传|图片|文件|upload|attach|file|image/i.test(txt)) pushLog('ui_click', null, 'upload');
       } catch (_) {}
     }, true);
-
-    window.__maamScanCaptureScripts = async () => {
-      window.__maamProtoScanDone = false;
-      const out = [];
-      try {
-        const KW = /(?:egress\.approval|\/egress\/|approval\.decide|allow_once|allow_always|\/chat\/stream|\/chat\/subscribe|fs\.raw|\/fs\/|\/files\/upload|\/messages\/tool-response|fileUpload|uploadUrl|upload_url|attachments?\/upload|presign|createUpload|uploadAttachment|uploadImage)/gi;
-        const urlSet = new Set();
-        const addUrl = (u) => {
-          if (!u || typeof u !== 'string') return;
-          if (u.startsWith(location.origin) || u.includes('/_next/static/') || u.includes('/assets/') || u.includes('assets.hark.com')) {
-            urlSet.add(u);
-          }
-        };
-        document.querySelectorAll('script[src]').forEach((s) => addUrl(s.src));
-        try {
-          performance.getEntriesByType('resource').forEach((r) => {
-            if (r && /\.js(\?|$)/i.test(r.name || '')) addUrl(r.name);
-          });
-        } catch (_) {}
-        const scripts = Array.from(urlSet).slice(0, 200);
-        window.__maamProtoScripts = scripts.map((s) => s.replace(location.origin, ''));
-        for (let i = 0; i < scripts.length && out.length < 160; i += 10) {
-          const batch = scripts.slice(i, i + 10);
-          await Promise.all(batch.map(async (src) => {
-            if (out.length >= 160) return;
-            try {
-              const txt = await fetch(src, { cache: 'force-cache' }).then((r) => r.text());
-              KW.lastIndex = 0;
-              let m;
-              let perScript = 0;
-              while ((m = KW.exec(txt)) !== null && perScript < 6 && out.length < 160) {
-                const start = Math.max(0, m.index - 260);
-                const end = Math.min(txt.length, m.index + 520);
-                out.push({ script: src.replace(location.origin, ''), match: m[0], snippet: txt.slice(start, end) });
-                perScript++;
-                KW.lastIndex = Math.max(KW.lastIndex, m.index + 240);
-              }
-            } catch (_) {}
-          }));
-        }
-      } catch (_) {}
-      finally {
-        window.__maamProtoScriptHints = out;
-        window.__maamProtoScanDone = true;
-      }
+    // Keep compatibility with the export entry point but do not fetch or
+    // inspect page script contents. Browser resources may contain credentials.
+    window.__maamScanCaptureScripts = () => {
+      window.__maamProtoScriptHints = [];
+      window.__maamProtoScripts = [];
+      window.__maamProtoScanDone = true;
     };
   } catch (_) {}
 })();"#;

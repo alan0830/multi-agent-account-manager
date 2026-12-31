@@ -2633,7 +2633,7 @@ pub fn load_oauth_credentials(profile_dir: &Path) -> Option<DotOAuthCredentials>
     Err(error) => {
       // The older Option interface is used for UI availability checks and
       // export filters. The request path below exposes the actual error.
-      eprintln!("[dot] 無法讀取本機 OAuth 憑據：{error}");
+      crate::safe_runtime_eprintln!("[dot] 無法讀取本機 OAuth 憑據：{error}");
       None
     }
   }
@@ -2649,7 +2649,7 @@ pub fn save_oauth_credentials(
 
 pub fn clear_oauth_credentials(profile_dir: &Path) {
   if let Err(error) = crate::storage::credential_protection::remove_file(&oauth_credentials_path(profile_dir)) {
-    eprintln!("[dot] 無法刪除本機 OAuth 憑據：{error}");
+    crate::safe_runtime_eprintln!("[dot] 無法刪除本機 OAuth 憑據：{error}");
   }
 }
 

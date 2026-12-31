@@ -395,6 +395,17 @@ fn manifest_to_update_result(
   Some(res)
 }
 
+fn parse_manifest_update(
+  current_version: &str,
+  platform: &str,
+  body: &str,
+) -> Result<UpdateCheckResult, String> {
+  let manifest = serde_json::from_str::<LatestManifest>(body)
+    .map_err(|_| "更新清單格式無效，已拒絕使用此更新".to_string())?;
+  manifest_to_update_result(current_version, platform, manifest)
+    .ok_or_else(|| "更新清單不符合本專案的版本、來源、檔名或 SHA-256 要求，已拒絕使用".to_string())
+}
+
 fn releases_to_update_result(
   current_version: &str, platform: &str, releases: Vec<GithubRelease>,
 ) -> Option<UpdateCheckResult> {
@@ -433,14 +444,12 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
   if let Ok((200..=299, body)) =
     fetch_text_with_status(app, LATEST_COMMUNITY_MANIFEST_URL, &user_agent, Some("application/json")).await
   {
-    if let Ok(manifest) = serde_json::from_str::<LatestManifest>(&body) {
-      if let Some(res) = manifest_to_update_result(&current_version, platform, manifest) {
-        return Ok(res);
-      }
-    }
+    // A reachable, malformed or untrusted manifest is different from a
+    // missing manifest. Reject it visibly instead of silently falling back.
+    return parse_manifest_update(&current_version, platform, &body);
   }
 
-  // The manifest may not exist yet, or the latest release may be unrelated.
+  // The manifest may not exist yet, or the latest release may not attach one.
   // Fall back only to this repository, with the same tag/filename/URL/hash checks.
   let (status, body) = fetch_text_with_status(
     app,
@@ -481,15 +490,56 @@ fn emit_progress(
   );
 }
 
+/// A download is never installable until its SHA-256 matches the
+/// expected digest and the complete file has been promoted. Drop happens
+/// after the open file handle is closed, including error paths on Windows.
+#[cfg(desktop)]
+struct PendingUpdateFile {
+  path: std::path::PathBuf,
+}
+
+#[cfg(desktop)]
+impl PendingUpdateFile {
+  fn new(path: std::path::PathBuf) -> Result<Self, String> {
+    match std::fs::remove_file(&path) {
+      Ok(()) => {}
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+      Err(error) => return Err(format!("清理暫存更新檔失敗，請關閉占用檔案的程式後重試：{error}")),
+    }
+    Ok(Self { path })
+  }
+
+  fn promote(&self, destination: &std::path::Path, expected_sha256: &str) -> Result<(), String> {
+    // Re-read the completed on-disk file after flushing and closing it.
+    // This catches partial/truncated bytes and does not trust download length.
+    let actual = compute_file_sha256_hex(&self.path)
+      .map_err(|error| format!("讀取更新檔校驗失敗：{error}"))?;
+    if actual != expected_sha256 {
+      return Err("更新包 SHA-256 校验失败，请重试".to_string());
+    }
+    // Replace only after validation. In particular, do not delete a cached
+    // installer outright if the destination is occupied and rename fails.
+    std::fs::rename(&self.path, destination)
+      .map_err(|error| format!("儲存更新檔失敗，請關閉占用檔案的程式後重試：{error}"))
+  }
+}
+
+#[cfg(desktop)]
+impl Drop for PendingUpdateFile {
+  fn drop(&mut self) {
+    // If the process is killed, the next attempt's new() clears stale files.
+    let _ = std::fs::remove_file(&self.path);
+  }
+}
+
 #[cfg(desktop)]
 async fn download_to_updates_cache(
   app: &AppHandle,
   url: &str,
-  expected_sha256: Option<&str>,
+  expected_sha256: &str,
   filename: &str,
   user_agent: &str,
 ) -> Result<(std::path::PathBuf, u64), String> {
-  use sha2::{Digest, Sha256};
   use std::io::Write;
   use tauri::Manager;
 
@@ -501,21 +551,18 @@ async fn download_to_updates_cache(
   std::fs::create_dir_all(&updates_dir).map_err(|e| format!("创建更新目录失败: {e}"))?;
 
   let dest_path = updates_dir.join(filename);
-  let expected_hex = extract_sha256_digest(expected_sha256);
+  let expected_hex = extract_sha256_digest(Some(expected_sha256))
+    .ok_or_else(|| "缺少有效的 SHA-256，已拒絕安裝更新".to_string())?;
+  let pending = PendingUpdateFile::new(updates_dir.join(format!("{filename}.part")))?;
 
-  if let Some(ref want) = expected_hex {
-    if dest_path.is_file() {
-      if let Ok(actual) = compute_file_sha256_hex(&dest_path) {
-        if actual == *want {
-          let len = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
-          return Ok((dest_path, len));
-        }
+  if dest_path.is_file() {
+    if let Ok(actual) = compute_file_sha256_hex(&dest_path) {
+      if actual == expected_hex {
+        let len = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+        return Ok((dest_path, len));
       }
     }
   }
-
-  let part_path = updates_dir.join(format!("{filename}.part"));
-  let _ = std::fs::remove_file(&part_path);
 
   emit_progress(app, "downloading", 0, None, Some(0), "正在连接下载服务器...");
 
@@ -534,9 +581,11 @@ async fn download_to_updates_cache(
   }
 
   let total = resp.content_length().filter(|&n| n > 0);
-  let mut file =
-    std::fs::File::create(&part_path).map_err(|e| format!("创建临时更新文件失败: {e}"))?;
-  let mut hasher = Sha256::new();
+  let mut file = std::fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .open(&pending.path)
+    .map_err(|e| format!("创建临时更新文件失败: {e}"))?;
   let mut downloaded: u64 = 0;
   let mut last_emit = std::time::Instant::now();
   let mut last_percent: Option<u8> = None;
@@ -544,16 +593,9 @@ async fn download_to_updates_cache(
   while let Some(chunk) = resp
     .chunk()
     .await
-    .map_err(|e| {
-      let _ = std::fs::remove_file(&part_path);
-      format!("读取下载数据失败: {e}")
-    })?
+    .map_err(|e| format!("读取下载数据失败: {e}"))?
   {
-    file.write_all(&chunk).map_err(|e| {
-      let _ = std::fs::remove_file(&part_path);
-      format!("写入临时更新文件失败: {e}")
-    })?;
-    hasher.update(&chunk);
+    file.write_all(&chunk).map_err(|e| format!("写入临时更新文件失败: {e}"))?;
     downloaded = downloaded.saturating_add(chunk.len() as u64);
 
     let pct = total.map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
@@ -576,21 +618,7 @@ async fn download_to_updates_cache(
     "正在校验更新包完整性...",
   );
 
-  let actual_hex = format!("{:x}", hasher.finalize());
-  if let Some(want) = expected_hex {
-    if actual_hex != want {
-      let _ = std::fs::remove_file(&part_path);
-      return Err("更新包 SHA-256 校验失败，请重试".to_string());
-    }
-  }
-
-  if dest_path.exists() {
-    let _ = std::fs::remove_file(&dest_path);
-  }
-  std::fs::rename(&part_path, &dest_path).map_err(|e| {
-    let _ = std::fs::remove_file(&part_path);
-    format!("保存更新包失败: {e}")
-  })?;
+  pending.promote(&dest_path, &expected_hex)?;
 
   if let Ok(entries) = std::fs::read_dir(&updates_dir) {
     for entry in entries.flatten() {
@@ -1030,7 +1058,7 @@ pub async fn download_and_install_update(
     let (dest_path, downloaded) = match download_to_updates_cache(
       app,
       validated_url.as_str(),
-      Some(&expected_sha),
+      &expected_sha,
       &filename,
       &user_agent,
     )
@@ -1816,6 +1844,102 @@ mod tests {
     assert_eq!(res.latest_version, "1.0.2");
     assert_eq!(res.sha256, Some("c".repeat(64)));
     assert!(res.has_update);
+  }
+
+  #[test]
+  fn p0_update_manifest_tampering_is_visible_and_rejected() {
+    let fixture = serde_json::json!({
+      "version": "1.1.1",
+      "edition": "community",
+      "platforms": {
+        "windows": {
+          "url": valid_url("1.1.1"),
+          "filename": WINDOWS_ASSET,
+          "sha256": "a".repeat(64),
+        }
+      }
+    });
+    let check = |value: &serde_json::Value| {
+      parse_manifest_update("1.1.0", "windows", &value.to_string())
+    };
+    assert!(check(&fixture).unwrap().has_update);
+    assert!(parse_manifest_update("1.1.0", "windows", "not json").is_err());
+    let mut version = fixture.clone();
+    version["version"] = "9.0.0".into();
+    let mut url = fixture.clone();
+    url["platforms"]["windows"]["url"] = valid_url("1.1.1").replace("alan0830", "ldjx7").into();
+    let mut sha = fixture.clone();
+    sha["platforms"]["windows"]["sha256"] = "not-a-sha".into();
+    let mut filename = fixture.clone();
+    filename["platforms"]["windows"]["filename"] = "other.exe".into();
+    for malformed in [version, url, sha, filename] {
+      assert!(check(&malformed).unwrap_err().contains("已拒絕使用"));
+    }
+    // Syntactically valid but older manifest is not an offered update.
+    let mut downgrade = fixture;
+    downgrade["version"] = "1.0.0".into();
+    downgrade["platforms"]["windows"]["url"] = valid_url("1.0.0").into();
+    assert!(!check(&downgrade).unwrap().has_update);
+  }
+
+  #[cfg(desktop)]
+  #[test]
+  fn p0_update_bad_digest_and_cancelled_part_never_promote() {
+    let dir = std::env::temp_dir().join(format!("maam-p0-update-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("test-installer.exe");
+    let part = dir.join("test-installer.exe.part");
+    let bytes = b"fictional installer content, not executable";
+    // A cancelled/failed download closes its handle then drops the guard.
+    {
+      let pending = PendingUpdateFile::new(part.clone()).unwrap();
+      let f = std::fs::File::create(&pending.path).unwrap();
+      drop(f);
+    }
+    assert!(!part.exists());
+    assert!(!target.exists());
+    // A corrupt artifact cannot replace the previous cache.
+    std::fs::write(&target, b"previous cache").unwrap();
+    {
+      let pending = PendingUpdateFile::new(part.clone()).unwrap();
+      std::fs::write(&pending.path, bytes).unwrap();
+      assert!(pending.promote(&target, &"0".repeat(64)).is_err());
+    }
+    assert!(!part.exists());
+    assert_eq!(std::fs::read(&target).unwrap(), b"previous cache");
+    // An interrupted earlier process can leave a stale .part; retry clears it.
+    std::fs::write(&part, b"stale partial file").unwrap();
+    {
+      let pending = PendingUpdateFile::new(part.clone()).unwrap();
+      assert!(!pending.path.exists());
+      std::fs::write(&pending.path, bytes).unwrap();
+      let digest = compute_file_sha256_hex(&pending.path).unwrap();
+      pending.promote(&target, &digest).unwrap();
+    }
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert!(!part.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[cfg(desktop)]
+  #[test]
+  fn p0_update_destination_failure_cleans_partial_for_retry() {
+    let dir = std::env::temp_dir().join(format!("maam-p0-update-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("blocked-installer.exe");
+    // A directory at the destination produces a deterministic rename error
+    // without locking or deleting actual user files.
+    std::fs::create_dir(&target).unwrap();
+    let part = dir.join("blocked-installer.exe.part");
+    {
+      let pending = PendingUpdateFile::new(part.clone()).unwrap();
+      std::fs::write(&pending.path, b"fictional").unwrap();
+      let digest = compute_file_sha256_hex(&pending.path).unwrap();
+      assert!(pending.promote(&target, &digest).is_err());
+    }
+    assert!(!part.exists());
+    assert!(target.is_dir());
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   #[test]

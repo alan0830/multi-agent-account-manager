@@ -1441,8 +1441,11 @@ impl SessionManager {
             find_sha(&dc.messages)
               .or_else(|| dc.archived_topics.iter().find_map(|t| find_sha(&t.messages)))
           })
-        })
-        .or_else(|| locked.storage.find_sync_blob_sha256(safe_name));
+        });
+      let sha = match sha {
+        Some(sha) => Some(sha),
+        None => locked.storage.find_sync_blob_sha256(safe_name)?,
+      };
       (
         locked.app_data_dir.clone(),
         sha,
@@ -1604,6 +1607,11 @@ impl SessionManager {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(ProviderId::parse);
+      if account_uuid.as_deref().is_some_and(|uuid| !uuid.trim().is_empty())
+        && resolved_pid.is_none()
+      {
+        return Err("無法確認附件所屬帳號，已停止下載".to_string());
+      }
       let mut proxy_url: Option<Url> = None;
       let mut base_key: Option<AccountKey> = None;
       if let (Some(pid), Some(uid)) = (
@@ -1614,20 +1622,17 @@ impl SessionManager {
           .filter(|s| !s.is_empty()),
       ) {
         let locked = self.inner.lock().await;
-        if let Some(acc) = locked
-          .store
-          .accounts
-          .iter()
-          .find(|a| a.provider_id == pid && a.uuid == uid)
-          .cloned()
-        {
-          proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)
-            .ok()
-            .flatten();
-          base_key = Some(base_account_key(&AccountKey {
+        // External agents have no account proxy settings; preserve public
+        // downloads for them, but do not treat missing built-in accounts as
+        // intentionally proxy-less.
+        if !pid.is_external() {
+          let key = base_account_key(&AccountKey {
             provider_id: pid,
             uuid: uid.to_string(),
-          }));
+          });
+          proxy_url = Self::resolve_account_proxy_for_key(&locked.store, &key)
+            .map_err(|_| "帳號或代理無法使用，已停止附件下載".to_string())?;
+          base_key = Some(key);
         }
       }
       let cookie_header = if let Some(ref key) = base_key {

@@ -31,6 +31,33 @@ fn should_reload_live_view_after_cookie_sync(
   has_live_view && !skip_direct_reload && !was_authenticated_before_sync
 }
 
+// Keep the server definition portable but never transfer the local grant to
+// contact its HTTP endpoint or start its configured subprocess.
+fn export_mcp_server_without_grant(
+  cfg: &crate::storage::McpServerConfig,
+) -> crate::storage::McpServerConfig {
+  let mut portable = cfg.clone();
+  portable.enabled = false;
+  portable
+}
+
+fn reconcile_imported_mcp_server(
+  existing: Option<&crate::storage::McpServerConfig>,
+  mut imported: crate::storage::McpServerConfig,
+) -> crate::storage::McpServerConfig {
+  // The incoming enabled bit is never authoritative, including legacy bundles
+  // which deserialize it to true. Only byte-for-byte equivalent settings
+  // (other than enabled itself) preserve an existing local decision. Changes
+  // to transport, command/args, URL/token, ID or name all revoke the grant.
+  imported.enabled = false;
+  if let Some(local) = existing {
+    if export_mcp_server_without_grant(local) == imported {
+      imported.enabled = local.enabled;
+    }
+  }
+  imported
+}
+
 impl SessionManager {
   pub(super) fn normalize_synced_cookie_specs(
     specs: &[platform::ImportedCookieSpec],
@@ -329,19 +356,23 @@ impl SessionManager {
       let app_config = if include_full_config {
         let s = &locked.store.settings;
         Some(crate::sync_bundle::SyncAppConfigBundle {
-          computer_use: Some(s.computer_use.clone()),
-          mcp_servers: s.mcp_servers.clone(),
-          local_mcp: Some(s.local_mcp.clone()),
+          // Desktop authorization (including approval mode, remote control, app ACLs) stays on this device.
+          computer_use: None,
+          mcp_servers: s.mcp_servers.iter().map(export_mcp_server_without_grant).collect(),
+          // Local MCP authorization and bearer token are device-local, never synchronized.
+          local_mcp: None,
           local_gateway: Some(s.local_gateway.clone()),
           im_channels: s.im_channels.clone(),
-          browser_bridge: Some(s.browser_bridge.clone()),
+          // The bridge is a local capability. Never sync its token or enablement.
+          browser_bridge: None,
           relay_proxy: Some(s.relay_proxy.clone()),
           preferences: Some(crate::sync_bundle::SyncAppPreferences {
             minimize_to_tray: Some(s.minimize_to_tray),
             prevent_sleep: Some(s.prevent_sleep),
             global_shortcut: Some(s.global_shortcut.clone()),
             ui_zoom_percent: Some(s.ui_zoom_percent),
-            auto_approve: Some(s.auto_approve),
+            // Device-local safety choices must never be activated by imported sync settings.
+            auto_approve: None,
             isolate_same_proxy_keep_alive: Some(s.isolate_same_proxy_keep_alive),
             shared_ip_warning_enabled: Some(s.shared_ip_warning_enabled),
             max_warm_desktop_views: Some(s.max_warm_desktop_views),
@@ -358,12 +389,12 @@ impl SessionManager {
             translation_target_lang: Some(s.translation_target_lang.clone()),
             translation_secondary_lang: Some(s.translation_secondary_lang.clone()),
             translation_muse_uuids: s.translation_muse_uuids.clone(),
-            muse_video_auto_switch_enabled: Some(s.muse_video_auto_switch_enabled),
+            muse_video_auto_switch_enabled: None,
             muse_direct_include_history: Some(s.muse_direct_include_history),
-            muse_video_switch_scope: Some(s.muse_video_switch_scope.clone()),
-            muse_video_switch_group: s.muse_video_switch_group.clone(),
-            muse_video_cooldown_hours: Some(s.muse_video_cooldown_hours),
-            muse_video_max_switches: Some(s.muse_video_max_switches),
+            muse_video_switch_scope: None,
+            muse_video_switch_group: None,
+            muse_video_cooldown_hours: None,
+            muse_video_max_switches: None,
             user_avatar_url: s.user_avatar_url.clone(),
           }),
           installed_plugins: crate::extensions::export_synced_plugin_refs(&locked.app_data_dir),
@@ -1498,17 +1529,9 @@ impl SessionManager {
 
       if include_full_config {
         if let Some(app_cfg) = payload.app_config {
-          if let Some(mut cu) = app_cfg.computer_use {
-            cu.local_brain_agent_id = cu
-              .local_brain_agent_id
-              .map(|s| s.trim().to_string())
-              .filter(|s| !s.is_empty());
-            cu.local_brain_agent_keys =
-              crate::storage::normalize_local_brain_agent_keys(&cu.local_brain_agent_keys);
-            cu.max_steps = cu.max_steps.clamp(1, 30);
-            locked.store.settings.computer_use = cu;
-            restored_app_config = true;
-          }
+          // Legacy full-config bundles may contain computer-use permission switches.
+          // Importing an encrypted bundle is not approval to enable local/remote
+          // desktop automation or change its safety mode; preserve local settings.
           for srv in app_cfg.mcp_servers {
             let clean_id = srv.id.trim().to_string();
             let clean_name = srv.name.trim().to_string();
@@ -1522,20 +1545,17 @@ impl SessionManager {
               .iter_mut()
               .find(|m| m.id == clean_id || m.name.eq_ignore_ascii_case(&clean_name))
             {
-              *existing = srv;
+              *existing = reconcile_imported_mcp_server(Some(existing), srv);
             } else if locked.store.settings.mcp_servers.len() < 60 {
-              locked.store.settings.mcp_servers.push(srv);
+              locked.store.settings.mcp_servers.push(reconcile_imported_mcp_server(None, srv));
+            } else {
+              continue;
             }
             merged_mcp_servers += 1;
             restored_app_config = true;
           }
-          if let Some(mut lmcp) = app_cfg.local_mcp {
-            if lmcp.port < 1024 {
-              lmcp.port = crate::storage::default_local_mcp_port();
-            }
-            locked.store.settings.local_mcp = lmcp;
-            restored_app_config = true;
-          }
+          // Ignore legacy bundles containing local MCP settings; never inherit a
+          // bearer token or enable local tool permissions from a remote device.
           if let Some(mut gw) = app_cfg.local_gateway {
             if gw.port < 1024 {
               gw.port = crate::storage::default_local_gateway_port();
@@ -1560,14 +1580,8 @@ impl SessionManager {
             }
             restored_app_config = true;
           }
-          if let Some(mut bb) = app_cfg.browser_bridge {
-            if bb.port < 1024 {
-              bb.port = 19731;
-            }
-            bb.max_agent_steps = bb.max_agent_steps.clamp(1, 30);
-            locked.store.settings.browser_bridge = bb;
-            restored_app_config = true;
-          }
+          // Older bundles may contain a browser bridge token/config. Do not
+          // restore either: each device pairs locally and revocation stays local.
           if let Some(rp) = app_cfg.relay_proxy {
             locked.store.settings.relay_proxy = rp;
             restored_app_config = true;
@@ -1585,9 +1599,6 @@ impl SessionManager {
             }
             if let Some(v) = prefs.ui_zoom_percent {
               s.ui_zoom_percent = v.clamp(70, 150);
-            }
-            if let Some(v) = prefs.auto_approve {
-              s.auto_approve = v;
             }
             if let Some(v) = prefs.isolate_same_proxy_keep_alive {
               s.isolate_same_proxy_keep_alive = v;
@@ -1642,29 +1653,10 @@ impl SessionManager {
                 .filter(|x| !x.is_empty())
                 .collect();
             }
-            if let Some(v) = prefs.muse_video_auto_switch_enabled {
-              s.muse_video_auto_switch_enabled = v;
-            }
             if let Some(v) = prefs.muse_direct_include_history {
               s.muse_direct_include_history = v;
             }
-            if let Some(v) = prefs.muse_video_switch_scope.filter(|sc| {
-              matches!(sc.as_str(), "same_group" | "specific_group" | "all")
-            }) {
-              s.muse_video_switch_scope = v;
-            }
-            if prefs.muse_video_switch_group.is_some() {
-              s.muse_video_switch_group = prefs
-                .muse_video_switch_group
-                .as_deref()
-                .and_then(crate::storage::normalize_account_group_name);
-            }
-            if let Some(v) = prefs.muse_video_cooldown_hours {
-              s.muse_video_cooldown_hours = v.clamp(1, 168);
-            }
-            if let Some(v) = prefs.muse_video_max_switches {
-              s.muse_video_max_switches = v.clamp(1, 10);
-            }
+            // Ignore legacy remote auto-switch/approval preferences and scope.
             if prefs.user_avatar_url.is_some() {
               s.user_avatar_url = crate::storage::sanitize_custom_avatar_url(
                 prefs.user_avatar_url.as_deref(),
@@ -1831,17 +1823,22 @@ impl SessionManager {
         skipped_cookie_accounts += 1;
         continue;
       };
-      let proxy_raw = {
+      let proxy_result = {
         let locked = self.inner.lock().await;
-        locked
-          .store
-          .accounts
-          .iter()
+        locked.store.accounts.iter()
           .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-          .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
-          .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
-          .map(|u| u.to_string())
-          .unwrap_or_default()
+          .ok_or_else(|| "找不到帳號，已停止登入憑據匯入".to_string())
+          .and_then(|account| Self::resolve_account_webview_proxy_raw(&locked.store, account))
+      };
+      let proxy_raw = match proxy_result {
+        Ok(proxy) => proxy,
+        Err(_) => {
+          skipped_cookie_accounts += 1;
+          if first_cookie_err.is_none() {
+            first_cookie_err = Some("帳號代理無法使用，已停止登入憑據匯入".to_string());
+          }
+          continue;
+        }
       };
       let mut clear_hosts = spec.cookie_hosts();
       if key.provider_id.is_muse() {
@@ -1904,7 +1901,7 @@ impl SessionManager {
               }
             }
             Err(err) => {
-              eprintln!(
+              crate::safe_runtime_eprintln!(
                 "[sync-cookie-import] defer failed {:?} {}: {}",
                 key.provider_id, key.uuid, err
               );
@@ -1938,7 +1935,7 @@ impl SessionManager {
           }
         }
         Err(err) => {
-          eprintln!(
+          crate::safe_runtime_eprintln!(
             "[sync-cookie-import] failed {:?} {}: {}",
             key.provider_id, key.uuid, err
           );
@@ -1959,7 +1956,7 @@ impl SessionManager {
           }
         }
         Err(err) => {
-          eprintln!("[sync-dot-oauth-import] failed {}: {}", key.uuid, err);
+          crate::safe_runtime_eprintln!("[sync-dot-oauth-import] failed {}: {}", key.uuid, err);
           if first_cookie_err.is_none() {
             first_cookie_err = Some(err);
           }
@@ -5562,7 +5559,7 @@ impl SessionManager {
         crate::observability::log_event(
           "WARN",
           "auth",
-          &format!("account_auth(register={is_register}) failed: {err}"),
+          &format!("account_auth(register={is_register}) failed; details omitted"),
         );
         return Err(err);
       }
@@ -5792,18 +5789,22 @@ impl SessionManager {
   async fn resolve_optional_welfare_server_and_token(&self) -> (Option<String>, Option<String>) {
     let locked = self.inner.lock().await;
     let acct = &locked.store.cloud_account;
-    if acct.is_logged_in() {
-      return (
-        Some(acct.server_url.clone()),
-        Some(acct.access_token.clone()),
-      );
-    }
     let w = &locked.store.settings.webdav;
-    if w.provider == CloudSyncProvider::SelfHosted && !w.url.trim().is_empty() {
-      let tok = (!w.auth_token.trim().is_empty()).then(|| w.auth_token.clone());
-      return (Some(w.url.clone()), tok);
+    crate::welfare::configured_welfare_context(
+      w.provider == CloudSyncProvider::SelfHosted,
+      &w.url,
+      &w.auth_token,
+      &acct.server_url,
+      &acct.access_token,
+    )
+  }
+
+  async fn resolve_welfare_credentials(&self) -> Result<(String, String), String> {
+    let (url, token) = self.resolve_optional_welfare_server_and_token().await;
+    match (url, token) {
+      (Some(url), Some(token)) => Ok((url, token)),
+      _ => Err("请先配置并登录自建同步服务".to_string()),
     }
-    (None, None)
   }
 
   pub async fn get_sponsors(&self, force: bool) -> crate::welfare::SponsorsPayload {
@@ -5831,7 +5832,7 @@ impl SessionManager {
     &self,
     win_id: String,
   ) -> Result<crate::welfare::LotteryWinItem, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
+    let (url, token) = self.resolve_welfare_credentials().await?;
     crate::welfare::claim_lottery_win(&url, &token, &win_id).await
   }
 
@@ -5839,7 +5840,7 @@ impl SessionManager {
     &self,
     round_id: Option<String>,
   ) -> Result<crate::welfare::LotteryJoinResult, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
+    let (url, token) = self.resolve_welfare_credentials().await?;
     crate::welfare::join_lottery(&url, &token, round_id).await
   }
 
@@ -5852,22 +5853,15 @@ impl SessionManager {
       .map(str::trim)
       .filter(|s| !s.is_empty())
       .map(ToString::to_string);
+    // Explicitly entered registration/health URL is allowed even before
+    // configuration is saved. An implicit lookup must use the configured
+    // self-hosted origin, not a cloud account or build-time official URL.
     let url = if let Some(u) = explicit {
       u
-    } else if let Ok((u, _, _)) = self.resolve_logged_account_credentials().await {
-      u
     } else {
-      let locked = self.inner.lock().await;
-      crate::self_hosted_sync::official_server_url()
-        .or_else(|| {
-          let u = locked.store.cloud_account.server_url.trim();
-          (!u.is_empty()).then(|| u.to_string())
-        })
-        .or_else(|| {
-          let w = &locked.store.settings.webdav;
-          (w.provider == CloudSyncProvider::SelfHosted && !w.url.trim().is_empty())
-            .then(|| w.url.trim().to_string())
-        })
+      self.resolve_optional_welfare_server_and_token()
+        .await
+        .0
         .ok_or_else(|| "未配置服务器地址".to_string())?
     };
     crate::welfare::fetch_server_turnstile_config(&url).await
@@ -5878,20 +5872,89 @@ impl SessionManager {
     email: String,
     turnstile_token: Option<String>,
   ) -> Result<String, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
+    let (url, token) = self.resolve_welfare_credentials().await?;
     crate::welfare::send_account_email_code(&url, &token, &email, turnstile_token.as_deref()).await
   }
 
   pub async fn bind_account_email(&self, email: String, code: String) -> Result<String, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
+    let (url, token) = self.resolve_welfare_credentials().await?;
     crate::welfare::bind_account_email(&url, &token, &email, &code).await
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{should_accept_incoming_sync_cookie, should_reload_live_view_after_cookie_sync};
-  use crate::storage::AuthState;
+  use super::{
+    export_mcp_server_without_grant, reconcile_imported_mcp_server,
+    should_accept_incoming_sync_cookie, should_reload_live_view_after_cookie_sync,
+  };
+  use crate::storage::{AuthState, McpServerConfig, McpTransportKind};
+
+  fn fictional_mcp_server(transport: McpTransportKind) -> McpServerConfig {
+    McpServerConfig {
+      id: "fictional-mcp-id".into(),
+      name: "Fictional MCP server".into(),
+      enabled: true,
+      transport,
+      command: "never-executed-fictional-command".into(),
+      args: vec!["fictional-arg".into()],
+      url: "https://example.invalid/mcp".into(),
+      bearer_token: "fictional-token-test-only".into(),
+    }
+  }
+
+  #[test]
+  fn local_mcp_security_imported_outbound_servers_require_local_reenable() {
+    for transport in [McpTransportKind::Stdio, McpTransportKind::Http] {
+      let enabled = fictional_mcp_server(transport);
+      let portable = export_mcp_server_without_grant(&enabled);
+      assert!(enabled.enabled);
+      assert!(!portable.enabled);
+      assert_eq!(reconcile_imported_mcp_server(None, enabled.clone()), portable);
+      assert_eq!(reconcile_imported_mcp_server(Some(&portable), enabled.clone()), portable);
+      // Matching settings keep the local grant even if the other device
+      // reports a different enabled flag.
+      assert_eq!(reconcile_imported_mcp_server(Some(&enabled), portable.clone()), enabled);
+      assert_eq!(reconcile_imported_mcp_server(Some(&enabled), enabled.clone()), enabled);
+
+      let mut changed_fields = Vec::new();
+      let mut modified = enabled.clone();
+      modified.command = "another-fictional-command".into();
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.args.push("another-fictional-arg".into());
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.url = "https://other.example.invalid/mcp".into();
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.bearer_token = "changed-fictional-token".into();
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.name = "Different fictional server".into();
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.id = "different-fictional-id".into();
+      changed_fields.push(modified);
+      let mut modified = enabled.clone();
+      modified.transport = if modified.transport == McpTransportKind::Http {
+        McpTransportKind::Stdio
+      } else { McpTransportKind::Http };
+      changed_fields.push(modified);
+      for changed in changed_fields {
+        assert_eq!(
+          reconcile_imported_mcp_server(Some(&enabled), changed.clone()),
+          export_mcp_server_without_grant(&changed),
+        );
+      }
+    }
+    // Legacy enabled defaults to true; this still cannot activate on import.
+    let legacy: McpServerConfig = serde_json::from_value(serde_json::json!({
+      "id": "legacy-fictional", "name": "Legacy fictional server", "command": "never-execute"
+    })).unwrap();
+    assert!(legacy.enabled);
+    assert!(!reconcile_imported_mcp_server(None, legacy).enabled);
+  }
 
   #[test]
   fn should_accept_incoming_sync_cookie_and_skip_live_reload_for_authenticated() {

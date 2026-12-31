@@ -1366,12 +1366,13 @@ impl SessionManager {
       let (allow_gui, allow_high_risk) = get_chat_desktop_session_allows(chat_key);
       let global_auto = self.auto_approve.load(Ordering::SeqCst)
         && !Self::is_catastrophic_desktop_command(&act.tool, &act.args);
-      let need_approval = if global_auto {
+      let need_approval = if global_auto && risk != DesktopToolRisk::SensitiveRead {
         false
       } else {
         match (cu_settings.approval_mode, risk) {
           (_, DesktopToolRisk::ReadOnly) => false,
           (ComputerUseApprovalMode::AutoAll, _) => false,
+          (_, DesktopToolRisk::SensitiveRead) => true,
           (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::Gui) => false,
           (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::HighRisk) => !allow_high_risk,
           (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::Gui) => !allow_gui,
@@ -1428,7 +1429,7 @@ impl SessionManager {
               decision: "deny".to_string(),
               destructive: true,
             },
-          ],
+          ].into_iter().filter(|option| risk != DesktopToolRisk::SensitiveRead || option.decision != "allow_session").collect(),
         };
         let rx = register_approval_waiter(approval_id.clone());
         let state_saved = if is_group {
@@ -1513,7 +1514,9 @@ impl SessionManager {
           "allow_once" => approved = true,
           "allow_session" => {
             approved = true;
-            set_chat_desktop_session_allow(chat_key, risk == DesktopToolRisk::HighRisk);
+            if risk != DesktopToolRisk::SensitiveRead {
+              set_chat_desktop_session_allow(chat_key, risk == DesktopToolRisk::HighRisk);
+            }
           }
           _ => approved = false,
         }
@@ -2189,16 +2192,15 @@ impl SessionManager {
     webview_label: String,
     request_id: String,
     raw_json: String,
-    approved_by_user: bool,
+    _approved_by_user: bool,
   ) {
     use crate::desktop_tools::{
-      classify_tool_risk, is_emergency_stopped,
-      parse_desktop_action_json, summarize_tool_call, DesktopControlProgress, DesktopToolRisk,
+      classify_tool_risk, is_emergency_stopped, requires_native_desktop_approval,
+      parse_desktop_action_json, summarize_tool_call, DesktopControlProgress,
     };
-    use crate::storage::ComputerUseApprovalMode;
 
     let actions = parse_desktop_action_json(&raw_json);
-    let mut needs_approval = false;
+    let needs_approval = false;
     let (res_ok, host_label, summary_text) = if actions.is_empty() {
       (false, "本机".to_string(), "未解析到有效的 diehao-desktop 指令".to_string())
     } else if is_emergency_stopped() {
@@ -2224,32 +2226,15 @@ impl SessionManager {
           "尚未开启「电脑控制」开关（请在 设置 → 电脑控制 中开启）".to_string(),
         )
       } else {
-        let global_auto_enabled = self.auto_approve.load(Ordering::SeqCst);
-        let mut need_confirm_labels: Vec<String> = Vec::new();
-        for act in &actions {
-          let risk = classify_tool_risk(&act.tool, &act.args);
-          let auto_pass = global_auto_enabled
-            && !Self::is_catastrophic_desktop_command(&act.tool, &act.args);
-          let must_ask = !approved_by_user
-            && !auto_pass
-            && match (cu_settings.approval_mode, risk) {
-              (_, DesktopToolRisk::ReadOnly) => false,
-              (ComputerUseApprovalMode::AutoAll, _) => false,
-              (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::Gui) => false,
-              (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::HighRisk) => true,
-              (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::Gui) => true,
-              (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::HighRisk) => true,
-            };
-          if must_ask {
-            need_confirm_labels.push(summarize_tool_call(&act.tool, &act.args));
-          }
-        }
-        if !need_confirm_labels.is_empty() {
-          needs_approval = true;
+        // The external AI website controls the custom protocol URL, including
+        // the approved flag. Do not treat that boolean or global auto-approval
+        // as native user consent. Fail closed if a native prompt is required.
+        if actions.iter().any(|act| requires_native_desktop_approval(
+          cu_settings.approval_mode, classify_tool_risk(&act.tool, &act.args))) {
           (
             false,
             "本机".to_string(),
-            format!("需用户点击「允许执行」确认：{}", need_confirm_labels.join("；")),
+            "此网页请求需要可信的原生核准，无法在网页中确认；请改用应用内交互式授权流程。".to_string(),
           )
         } else {
           let mut parts = Vec::new();
@@ -2953,33 +2938,15 @@ impl SessionManager {
         let list = locked
           .warm_pool
           .values()
-          .map(|e| {
-            let alias = locked
-              .store
-              .accounts
-              .iter()
-              .find(|a| a.provider_id == e.account_key.provider_id && a.uuid == e.account_key.uuid)
-              .map(|a| a.alias.clone())
-              .unwrap_or_else(|| e.account_key.uuid.clone());
-            (e.account_key.clone(), alias, e.webview_label.clone())
-          })
+          .map(|e| (e.account_key.provider_id.clone(), e.webview_label.clone()))
           .collect::<Vec<_>>();
         (locked.app_data_dir.clone(), list)
       };
 
-      for (_, _, label) in &targets {
-        if let Some(wv) = app.get_webview(label) {
-          let _ = wv.eval(
-            "(() => { try { if (typeof window.__maamScanCaptureScripts === 'function') window.__maamScanCaptureScripts(); } catch (_) {} })()",
-          );
-        }
-      }
-      tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
-
       let mut captured_views = Vec::new();
       let mut entry_count = 0usize;
-      let mut script_hint_count = 0usize;
-      for (key, alias, label) in targets {
+      let script_hint_count = 0usize;
+      for (provider, label) in targets {
         let Some(wv) = app.get_webview(&label) else {
           continue;
         };
@@ -2989,14 +2956,10 @@ impl SessionManager {
         let eval_script = r#"(() => {
           try {
             return JSON.stringify({
-              url: location.href,
-              logs: Array.isArray(window.__maamProtoCaptureLogs) ? window.__maamProtoCaptureLogs : [],
-              scriptHints: Array.isArray(window.__maamProtoScriptHints) ? window.__maamProtoScriptHints : [],
-              scripts: Array.isArray(window.__maamProtoScripts) ? window.__maamProtoScripts : [],
-              scanDone: window.__maamProtoScanDone === true
+              logs: Array.isArray(window.__maamProtoCaptureLogs) ? window.__maamProtoCaptureLogs.slice(-150) : []
             });
-          } catch (e) {
-            return JSON.stringify({ url: location.href, error: String(e), logs: [], scriptHints: [], scripts: [], scanDone: false });
+          } catch (_) {
+            return JSON.stringify({ logs: [] });
           }
         })()"#;
         if wv
@@ -3012,31 +2975,27 @@ impl SessionManager {
         let Ok(Ok(raw)) = tokio::time::timeout(std::time::Duration::from_millis(1500), rx).await else {
           continue;
         };
+        // The page is untrusted even when the injected script is installed.
+        // Reject oversized input and project a strict, bounded metadata schema.
+        if raw.len() > 256 * 1024 {
+          continue;
+        }
         let parsed = serde_json::from_str::<String>(&raw)
           .ok()
           .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
           .or_else(|| serde_json::from_str::<serde_json::Value>(&raw).ok())
-          .unwrap_or_else(|| serde_json::json!({ "raw": raw }));
-        entry_count += parsed
-          .get("logs")
-          .and_then(|v| v.as_array())
-          .map(|a| a.len())
-          .unwrap_or(0);
-        script_hint_count += parsed
-          .get("scriptHints")
-          .and_then(|v| v.as_array())
-          .map(|a| a.len())
-          .unwrap_or(0);
+          .unwrap_or(serde_json::Value::Null);
+        let capture = crate::observability::protocol_capture_metadata(&parsed);
+        entry_count += capture.get("logs").and_then(|v| v.as_array()).map_or(0, |a| a.len());
         captured_views.push(serde_json::json!({
-          "providerId": key.provider_id,
-          "uuid": key.uuid,
-          "alias": alias,
-          "capture": parsed,
+          "provider": crate::observability::diagnostic_provider_category(provider.as_str()),
+          "capture": capture,
         }));
       }
 
       let report = serde_json::json!({
         "exportedAtMs": now_ms(),
+        "metadataOnly": true,
         "viewCount": captured_views.len(),
         "entryCount": entry_count,
         "scriptHintCount": script_hint_count,
@@ -3045,11 +3004,11 @@ impl SessionManager {
       let pretty = serde_json::to_string_pretty(&report)
         .map_err(|e| format!("序列化抓包日志失败: {e}"))?;
 
-      let app_data_file = app_data_dir.join("protocol-capture.json");
+      let app_data_file = app_data_dir.join("protocol-capture-v2.json");
       std::fs::write(&app_data_file, pretty.as_bytes())
         .map_err(|e| format!("写入抓包日志失败: {e}"))?;
 
-      let filename = format!("maam-protocol-capture-{}.json", now_ms() / 1000);
+      let filename = format!("maam-protocol-metadata-{}.json", now_ms() / 1000);
       let base_dir = self
         .configured_download_directory()
         .or_else(|| app.path().download_dir().ok().filter(|p| p.is_dir()))
@@ -4103,27 +4062,25 @@ impl SessionManager {
       let secondary_lang = settings.translation_secondary_lang.clone();
       let selected_ids = settings.translation_muse_uuids.clone();
 
-      let make_protocol_candidate = |a: &crate::storage::AccountRecord| -> TranslateCandidate {
+      let make_protocol_candidate = |a: &crate::storage::AccountRecord| -> Option<TranslateCandidate> {
         let key = AccountKey {
           provider_id: a.provider_id.clone(),
           uuid: a.uuid.clone(),
         };
-        let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-          .ok()
-          .flatten();
+        let proxy = Self::resolve_account_effective_proxy(&locked.store, a).ok()?;
         let alias = if a.alias.trim().is_empty() {
           a.uuid.clone()
         } else {
           a.alias.clone()
         };
         let provider_label = provider_short_label(&a.provider_id);
-        TranslateCandidate::ProtocolAccount {
+        Some(TranslateCandidate::ProtocolAccount {
           key,
           alias,
           provider_label,
           proxy,
           timezone: a.timezone.clone(),
-        }
+        })
       };
 
       let selected_lower: std::collections::HashSet<String> = selected_ids
@@ -4141,7 +4098,9 @@ impl SessionManager {
           if !selected_lower.contains(&uuid_low) && !selected_lower.contains(&full_id) {
             continue;
           }
-          candidates.push(make_protocol_candidate(a));
+          if let Some(candidate) = make_protocol_candidate(a) {
+            candidates.push(candidate);
+          }
         }
         for ext in &locked.store.external_agents {
           if cfg!(not(desktop)) && ext.kind == ExternalAgentKind::LocalCli {
@@ -4161,7 +4120,9 @@ impl SessionManager {
           .collect();
         proto_accs.sort_by_key(|a| if a.provider_id.is_muse() { 0u8 } else { 1u8 });
         for a in proto_accs {
-          candidates.push(make_protocol_candidate(a));
+          if let Some(candidate) = make_protocol_candidate(a) {
+            candidates.push(candidate);
+          }
         }
         for ext in &locked.store.external_agents {
           if ext.kind == ExternalAgentKind::OpenaiApi {
@@ -4200,7 +4161,9 @@ impl SessionManager {
             }) {
               let dedup = format!("{}:{}", a.provider_id.as_str(), a.uuid);
               if seen_brain_keys.insert(dedup) {
-                brain_candidates.push(make_protocol_candidate(a));
+                if let Some(candidate) = make_protocol_candidate(a) {
+                  brain_candidates.push(candidate);
+                }
               }
             }
           }

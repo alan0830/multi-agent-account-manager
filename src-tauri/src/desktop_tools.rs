@@ -49,6 +49,7 @@ pub struct DesktopControlProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopToolRisk {
   ReadOnly,
+  SensitiveRead,
   Gui,
   HighRisk,
 }
@@ -316,7 +317,7 @@ pub fn build_webview_desktop_bridge_js(
     }}
 
     var TOOL_RE = /^desktop_(ui_tree|screenshot|mouse|keyboard|clipboard|open|file|send_file|shell|browser)$/i;
-    var READ_ONLY_TOOLS = new Set(['desktop_ui_tree', 'desktop_screenshot', 'desktop_browser']);
+    var READ_ONLY_TOOLS = new Set(['desktop_browser']);
     var RESULT_MARKERS = ['[本机桌面控制执行结果]', '[远程电脑执行结果]'];
     var pendingRequests = new Map();
     var processedEls = new WeakSet();
@@ -482,8 +483,6 @@ pub fn build_webview_desktop_bridge_js(
         var tool = String(items[i].tool || items[i].name || '').trim().toLowerCase();
         var args = items[i].args || items[i].arguments || {{}};
         if (READ_ONLY_TOOLS.has(tool)) continue;
-        if (tool === 'desktop_file' && String(args.action || 'read').toLowerCase() !== 'write') continue;
-        if (tool === 'desktop_clipboard' && String(args.action || 'read').toLowerCase() === 'read') continue;
         return false;
       }}
       return true;
@@ -1259,28 +1258,40 @@ pub fn detect_sensitive_file_path(path: &std::path::Path) -> Option<&'static str
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn classify_tool_risk(name: &str, args: &Value) -> DesktopToolRisk {
   match name {
-    "desktop_ui_tree"
-    | "desktop_screenshot"
-    | "desktop_browser" => DesktopToolRisk::ReadOnly,
+    "desktop_ui_tree" | "desktop_screenshot" => DesktopToolRisk::SensitiveRead,
+    "desktop_browser" => DesktopToolRisk::ReadOnly,
     "desktop_send_file" => DesktopToolRisk::HighRisk,
     "desktop_clipboard" => {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
       if matches!(action, "write" | "write_image") {
         DesktopToolRisk::Gui
       } else {
-        DesktopToolRisk::ReadOnly
+        DesktopToolRisk::SensitiveRead
       }
     }
     "desktop_file" => {
       if args.get("action").and_then(|v| v.as_str()) == Some("write") {
         DesktopToolRisk::HighRisk
       } else {
-        DesktopToolRisk::ReadOnly
+        DesktopToolRisk::SensitiveRead
       }
     }
     "desktop_shell" => DesktopToolRisk::HighRisk,
     "desktop_mouse" | "desktop_keyboard" | "desktop_open" => DesktopToolRisk::Gui,
     _ => DesktopToolRisk::HighRisk,
+  }
+}
+
+// For callers without a trusted native approval UI (HTTP MCP, external web
+// content). A page-supplied approved flag is not evidence of user consent.
+pub(crate) fn requires_native_desktop_approval(
+  mode: crate::storage::ComputerUseApprovalMode,
+  risk: DesktopToolRisk,
+) -> bool {
+  use crate::storage::ComputerUseApprovalMode::*;
+  match (mode, risk) {
+    (_, DesktopToolRisk::ReadOnly) | (AutoAll, _) | (AutoGuiAskShell, DesktopToolRisk::Gui) => false,
+    _ => true,
   }
 }
 
@@ -3408,15 +3419,15 @@ mod tests {
     );
     assert_eq!(
       classify_tool_risk("desktop_ui_tree", &json!({})),
-      DesktopToolRisk::ReadOnly
+      DesktopToolRisk::SensitiveRead
     );
     assert_eq!(
       classify_tool_risk("desktop_screenshot", &json!({})),
-      DesktopToolRisk::ReadOnly
+      DesktopToolRisk::SensitiveRead
     );
     assert_eq!(
       classify_tool_risk("desktop_clipboard", &json!({"action": "read"})),
-      DesktopToolRisk::ReadOnly
+      DesktopToolRisk::SensitiveRead
     );
     assert_eq!(
       classify_tool_risk("desktop_clipboard", &json!({"action": "write"})),
@@ -3432,7 +3443,7 @@ mod tests {
     );
     assert_eq!(
       classify_tool_risk("desktop_file", &json!({"action": "read", "path": "/tmp/a"})),
-      DesktopToolRisk::ReadOnly
+      DesktopToolRisk::SensitiveRead
     );
     assert_eq!(
       classify_tool_risk("desktop_file", &json!({"action": "write", "path": "/tmp/a"})),

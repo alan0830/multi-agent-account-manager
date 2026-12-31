@@ -1101,7 +1101,7 @@ pub async fn push_snapshot_with_revision(
                 return Ok((clean_base, rev));
               }
               Err(err) => {
-                eprintln!("[self_hosted_sync] presigned snapshot PUT failed, falling back to server proxy: {err}");
+                crate::safe_runtime_eprintln!("[self_hosted_sync] presigned snapshot PUT failed, falling back to server proxy: {err}");
               }
             }
           }
@@ -1201,7 +1201,7 @@ pub async fn pull_snapshot_with_revision(
           .to_string(),
       ),
       Err(err) => {
-        eprintln!("[self_hosted_sync] presigned snapshot GET failed, falling back to server proxy: {err}");
+        crate::safe_runtime_eprintln!("[self_hosted_sync] presigned snapshot GET failed, falling back to server proxy: {err}");
         let mut fb_headers = bearer_headers(token, false)?;
         if let Some(rev) = known_revision.filter(|&r| r > 0) {
           fb_headers.insert("If-None-Match".to_string(), format!("\"rev-{rev}\""));
@@ -1432,7 +1432,7 @@ pub async fn upload_encrypted_blob(
                 return Ok(sha256);
               }
               Err(err) => {
-                eprintln!("[self_hosted_sync] presigned blob PUT failed, falling back to server proxy: {err}");
+                crate::safe_runtime_eprintln!("[self_hosted_sync] presigned blob PUT failed, falling back to server proxy: {err}");
               }
             }
           }
@@ -1502,7 +1502,7 @@ pub async fn download_encrypted_blob(
       match r2_presigned_get(dl_url, MAX_SYNC_BODY_BYTES).await {
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| "解析 R2 加密附件失败".to_string())?,
         Err(err) => {
-          eprintln!("[self_hosted_sync] presigned blob GET failed, falling back to server proxy: {err}");
+          crate::safe_runtime_eprintln!("[self_hosted_sync] presigned blob GET failed, falling back to server proxy: {err}");
           let fb_headers = bearer_headers(token, false)?;
           let fb_url = format!("{clean_base}/v1/blobs/{clean_hash}");
           let (fb_status, fb_body) =

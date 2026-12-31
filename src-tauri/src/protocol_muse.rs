@@ -1789,14 +1789,14 @@ impl MuseNoiseConn {
         Ok((st, bytes)) if (200..300).contains(&st) => {
           let len = bytes.len();
           if let Some(res) = extract_payload_bytes(bytes) {
-            eprintln!("[muse-media] fetched GET {} ({} bytes)", raw_endpoint, res.0.len());
+            crate::safe_runtime_eprintln!("[muse-media] fetched GET {} ({} bytes)", raw_endpoint, res.0.len());
             return Some(res);
           }
-          eprintln!("[muse-media] GET {} returned {} empty/oversize ({} bytes)", raw_endpoint, st, len);
+          crate::safe_runtime_eprintln!("[muse-media] GET {} returned {} empty/oversize ({} bytes)", raw_endpoint, st, len);
         }
-        Ok((st, _)) => eprintln!("[muse-media] GET {} HTTP {}", raw_endpoint, st),
+        Ok((st, _)) => crate::safe_runtime_eprintln!("[muse-media] GET {} HTTP {}", raw_endpoint, st),
         Err(err) => {
-          eprintln!("[muse-media] GET {} err: {}", raw_endpoint, err);
+          crate::safe_runtime_eprintln!("[muse-media] GET {} err: {}", raw_endpoint, err);
           transport_broken = true;
         }
       }
@@ -1819,13 +1819,13 @@ impl MuseNoiseConn {
         {
           Ok((st, bytes)) if (200..300).contains(&st) => {
             if let Some(res) = extract_payload_bytes(bytes) {
-              eprintln!("[muse-media] fetched POST /fs/read {} ({} bytes)", candidate_path, res.0.len());
+              crate::safe_runtime_eprintln!("[muse-media] fetched POST /fs/read {} ({} bytes)", candidate_path, res.0.len());
               return Some(res);
             }
           }
-          Ok((st, _)) => eprintln!("[muse-media] POST /fs/read {} HTTP {}", candidate_path, st),
+          Ok((st, _)) => crate::safe_runtime_eprintln!("[muse-media] POST /fs/read {} HTTP {}", candidate_path, st),
           Err(err) => {
-            eprintln!("[muse-media] POST /fs/read {} err: {}", candidate_path, err);
+            crate::safe_runtime_eprintln!("[muse-media] POST /fs/read {} err: {}", candidate_path, err);
             transport_broken = true;
             break;
           }
@@ -1850,7 +1850,7 @@ impl MuseNoiseConn {
         {
           if (200..300).contains(&st) {
             if let Some(res) = extract_payload_bytes(bytes) {
-              eprintln!("[muse-media] fetched GET {} ({} bytes)", thumb_endpoint, res.0.len());
+              crate::safe_runtime_eprintln!("[muse-media] fetched GET {} ({} bytes)", thumb_endpoint, res.0.len());
               return Some(res);
             }
           }
@@ -1928,11 +1928,11 @@ impl MuseNoiseConn {
       {
         Ok((status, val)) if (200..300).contains(&status) => val,
         Ok((status, val)) => {
-          eprintln!("[muse-approval] GET /approvals HTTP {}: {}", status, val);
+          crate::safe_runtime_eprintln!("[muse-approval] GET /approvals HTTP {}: {}", status, val);
           return Vec::new();
         }
         Err(err) => {
-          eprintln!("[muse-approval] GET /approvals err: {}", err);
+          crate::safe_runtime_eprintln!("[muse-approval] GET /approvals err: {}", err);
           return Vec::new();
         }
       };
@@ -4689,7 +4689,7 @@ async fn resolve_muse_media_candidates(
           } else {
             fallback_url.clone()
           };
-          eprintln!("[muse-media] daemon path {} fell back to HTTP url (data={})", path, final_url.starts_with("data:"));
+          crate::safe_runtime_eprintln!("[muse-media] daemon path {} fell back to HTTP url (data={})", path, final_url.starts_with("data:"));
           if !state.media.iter().any(|existing| existing.url == final_url) {
             state.media.push(GroupMediaAttachment {
               kind: cand.kind,
@@ -5562,7 +5562,7 @@ async fn try_recover_muse_reply_from_history(
         state.saw_message_done = true;
         state.last_meaningful_event_at = Instant::now();
         recovered_any = true;
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[muse-stream] recovered reply from /chat/history len={}",
           state.reply_text.len()
         );
@@ -5574,7 +5574,7 @@ async fn try_recover_muse_reply_from_history(
         state.saw_message_done = true;
         state.last_meaningful_event_at = Instant::now();
         recovered_any = true;
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[muse-stream] confirmed completion from /chat/history len={}",
           state.reply_text.len()
         );
@@ -5672,17 +5672,17 @@ async fn finalize_muse_reply_media(
       if !hist_cands.is_empty() {
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, hist_cands, state).await;
       }
-      eprintln!(
+      crate::safe_runtime_eprintln!(
         "[muse-media] /chat/history fallback candidates={} resolved_media={}",
         cand_count,
         state.media.len()
       );
     }
     Ok((st, _)) => {
-      eprintln!("[muse-media] /chat/history fallback HTTP {}", st);
+      crate::safe_runtime_eprintln!("[muse-media] /chat/history fallback HTTP {}", st);
     }
     Err(err) => {
-      eprintln!("[muse-media] /chat/history fallback err: {}", err);
+      crate::safe_runtime_eprintln!("[muse-media] /chat/history fallback err: {}", err);
     }
   }
   state.reply_text = strip_muse_sandbox_markdown_placeholders(&state.reply_text);
@@ -6477,7 +6477,7 @@ async fn try_handle_muse_approval(
                 state.last_meaningful_event_at = Instant::now();
                 *idle_deadline =
                   (tokio::time::Instant::now() + Duration::from_secs(90)).min(hard_deadline);
-                eprintln!(
+                crate::safe_runtime_eprintln!(
                   "[muse-auto-approve] inline resolved round={} aid={} decision={} status={}",
                   *auto_rounds, aid, decision, status
                 );
@@ -6487,13 +6487,13 @@ async fn try_handle_muse_approval(
                 return Some(ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string()));
               }
               MuseDecideOutcome::HttpError(status, resp_val) => {
-                eprintln!(
+                crate::safe_runtime_eprintln!(
                   "[muse-auto-approve] inline decide HTTP {} aid={}: {}",
                   status, aid, resp_val
                 );
               }
               MuseDecideOutcome::TransportError(err) => {
-                eprintln!("[muse-auto-approve] inline decide err aid={}: {}", aid, err);
+                crate::safe_runtime_eprintln!("[muse-auto-approve] inline decide err aid={}: {}", aid, err);
               }
             }
           }
@@ -6803,7 +6803,7 @@ async fn process_muse_event_line(
       }
       let code = apply_root_agent_status_update(state, payload);
       if status_sig_changed {
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[muse-stream] agent.status root act={} sub={} saw_done={}",
           code, state.active_subagent_count, state.saw_message_done
         );
@@ -6904,7 +6904,7 @@ async fn process_muse_event_line(
       }
       let extra_cands = collect_muse_media_candidates(&ev);
       if !extra_cands.is_empty() {
-        eprintln!("[muse-media] event={} candidates={}", ev_name, extra_cands.len());
+        crate::safe_runtime_eprintln!("[muse-media] event={} candidates={}", ev_name, extra_cands.len());
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, extra_cands, state).await;
       }
       None
@@ -6978,7 +6978,7 @@ async fn process_muse_event_line(
         }
       }
       if !media_candidates.is_empty() {
-        eprintln!("[muse-media] delta.message_done candidates={}", media_candidates.len());
+        crate::safe_runtime_eprintln!("[muse-media] delta.message_done candidates={}", media_candidates.len());
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, media_candidates, state).await;
       }
       if is_subagent {
@@ -7162,7 +7162,7 @@ async fn process_muse_event_line(
       } else {
         state.settle_deadline = None;
       }
-      eprintln!(
+      crate::safe_runtime_eprintln!(
         "[muse-stream] delta.message_done bubbles={} active_sub={} act={} chat_ended={} settle={}",
         state.root_completed_bubbles,
         state.active_subagent_count,
@@ -7195,7 +7195,7 @@ async fn process_muse_event_line(
         }
       }
       if !media_cands.is_empty() {
-        eprintln!("[muse-media] message.assistant candidates={}", media_cands.len());
+        crate::safe_runtime_eprintln!("[muse-media] message.assistant candidates={}", media_cands.len());
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, media_cands, state).await;
       }
       if is_subagent {
@@ -7261,7 +7261,7 @@ async fn process_muse_event_line(
       } else {
         state.settle_deadline = None;
       }
-      eprintln!(
+      crate::safe_runtime_eprintln!(
         "[muse-stream] message.assistant bubbles={} active_sub={} act={} chat_ended={} settle={}",
         state.root_completed_bubbles,
         state.active_subagent_count,
@@ -7310,7 +7310,7 @@ async fn process_muse_event_line(
           }
         }
         if !extra_cands.is_empty() {
-          eprintln!("[muse-media] event={} candidates={}", ev_name, extra_cands.len());
+          crate::safe_runtime_eprintln!("[muse-media] event={} candidates={}", ev_name, extra_cands.len());
           resolve_muse_media_candidates(conn, proxy_url, cookie_header, extra_cands, state).await;
         }
       }
@@ -7395,7 +7395,7 @@ async fn process_muse_event_line(
           return None;
         }
         state.saw_unmatched_approval_signal = true;
-        eprintln!("[muse-event] approval-like event without sentinel item: {}", ev_name);
+        crate::safe_runtime_eprintln!("[muse-event] approval-like event without sentinel item: {}", ev_name);
       }
       None
     }
@@ -7737,7 +7737,7 @@ async fn stream_muse_reply_core_ext(
             }
           }
           finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
-          eprintln!(
+          crate::safe_runtime_eprintln!(
             "[muse-stream] exit reason=settle elapsed={}s text_len={} media={}",
             started_at.elapsed().as_secs(),
             state.reply_text.len(),
@@ -8025,7 +8025,7 @@ async fn stream_muse_reply_core_ext(
             let _ = try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;
           }
           finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
-          eprintln!(
+          crate::safe_runtime_eprintln!(
             "[muse-stream] exit reason=quiet_timeout elapsed={}s bubbles={} text_len={} media={}",
             started_at.elapsed().as_secs(),
             state.root_completed_bubbles,
@@ -8080,7 +8080,7 @@ async fn stream_muse_reply_core_ext(
                     .await;
               }
               finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
-              eprintln!(
+              crate::safe_runtime_eprintln!(
                 "[muse-stream] exit reason=settle_after_timeout elapsed={}s text_len={} media={}",
                 started_at.elapsed().as_secs(),
                 state.reply_text.len(),
@@ -8493,7 +8493,7 @@ async fn stream_muse_reply_core_ext(
 
   if muse_state_has_output(&state) {
     finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
-    eprintln!(
+    crate::safe_runtime_eprintln!(
       "[muse-stream] exit reason=loop_end elapsed={}s bubbles={} text_len={} media={}",
       started_at.elapsed().as_secs(),
       state.root_completed_bubbles,
@@ -8518,7 +8518,7 @@ async fn stream_muse_reply_core_ext(
       state.captured_candidates,
     )
   } else if state.saw_unmatched_approval_signal {
-    eprintln!(
+    crate::safe_runtime_eprintln!(
       "[muse-stream] exit reason=unmatched_approval elapsed={}s",
       started_at.elapsed().as_secs()
     );
@@ -8532,7 +8532,7 @@ async fn stream_muse_reply_core_ext(
   } else {
     let elapsed = started_at.elapsed().as_secs();
     let seen_foreign = state.last_foreign_activity_at.is_some();
-    eprintln!(
+    crate::safe_runtime_eprintln!(
       "[muse-stream] exit reason=fallback_empty elapsed={}s reconnects={} last_act={} saw_foreign={} has_seq={} saw_any={}",
       elapsed,
       fatal_reconnects,
@@ -8664,8 +8664,8 @@ async fn fetch_matching_pending_approval_ext(
       let msg = format!(
         "matched cross-session approval id={id_prefix} session_id_count={sid_count} hint={hint}"
       );
-      eprintln!("[muse-approval] {msg}");
-      crate::observability::log_event("INFO", "muse.approval", &msg);
+      crate::safe_runtime_eprintln!("[muse-approval] {msg}");
+      crate::observability::log_event("INFO", "muse.approval", "cross-session approval matched");
     }
   } else if allow_newly_appeared_any_session && !all.is_empty() {
     let in_baseline = all
@@ -8673,7 +8673,7 @@ async fn fetch_matching_pending_approval_ext(
       .filter(|i| baseline_other_ids.contains(&i.request.approval_id))
       .count();
     let with_sids = all.iter().filter(|i| !i.session_ids.is_empty()).count();
-    eprintln!(
+    crate::safe_runtime_eprintln!(
       "[muse-approval] unmatched pending items={} in_baseline={} with_sids={} baseline_total={}",
       all.len(),
       in_baseline,
@@ -8906,7 +8906,7 @@ pub async fn send_side_chat_prompt_with_title(
           if is_muse_startup_not_ready_error(&stream_err) && startup_retries < STARTUP_BACKOFF_MS.len() {
             let wait_ms = STARTUP_BACKOFF_MS[startup_retries];
             startup_retries += 1;
-            eprintln!(
+            crate::safe_runtime_eprintln!(
               "[muse-side] daemon startup_not_ready, retrying in {}ms ({}/{})",
               wait_ms,
               startup_retries,
@@ -8928,7 +8928,7 @@ pub async fn send_side_chat_prompt_with_title(
           if is_muse_startup_not_ready_error(&stream_err) && startup_retries < STARTUP_BACKOFF_MS.len() {
             let wait_ms = STARTUP_BACKOFF_MS[startup_retries];
             startup_retries += 1;
-            eprintln!(
+            crate::safe_runtime_eprintln!(
               "[muse-side] daemon startup_not_ready, retrying in {}ms ({}/{})",
               wait_ms,
               startup_retries,
@@ -9437,7 +9437,7 @@ async fn send_on_connected_muse(
       if is_muse_startup_not_ready_error(&e) && startup_retries < STARTUP_BACKOFF_MS.len() {
         let wait_ms = STARTUP_BACKOFF_MS[startup_retries];
         startup_retries += 1;
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[muse-stream] subscribe startup_not_ready, retrying in {}ms ({}/{})",
           wait_ms,
           startup_retries,
@@ -9578,7 +9578,7 @@ async fn send_on_connected_muse(
         if startup_retries < STARTUP_BACKOFF_MS.len() {
           let wait_ms = STARTUP_BACKOFF_MS[startup_retries];
           startup_retries += 1;
-          eprintln!(
+          crate::safe_runtime_eprintln!(
             "[muse-stream] daemon startup_not_ready, retrying in {}ms ({}/{})",
             wait_ms,
             startup_retries,
@@ -10944,7 +10944,7 @@ where
       if is_muse_startup_not_ready_error(reason) && startup_retries < STARTUP_BACKOFF_MS.len() {
         let wait_ms = STARTUP_BACKOFF_MS[startup_retries];
         startup_retries += 1;
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[muse-studio] daemon startup_not_ready, retrying in {}ms ({}/{})",
           wait_ms,
           startup_retries,

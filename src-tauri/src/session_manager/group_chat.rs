@@ -932,6 +932,12 @@ impl SessionManager {
     self.inner.lock().await.store.settings.computer_use.clone()
   }
 
+  pub(crate) async fn get_local_mcp_tool_permissions(&self) -> (bool, bool) {
+    let locked = self.inner.lock().await;
+    let cfg = &locked.store.settings.local_mcp;
+    (cfg.allow_read, cfg.allow_write)
+  }
+
   #[cfg(desktop)]
   pub fn get_local_mcp_status(&self) -> crate::storage::LocalMcpStatus {
     self.local_mcp.status()
@@ -944,6 +950,8 @@ impl SessionManager {
     enabled: bool,
     port: u16,
     regenerate_token: bool,
+    allow_read: Option<bool>,
+    allow_write: Option<bool>,
   ) -> Result<(ManagerSnapshot, crate::storage::LocalMcpStatus), String> {
     if port < 1024 {
       return Err("端口号须在 1024 ~ 65535 之间".to_string());
@@ -951,13 +959,23 @@ impl SessionManager {
     let (next_cfg, snap) = {
       let mut locked = self.inner.lock().await;
       let mut cfg = locked.store.settings.local_mcp.clone();
+      let was_enabled = cfg.enabled;
       cfg.enabled = enabled;
       cfg.port = port;
-      if regenerate_token || cfg.token.trim().is_empty() {
+      cfg.allow_read = allow_read.unwrap_or(cfg.allow_read);
+      cfg.allow_write = allow_write.unwrap_or(cfg.allow_write);
+      if regenerate_token || (was_enabled != enabled) || cfg.token.trim().is_empty() {
         cfg.token = crate::browser_bridge::generate_bridge_token();
       }
-      locked.store.settings.local_mcp = cfg.clone();
-      locked.persist_metadata()?;
+      let previous = std::mem::replace(&mut locked.store.settings.local_mcp, cfg.clone());
+      if let Err(err) = locked.persist_metadata() {
+        locked.store.settings.local_mcp = previous;
+        // Disabling/rotating is fail closed even if persistence fails.
+        if !enabled || regenerate_token {
+          self.local_mcp.stop();
+        }
+        return Err(err);
+      }
       self.mark_store_dirty();
       let snap = Self::snapshot_from_locked(&locked);
       (cfg, snap)
@@ -967,6 +985,9 @@ impl SessionManager {
       .local_mcp
       .sync_with_config(app.clone(), Arc::clone(self), next_cfg)
       .await;
+    crate::observability::log_event("INFO", "mcp.local.audit",
+      if regenerate_token { "configuration token_rotated" }
+      else if enabled { "configuration enabled" } else { "configuration disabled" });
     Ok((snap, self.local_mcp.status()))
   }
 

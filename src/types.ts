@@ -297,6 +297,8 @@ export interface LocalMcpServerConfig {
   enabled: boolean;
   port: number;
   token: string;
+  allowRead?: boolean;
+  allowWrite?: boolean;
 }
 
 export interface LocalMcpStatus {
@@ -305,6 +307,8 @@ export interface LocalMcpStatus {
   running: boolean;
   port: number;
   token: string;
+  allowRead?: boolean;
+  allowWrite?: boolean;
   endpoint: string;
   lastError?: string | null;
 }

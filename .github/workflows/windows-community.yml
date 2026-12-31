@@ -2,7 +2,7 @@ name: MAAM Taiwan Windows Community
 
 on:
   push:
-    branches: ["alan/community-v1", "alan/community-v1.1.0", "alan/community-v1.1.1"]
+    branches: ["alan/community-v1", "alan/community-v1.1.0", "alan/community-v1.1.1", "alan/security-validation"]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -26,23 +26,28 @@ jobs:
     timeout-minutes: 80
     outputs:
       version: ${{ steps.version.outputs.version }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+      installer_name: ${{ steps.package.outputs.installer_name }}
+      hash_name: ${{ steps.package.outputs.hash_name }}
     env:
       DIEHAO_EDITION: community
       DIEHAO_SERVER_URL: ""
       DIEHAO_PRO_PUBLIC_KEY_B64: ""
       MAAM_RELAY_URL: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ./src-tauri -> target
       - name: Verify version consistency
@@ -53,8 +58,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Version validation failed" }
           "version=$version" >> $env:GITHUB_OUTPUT
       - run: npm ci
-      - name: Test version, release manifest and localization
-        run: node --test scripts/test-fork-release.mjs scripts/test-i18n.mjs
+      - name: Test frontend regressions (all repository test scripts)
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem scripts/test-*.mjs -File | ForEach-Object FullName)
+          if ($tests.Count -lt 2) { throw "Missing frontend test scripts" }
+          node --test @tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch sing-box v1.12.24 sidecar
         run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - name: Validate frontend build
@@ -69,41 +79,93 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc parse_cue_role_uuid_commander_and_notes_roundtrip
       - name: Test Windows credential protection
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc windows_dpapi
+      - name: Test P0 and security regression suites
+        shell: pwsh
+        run: |
+          $filters = @(
+            'session_manager::p0_alias_tests',
+            'sync_bundle::tests',
+            'self_hosted_sync::tests',
+            'proxy_bridge::tests',
+            'welfare::tests',
+            'local_mcp_security',
+            'classify_risk_matches_safety_policy',
+            'browser_bridge::',
+            'storage::database::tests',
+            'observability::tests',
+            'sync_error_formatter_expands_root_causes',
+            'windows_proxy_args_and_error_matching'
+          )
+          foreach ($filter in $filters) {
+            $listing = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --lib $filter -- --list)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not ($listing -match ': test$')) { throw "Regression filter matched zero tests: $filter" }
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --lib $filter -- --test-threads=1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Parse PowerShell validation scripts and test synthetic ACL fixture
+        shell: pwsh
+        run: |
+          foreach ($script in @(Get-ChildItem scripts/*.ps1 -File)) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw "Invalid PowerShell syntax in $($script.Name): $errors" }
+          }
+          ./scripts/test-webview-acl.ps1
       - name: Build pure open-source NSIS package
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
-      - name: Prepare installer, digest and update manifest
+      - name: Prepare installer and digest (test branch has no update manifest)
+        id: package
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUBLISH_APPROVED: ${{ inputs.publish_release }}
         run: |
           $installers = @(Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter "*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer; found $($installers.Count)" }
-          node scripts/prepare-fork-release.mjs $env:VERSION $installers[0].FullName release-assets
-          if ($LASTEXITCODE -ne 0) { throw "Could not prepare release assets" }
+          if ($env:GITHUB_REF_TYPE -eq 'branch' -and $env:GITHUB_REF_NAME -eq $env:DEFAULT_BRANCH -and $env:GITHUB_REF_NAME -ne 'alan/security-validation' -and $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:PUBLISH_APPROVED -eq 'true') {
+            node scripts/prepare-fork-release.mjs $env:VERSION $installers[0].FullName release-assets
+            if ($LASTEXITCODE -ne 0) { throw "Could not prepare release assets" }
+            $artifactName = "maam-taiwan-windows-x64-$env:VERSION"
+            $installerName = "maam-taiwan-community-windows-x64-setup.exe"
+            $hashName = "SHA256SUMS-community.txt"
+          } else {
+            # No updater-compatible manifest or asset name for unapproved builds.
+            $package = node scripts/prepare-validation-artifact.mjs $env:VERSION $env:GITHUB_SHA $installers[0].FullName release-assets
+            if ($LASTEXITCODE -ne 0) { throw "Could not prepare validation assets" }
+            $package = $package | ConvertFrom-Json
+            $artifactName = $package.artifactName
+            $installerName = $package.installerName
+            $hashName = $package.hashName
+          }
           Copy-Item LICENSE release-assets/LICENSE-Apache-2.0.txt
           Copy-Item docs/alan-community-release.md release-assets/RELEASE-AND-LICENSE-NOTES.md
           Invoke-WebRequest "https://raw.githubusercontent.com/SagerNet/sing-box/v1.12.24/LICENSE" -OutFile release-assets/LICENSE-sing-box-GPL-3.0.txt
           $licenseHash = (Get-FileHash release-assets/LICENSE-sing-box-GPL-3.0.txt -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($licenseHash -ne '650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c') { throw "sing-box license checksum mismatch" }
-      - uses: actions/upload-artifact@v7
+          "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
+          "installer_name=$installerName" >> $env:GITHUB_OUTPUT
+          "hash_name=$hashName" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: maam-taiwan-windows-x64-${{ steps.version.outputs.version }}
+          name: ${{ steps.package.outputs.artifact_name }}
           path: release-assets/
           if-no-files-found: error
           retention-days: 30
 
   publish:
     # Never write a release during a branch push, and do not publish an unmerged branch.
-    if: github.repository == 'alan0830/multi-agent-account-manager' && github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-    needs: windows
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name != 'alan/security-validation'
+    needs: [windows, smoke, dependency-audit, rust-quality]
     name: Publish verified Community Release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: maam-taiwan-windows-x64-${{ needs.windows.outputs.version }}
+          name: ${{ needs.windows.outputs.artifact_name }}
           path: release-assets
       - name: Validate manifest and installer before publishing
         shell: bash
@@ -145,3 +207,254 @@ jobs:
             --title "MAAM Taiwan $VERSION (Community)" \
             --notes "Windows x64 community edition. SHA-256 and component licenses are attached. sing-box v1.12.24 source: https://github.com/SagerNet/sing-box/tree/v1.12.24" \
             --latest
+
+  smoke:
+    # Clean hosted runner per install scope; not a Windows 11 interactive VM.
+    if: github.repository == 'alan0830/multi-agent-account-manager'
+    needs: windows
+    name: NSIS smoke (${{ matrix.install_scope }}, Windows Server 2025)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        install_scope: [currentUser, allUsers, existing-currentUser]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.windows.outputs.artifact_name }}
+          path: release-assets
+      - name: Run disposable silent install / launch / uninstall smoke
+        shell: pwsh
+        env:
+          INSTALLER_NAME: ${{ needs.windows.outputs.installer_name }}
+          HASH_NAME: ${{ needs.windows.outputs.hash_name }}
+          INSTALL_SCOPE: ${{ matrix.install_scope }}
+          EXPECTED_VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          $smokeArgs = @{
+            Installer="release-assets/$env:INSTALLER_NAME"
+            HashFile="release-assets/$env:HASH_NAME"
+            Scope=$env:INSTALL_SCOPE
+            ExpectedVersion=$env:EXPECTED_VERSION
+            EvidencePath="smoke-evidence/smoke.json"
+          }
+          if ($env:INSTALL_SCOPE -eq 'existing-currentUser') {
+            # Exercise old currentUser -> both-mode candidate with no explicit mode
+            # flag to catch an accidental second install in Program Files.
+            $release = 'https://github.com/alan0830/multi-agent-account-manager/releases/download/v1.1.1-community'
+            $filename = 'maam-taiwan-community-windows-x64-setup.exe'
+            New-Item -ItemType Directory -Path previous-stable -Force | Out-Null
+            Invoke-WebRequest "$release/$filename" -OutFile "previous-stable/$filename"
+            Invoke-WebRequest "$release/SHA256SUMS-community.txt" -OutFile previous-stable/SHA256SUMS-community.txt
+            $smokeArgs.Scope = 'currentUser'
+            $smokeArgs.PreviousInstaller = "previous-stable/$filename"
+            $smokeArgs.PreviousHashFile = 'previous-stable/SHA256SUMS-community.txt'
+          }
+          ./scripts/smoke-windows-installer.ps1 @smokeArgs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: maam-taiwan-smoke-${{ matrix.install_scope }}-${{ github.run_id }}
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+  dependency-audit:
+    if: github.repository == 'alan0830/multi-agent-account-manager'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Prepare evidence directory
+        run: mkdir -p supply-chain-evidence
+      - name: Audit npm lockfile (high/critical fail)
+        id: npm_audit
+        continue-on-error: true
+        run: npm audit --package-lock-only --audit-level=high --json > supply-chain-evidence/npm-audit.json
+      - name: Produce npm CycloneDX SBOM
+        id: npm_sbom
+        continue-on-error: true
+        run: npm sbom --package-lock-only --sbom-format cyclonedx > supply-chain-evidence/npm.cdx.json
+      - name: Install exact RustSec cargo-audit revision
+        id: audit_install
+        continue-on-error: true
+        run: cargo install --locked --git https://github.com/rustsec/rustsec.git --rev e3cf3703ed640854af152d019c976ae78211aa22 cargo-audit
+      - name: Audit Rust lockfile (known vulnerabilities fail)
+        id: cargo_audit
+        continue-on-error: true
+        if: steps.audit_install.outcome == 'success'
+        run: cargo audit --file src-tauri/Cargo.lock --json > supply-chain-evidence/cargo-audit.json
+      - name: Install exact CycloneDX Rust SBOM revision
+        id: cyclonedx_install
+        continue-on-error: true
+        run: cargo install --locked --git https://github.com/CycloneDX/cyclonedx-rust-cargo.git --rev 769fa7dc5d23ac39d58b3c198421f7bd48d2ef5f cargo-cyclonedx
+      - name: Produce Rust CycloneDX SBOM
+        id: cargo_sbom
+        continue-on-error: true
+        if: steps.cyclonedx_install.outcome == 'success'
+        run: |
+          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --format json --spec-version 1.5 --no-default-features --override-filename maam-rust
+          git diff --exit-code -- src-tauri/Cargo.lock
+          mv src-tauri/maam-rust.json supply-chain-evidence/rust-windows.cdx.json
+      - name: Record tool versions and lockfile hashes
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p supply-chain-evidence
+          { echo "commit=$GITHUB_SHA"; echo "run=$GITHUB_RUN_ID"; node --version; npm --version; cargo --version; rustc --version; sha256sum package-lock.json src-tauri/Cargo.lock; } > supply-chain-evidence/build-inputs.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: maam-taiwan-supply-chain-${{ github.run_id }}
+          path: supply-chain-evidence/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Fail gate on failed or unavailable audit/SBOM
+        if: always()
+        shell: bash
+        env:
+          NPM_AUDIT: ${{ steps.npm_audit.outcome }}
+          NPM_SBOM: ${{ steps.npm_sbom.outcome }}
+          CARGO_AUDIT: ${{ steps.cargo_audit.outcome }}
+          CARGO_SBOM: ${{ steps.cargo_sbom.outcome }}
+        run: |
+          printf 'npm audit=%s npm SBOM=%s cargo audit=%s cargo SBOM=%s\n' "$NPM_AUDIT" "$NPM_SBOM" "$CARGO_AUDIT" "$CARGO_SBOM"
+          test "$NPM_AUDIT" = success && test "$NPM_SBOM" = success && test "$CARGO_AUDIT" = success && test "$CARGO_SBOM" = success
+
+  rust-quality:
+    # Separate gate: format/lint debt may fail, but should not prevent test artifact
+    # and smoke evidence from being collected. Do not hide these failures.
+    if: github.repository == 'alan0830/multi-agent-account-manager'
+    runs-on: windows-2025
+    timeout-minutes: 80
+    env:
+      DIEHAO_EDITION: community
+      DIEHAO_SERVER_URL: ""
+      DIEHAO_PRO_PUBLIC_KEY_B64: ""
+      MAAM_RELAY_URL: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ./src-tauri -> target
+          key: maam-quality
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
+      - name: Prepare quality evidence
+        shell: pwsh
+        run: New-Item -ItemType Directory -Path quality-evidence -Force | Out-Null
+      - name: Rustfmt check (report existing format debt)
+        id: format
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all --check *> quality-evidence/rustfmt.txt
+          exit $LASTEXITCODE
+      - name: Clippy all targets (warnings fail)
+        id: clippy
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --all-targets -- -D warnings *> quality-evidence/clippy.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: maam-taiwan-rust-quality-${{ github.run_id }}
+          path: quality-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Fail gate if format or clippy failed
+        if: always()
+        shell: pwsh
+        env:
+          FMT_OUTCOME: ${{ steps.format.outcome }}
+          CLIPPY_OUTCOME: ${{ steps.clippy.outcome }}
+        run: |
+          Write-Host "rustfmt=$env:FMT_OUTCOME clippy=$env:CLIPPY_OUTCOME"
+          if ($env:FMT_OUTCOME -ne 'success' -or $env:CLIPPY_OUTCOME -ne 'success') { throw "Rust quality gate failed; inspect attached evidence" }
+
+  released-smoke:
+    # Separately exercise immutable released binaries; never rebuild/replace them.
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.ref_name == 'alan/security-validation'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean-1.1.1, upgrade-1.1.0-to-1.1.1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download exact stable released installer and published digest
+        shell: pwsh
+        env:
+          TEST_MODE: ${{ matrix.mode }}
+        run: |
+          $filename = 'maam-taiwan-community-windows-x64-setup.exe'
+          $releaseBase = 'https://github.com/alan0830/multi-agent-account-manager/releases/download'
+          $releases = @(@{ version='1.1.1'; digest='d64176c430f58c0748c165c67e6ae28dcb1df43055f5ccc96b3c1b5fcf4b8de6' })
+          if ($env:TEST_MODE -eq 'upgrade-1.1.0-to-1.1.1') {
+            $releases += @{ version='1.1.0'; digest='1d407a28fdf68315bc27147d35fd26c438d13c203164141e87e89ac0ca59ede5' }
+          }
+          foreach ($release in $releases) {
+            $folder = "released-$($release.version)"
+            $url = "$releaseBase/v$($release.version)-community"
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Invoke-WebRequest "$url/$filename" -OutFile "$folder/$filename"
+            Invoke-WebRequest "$url/SHA256SUMS-community.txt" -OutFile "$folder/SHA256SUMS-community.txt"
+            if ((Get-FileHash "$folder/$filename" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $release.digest) {
+              throw "Stable release installer differs from recorded release digest"
+            }
+          }
+      - name: Run stable current-user smoke and optional synthetic note upgrade
+        shell: pwsh
+        env:
+          TEST_MODE: ${{ matrix.mode }}
+        run: |
+          $smokeArgs = @{
+            Installer='released-1.1.1/maam-taiwan-community-windows-x64-setup.exe'
+            HashFile='released-1.1.1/SHA256SUMS-community.txt'
+            Scope='currentUser'
+            ExpectedVersion='1.1.1'
+            EvidencePath='smoke-evidence/stable.json'
+            LegacyCurrentUser=$true
+          }
+          if ($env:TEST_MODE -eq 'upgrade-1.1.0-to-1.1.1') {
+            $smokeArgs.PreviousInstaller = 'released-1.1.0/maam-taiwan-community-windows-x64-setup.exe'
+            $smokeArgs.PreviousHashFile = 'released-1.1.0/SHA256SUMS-community.txt'
+          }
+          ./scripts/smoke-windows-installer.ps1 @smokeArgs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: maam-taiwan-stable-smoke-${{ matrix.mode }}-${{ github.run_id }}
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 30

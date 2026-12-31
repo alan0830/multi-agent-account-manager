@@ -3642,7 +3642,7 @@ mod desktop_runtime {
                   }
                 }
                 if swapped {
-                  eprintln!("[sing-box] 检测到核心进程退出，已自动拉起恢复监听");
+                  crate::safe_runtime_eprintln!("[sing-box] 检测到核心进程退出，已自动拉起恢复监听");
                   backoff_secs = 15;
                   consecutive_failures = 0;
                   last_healthy = std::time::Instant::now();
@@ -4576,7 +4576,7 @@ mod desktop_runtime {
         .await?;
         for (idx, reason) in &invalid_indices {
           let (pid, n, _) = &active_items[*idx];
-          eprintln!("[sing-box] skipped invalid node {} ({}): {}", n.name, n.protocol, reason);
+          crate::safe_runtime_eprintln!("[sing-box] skipped invalid node {} ({}): {}", n.name, n.protocol, reason);
           next_skipped.insert((pid.clone(), n.id.clone()), reason.clone());
         }
         active_items = valid_indices

@@ -251,7 +251,8 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  async function performAction(action) {
+  async function performAction(action, lang = "zh") {
+    const translate = (zh, en, tw) => lang === "zh-TW" ? tw : lang === "en" ? en : zh;
     const kind = String(action?.type || "");
     if (kind === "scroll") {
       const direction = String(action?.direction || "down").toLowerCase();
@@ -274,7 +275,7 @@
     if (kind === "press_key") {
       const key = String(action?.key || "").trim();
       if (!key) {
-        return { ok: false, error: "按键名称不能为空" };
+        return { ok: false, error: translate("按键名称不能为空", "Key name must not be empty", "按鍵名稱不可為空白") };
       }
       const target = document.activeElement || document.body;
       const mods = new Set(
@@ -301,7 +302,10 @@
     if (!el) {
       return {
         ok: false,
-        error: `未找到目标元素 (${action?.elementId || action?.element_id || "?"})，请先 observe 刷新快照。`,
+        error: translate(
+          `未找到目标元素 (${action?.elementId || action?.element_id || "?"})，请先 observe 刷新快照。`,
+          `Target element not found (${action?.elementId || action?.element_id || "?"}); observe again.`,
+          `找不到目標元素 (${action?.elementId || action?.element_id || "?"})，請先重新讀取網頁。`),
       };
     }
 
@@ -351,7 +355,7 @@
         options.find((o) => trimText(o.textContent, 120) === targetVal) ||
         options.find((o) => trimText(o.textContent, 120).includes(targetVal));
       if (!matched) {
-        return { ok: false, error: `下拉框中未找到选项: ${targetVal}` };
+        return { ok: false, error: translate(`下拉框中未找到选项: ${targetVal}`, `Option not found: ${targetVal}`, `找不到下拉式選單選項：${targetVal}`) };
       }
       el.value = matched.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -359,7 +363,7 @@
       return { ok: true, detail: `selected ${matched.value}` };
     }
 
-    return { ok: false, error: `不支持的页面动作类型: ${kind}` };
+    return { ok: false, error: translate(`不支持的页面动作类型: ${kind}`, `Unsupported action: ${kind}`, `不支援的網頁操作類型：${kind}`) };
   }
 
   function setRedaction(enabled) {

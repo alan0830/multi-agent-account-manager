@@ -1748,7 +1748,8 @@ fn record_telemetry_feature(feature: String) {
 
 #[tauri::command]
 fn record_client_diagnostic_log(level: String, category: String, message: String) {
-  observability::log_event(&level, &category, &message);
+  let _ = message; // IPC compatibility; never persist untrusted frontend text.
+  observability::log_frontend_event(&level, &category);
 }
 
 #[tauri::command]
@@ -2188,6 +2189,8 @@ async fn get_local_mcp_status(
       port: storage::default_local_mcp_port(),
       token: String::new(),
       endpoint: String::new(),
+      allow_read: false,
+      allow_write: false,
       last_error: None,
     })
   }
@@ -2201,6 +2204,8 @@ async fn update_local_mcp_server(
   enabled: bool,
   port: u16,
   regenerate_token: Option<bool>,
+  allow_read: Option<bool>,
+  allow_write: Option<bool>,
 ) -> Result<LocalMcpStatus, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以配置本地 MCP Server".to_string());
@@ -2208,13 +2213,13 @@ async fn update_local_mcp_server(
   #[cfg(desktop)]
   {
     let (_snap, status) = mgr
-      .update_local_mcp_server(&app, enabled, port, regenerate_token.unwrap_or(false))
+      .update_local_mcp_server(&app, enabled, port, regenerate_token.unwrap_or(false), allow_read, allow_write)
       .await?;
     Ok(status)
   }
   #[cfg(not(desktop))]
   {
-    let _ = (app, mgr, enabled, port, regenerate_token);
+    let _ = (app, mgr, enabled, port, regenerate_token, allow_read, allow_write);
     Err("本地 MCP Server 仅支持桌面端".to_string())
   }
 }

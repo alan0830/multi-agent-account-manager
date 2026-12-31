@@ -129,6 +129,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 48vh;
+  overflow-y: auto;
+  flex-shrink: 0;
 }
 
 .drawer-row {
@@ -157,6 +160,8 @@ body {
 
 .drawer-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   justify-content: flex-end;
 }
 

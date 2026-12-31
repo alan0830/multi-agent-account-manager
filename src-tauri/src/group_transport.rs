@@ -1179,7 +1179,7 @@ where
         mcp_bindings.get(&tool_name).cloned()
       };
       let risk = if is_extra_tool {
-        DesktopToolRisk::ReadOnly
+        crate::mcp_bridge::brain_tool_risk(&tool_name, &args_val)
       } else if mcp_binding.is_some() {
         DesktopToolRisk::Gui
       } else {
@@ -1195,6 +1195,7 @@ where
       let need_approval = match (settings.approval_mode, risk) {
         (_, DesktopToolRisk::ReadOnly) => false,
         (ComputerUseApprovalMode::AutoAll, _) => false,
+        (_, DesktopToolRisk::SensitiveRead) => true,
         (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::Gui) => false,
         (ComputerUseApprovalMode::AutoGuiAskShell, DesktopToolRisk::HighRisk) => {
           !session_allow_high_risk
@@ -1236,7 +1237,7 @@ where
               decision: "deny".to_string(),
               destructive: true,
             },
-          ],
+          ].into_iter().filter(|option| risk != DesktopToolRisk::SensitiveRead || option.decision != "allow_session").collect(),
         };
         let decision = on_request_approval(approval_req).await?;
         match decision.as_str() {

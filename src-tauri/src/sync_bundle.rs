@@ -1763,12 +1763,9 @@ fn format_sync_error_chain(chain: &str, is_timeout: bool, is_connect: bool) -> S
   } else {
     "请求发送失败，请检查网络或代理设置"
   };
-  let short_detail: String = chain.chars().take(180).collect();
-  if short_detail.trim().is_empty() {
-    summary.to_string()
-  } else {
-    format!("{summary}（{short_detail}）")
-  }
+  // Classify the error chain internally but do not display or persist it:
+  // reqwest/proxy errors can include URL userinfo, paths or query credentials.
+  summary.to_string()
 }
 
 fn format_sync_reqwest_error(err: &reqwest::Error) -> String {
@@ -1792,8 +1789,6 @@ async fn send_sync_request_with_retry(
   url: &Url,
   headers: &HashMap<String, String>,
   body: Option<&str>,
-  user_agent: &str,
-  timeout_secs: u64,
   err_label: &str,
 ) -> Result<reqwest::Response, String> {
   let build_req = |client: &reqwest::Client| {
@@ -1824,20 +1819,8 @@ async fn send_sync_request_with_retry(
     }
   }
 
-  // Fallback once without system proxy in case the local proxy transiently stalls or drops TLS
-  let direct_client = crate::platform::new_reqwest_client_builder()
-    .user_agent(user_agent)
-    .no_proxy()
-    .redirect(reqwest::redirect::Policy::none())
-    .connect_timeout(Duration::from_secs(12))
-    .timeout(Duration::from_secs(timeout_secs))
-    .build();
-  if let Ok(direct) = direct_client {
-    if let Ok(resp) = build_req(&direct).send().await {
-      return Ok(resp);
-    }
-  }
-
+  // Retrying through a new no-proxy client would leak the user's direct IP
+  // (and send the request outside the selected network route). Fail closed.
   match last_err {
     Some(err) => Err(format!("连接{err_label}服务失败: {}", format_sync_reqwest_error(&err))),
     None => Err(format!("连接{err_label}服务失败")),
@@ -1879,8 +1862,6 @@ async fn sync_http_request_with_redirects(
       &current_url,
       &headers,
       body.as_deref(),
-      user_agent,
-      timeout_secs,
       err_label,
     )
     .await?;
@@ -3026,6 +3007,55 @@ mod tests {
     assert!(dns_msg.contains("域名解析失败"));
     let refused_msg = format_sync_error_chain("tcp connect error -> Connection refused (os error 61)", false, true);
     assert!(refused_msg.contains("连接被拒绝"));
+    let private = format_sync_error_chain("URL https://fake-user:fictional-proxy-password@example.invalid/?auth=fictional-opaque-token -> unexpected eof", false, true);
+    assert!(private.contains("TLS 握手被中断"));
+    assert!(!private.contains("fictional-"));
+    assert!(!private.contains("example.invalid"));
+  }
+
+  #[tokio::test]
+  async fn sync_proxy_failure_never_retries_directly() {
+    // A local HTTP origin records whether the client unexpectedly bypasses the
+    // explicit proxy. The proxy fixture terminates requests without forwarding.
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin_addr = origin.local_addr().unwrap();
+    let direct = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = direct.clone();
+    let origin_task = tokio::spawn(async move {
+      while let Ok((mut stream, _)) = origin.accept().await {
+        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut buf = [0u8; 2048];
+        let _ = stream.read(&mut buf).await;
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK").await;
+      }
+    });
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let proxy_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_proxy = proxy_requests.clone();
+    let proxy_task = tokio::spawn(async move {
+      while let Ok((mut stream, _)) = proxy.accept().await {
+        let mut buf = [0u8; 2048];
+        if stream.read(&mut buf).await.unwrap_or(0) > 0 {
+          observed_proxy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        // Simulate the proxy failing mid-request.
+      }
+    });
+    let client = crate::platform::new_reqwest_client_builder()
+      .no_proxy()
+      .proxy(reqwest::Proxy::all(format!("http://{proxy_addr}")).unwrap())
+      .timeout(Duration::from_secs(2))
+      .build().unwrap();
+    let url = Url::parse(&format!("http://{origin_addr}/v1/sync/pull")).unwrap();
+    let result = send_sync_request_with_retry(
+      &client, &reqwest::Method::GET, &url, &HashMap::new(), None, "test",
+    ).await;
+    origin_task.abort();
+    proxy_task.abort();
+    assert!(result.is_err(), "broken proxy must return an error");
+    assert!(proxy_requests.load(std::sync::atomic::Ordering::SeqCst) > 0, "proxy fixture must receive the request");
+    assert_eq!(direct.load(std::sync::atomic::Ordering::SeqCst), 0, "sync must not bypass explicit proxy");
   }
 
   #[test]

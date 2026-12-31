@@ -34,8 +34,22 @@
         </div>
         <div class="drawer-actions">
           <button id="cfg-save-btn" class="btn primary" type="button">保存并重连</button>
+          <button id="cfg-forget-btn" class="btn" type="button">清除配对</button>
         </div>
         <div id="cfg-hint" class="drawer-hint">在叠号桌面端「设置 → Chrome 浏览器伴侣」开启服务并复制配对密钥。</div>
+        <div id="cfg-status" class="drawer-hint" role="status"></div>
+        <label for="site-scope-input" id="site-scope-label">网站授权</label>
+        <div class="drawer-row">
+          <input id="site-scope-input" type="url" placeholder="https://example.com/" autocomplete="off" />
+          <button id="site-use-current-btn" class="btn" type="button">当前网页</button>
+        </div>
+        <div class="drawer-actions">
+          <button id="site-grant-btn" class="btn primary" type="button">授权网站</button>
+          <button id="site-revoke-btn" class="btn" type="button">撤销授权</button>
+          <button id="site-gemini-btn" class="btn" type="button">Gemini 登录授权</button>
+        </div>
+        <div id="site-scope-hint" class="drawer-hint"></div>
+        <div id="site-scope-status" class="drawer-hint" role="status"></div>
       </section>
 
       <section class="controls">
@@ -106,6 +120,7 @@
         </div>
       </footer>
     </div>
+    <script src="browser_security.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

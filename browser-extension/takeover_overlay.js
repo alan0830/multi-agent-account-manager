@@ -117,13 +117,16 @@
       </div>
     `;
 
-    shadowRoot.getElementById("dh-takeover-btn").addEventListener("click", () => {
+    shadowRoot.getElementById("dh-takeover-btn").addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
       chrome.runtime.sendMessage({ type: "overlay_takeover" }).catch(() => {});
     });
-    shadowRoot.getElementById("dh-resume-btn").addEventListener("click", () => {
+    shadowRoot.getElementById("dh-resume-btn").addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
       chrome.runtime.sendMessage({ type: "overlay_resume" }).catch(() => {});
     });
-    shadowRoot.getElementById("dh-stop-btn").addEventListener("click", () => {
+    shadowRoot.getElementById("dh-stop-btn").addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
       chrome.runtime.sendMessage({ type: "overlay_stop" }).catch(() => {});
     });
 
@@ -137,6 +140,7 @@
     const isEn = state.lang
       ? state.lang === "en"
       : !/^zh(?:[-_]|$)/i.test((navigator.language || "").trim());
+    const isTw = state.lang === "zh-TW" || (!state.lang && /^zh[-_](?:Hant|TW|HK|MO)/i.test(navigator.language || ""));
     const frame = root.getElementById("dh-frame");
     const bar = root.getElementById("dh-bar");
     const label = root.getElementById("dh-label");
@@ -151,12 +155,12 @@
       (takeover
         ? isEn
           ? "AI paused — take over directly in the page"
-          : "已暂停 AI，你可直接操作页面"
+          : isTw ? "已暫停 AI，你可以直接操作網頁" : "已暂停 AI，你可直接操作页面"
         : isEn
         ? "Diehao AI controlling page…"
-        : "叠号 AI 正在操控…");
+        : isTw ? "MAAM Taiwan AI 正在操控網頁…" : "叠号 AI 正在操控…");
     takeBtn.textContent = isEn ? "Take Over" : "人工接管";
-    resBtn.textContent = isEn ? "Hand Back to AI" : "交还 AI 继续";
+    resBtn.textContent = isEn ? "Hand Back to AI" : isTw ? "交還 AI 繼續" : "交还 AI 继续";
     stopBtn.textContent = isEn ? "Stop" : "停止";
     takeBtn.style.display = takeover ? "none" : "inline-block";
     resBtn.style.display = takeover ? "inline-block" : "none";

@@ -171,7 +171,7 @@ fn load_persisted_rotated_1psidts(profile_dir: &Path, cookie_header: &str) -> Op
   ) {
     Ok(parsed) => parsed?,
     Err(error) => {
-      eprintln!("[gemini] 無法讀取本機 Cookie 快取：{error}");
+      crate::safe_runtime_eprintln!("[gemini] 無法讀取本機 Cookie 快取：{error}");
       return None;
     }
   };
@@ -203,7 +203,7 @@ fn save_persisted_rotated_1psidts(
   };
   let final_path = profile_dir.join(GEMINI_ROTATED_COOKIE_FILE);
   if let Err(error) = crate::storage::credential_protection::write_json(&final_path, &payload) {
-    eprintln!("[gemini] 無法儲存本機 Cookie 快取：{error}");
+    crate::safe_runtime_eprintln!("[gemini] 無法儲存本機 Cookie 快取：{error}");
   }
 }
 

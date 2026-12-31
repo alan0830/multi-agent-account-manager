@@ -190,7 +190,7 @@ async fn prepare_mobile_bypass_protect_path(app: &AppHandle) -> Option<String> {
       Some(sock_str)
     } else {
       let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }.to_string_lossy();
-      eprintln!("[sing-box-mobile] protect socket failed: {msg}");
+      crate::safe_runtime_eprintln!("[sing-box-mobile] protect socket failed: {msg}");
       None
     }
   }
@@ -689,7 +689,7 @@ pub async fn sync_runtime_with_options(
           let (valid_idx, invalid_idx) = partition_valid_nodes_mobile(&node_refs, enable_ipv6);
           for (idx, reason) in &invalid_idx {
             let (pid, n, _) = &active_entries[*idx];
-            eprintln!(
+            crate::safe_runtime_eprintln!(
               "[sing-box-mobile] skipped invalid node {} ({}): {}",
               n.name, n.protocol, reason
             );

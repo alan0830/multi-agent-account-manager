@@ -10,7 +10,21 @@ const I18N = {
     token: "配对密钥",
     tokenPlaceholder: "从叠号设置复制密钥",
     saveReconnect: "保存并重连",
-    cfgHint: "在叠号桌面端「设置 → Chrome 浏览器伴侣」开启服务并复制配对密钥。",
+    cfgHint: "在桌面端开启浏览器伴侣并复制密钥。密钥仅保留于本次浏览器运行期间，重启浏览器需重新配对。",
+    forgetPair: "清除配对",
+    pairRequired: "请从桌面端粘贴有效配对密钥。",
+    pairSaved: "配对设置已保存。",
+    pairForgot: "已清除本次配对。",
+    siteScopeLabel: "网站授权",
+    siteUseCurrent: "当前网页",
+    siteGrant: "授权网站",
+    siteRevoke: "撤销授权",
+    siteGemini: "Gemini 登录授权",
+    siteScopeHint: "仅授权指定网站。浏览器的授权涵盖该协议和主机的所有路径与端口；网站权限可随时撤销。Gemini 登录需另行授予 Cookie 权限。自动任务不能自行授权新网站。",
+    siteGranted: "已授权 {0}",
+    siteRevoked: "已撤销 {0}",
+    siteDenied: "未授权。",
+    siteInvalid: "请输入有效的 http/https 网站网址；无法读取当前页时请直接粘贴网址。",
     noAccounts: "暂无可用已登录账号，请在叠号登录或配置 API/CLI",
     connectFirst: "请先在右上角⚙配置并连接叠号桌面端...",
     modeChat: "页面问答",
@@ -85,7 +99,21 @@ const I18N = {
     token: "配對金鑰",
     tokenPlaceholder: "從疊號設定複製金鑰",
     saveReconnect: "儲存並重連",
-    cfgHint: "在疊號桌面端「設定 → Chrome 瀏覽器伴侶」開啟服務並複製配對金鑰。",
+    cfgHint: "在桌面端開啟瀏覽器伴侶並複製金鑰。金鑰僅保留於本次瀏覽器執行期間，重啟瀏覽器需重新配對。",
+    forgetPair: "清除配對",
+    pairRequired: "請從桌面端貼上有效配對金鑰。",
+    pairSaved: "配對設定已儲存。",
+    pairForgot: "已清除本次配對。",
+    siteScopeLabel: "網站授權",
+    siteUseCurrent: "目前網頁",
+    siteGrant: "授權網站",
+    siteRevoke: "撤銷授權",
+    siteGemini: "Gemini 登入授權",
+    siteScopeHint: "僅授權指定網站。瀏覽器的授權涵蓋該通訊協定與主機的所有路徑及連接埠；網站權限可隨時撤銷。Gemini 登入需另外授予 Cookie 權限。自動任務不能自行授權新網站。",
+    siteGranted: "已授權 {0}",
+    siteRevoked: "已撤銷 {0}",
+    siteDenied: "未授權。",
+    siteInvalid: "請輸入有效的 http/https 網站網址；無法讀取目前網頁時請直接貼上網址。",
     noAccounts: "暫無可用已登入帳號，請在疊號登入或設定 API/CLI",
     connectFirst: "請先在右上角⚙設定並連線疊號桌面端...",
     modeChat: "頁面問答",
@@ -160,7 +188,21 @@ const I18N = {
     token: "Pair Token",
     tokenPlaceholder: "Paste token from Diehao settings",
     saveReconnect: "Save & Reconnect",
-    cfgHint: "Enable Chrome Companion in Diehao Desktop Settings and copy the pair token.",
+    cfgHint: "Enable Browser Companion in Desktop and copy the pairing token. The token is session-only; pair again after restarting the browser.",
+    forgetPair: "Forget pairing",
+    pairRequired: "Paste a valid pairing token from Desktop.",
+    pairSaved: "Pairing settings saved.",
+    pairForgot: "Session pairing forgotten.",
+    siteScopeLabel: "Website access",
+    siteUseCurrent: "Current page",
+    siteGrant: "Grant site",
+    siteRevoke: "Revoke site",
+    siteGemini: "Allow Gemini sign-in",
+    siteScopeHint: "Grant only a specific site. Browser permissions cover every path and port for that protocol and host, and can be revoked. Gemini sign-in also requests cookie access. An automated task cannot grant itself access to a new site.",
+    siteGranted: "Granted {0}",
+    siteRevoked: "Revoked {0}",
+    siteDenied: "Access not granted.",
+    siteInvalid: "Enter a valid http/https website URL, or paste it if the current page cannot be read.",
     noAccounts: "No signed-in accounts available in Diehao",
     connectFirst: "Configure and connect to Diehao Desktop first...",
     modeChat: "Page Chat",
@@ -240,7 +282,7 @@ let mode = "chat";
 let state = {
   connectionStatus: "disconnected",
   lastError: "",
-  config: { port: 17865, token: "" },
+  config: { port: 17865, hasToken: false },
   accounts: [],
   activeTask: null,
   activeEngine: "",
@@ -281,6 +323,13 @@ function applyLanguage() {
   $("#cfg-token").placeholder = tr("tokenPlaceholder");
   $("#cfg-save-btn").textContent = tr("saveReconnect");
   $("#cfg-hint").textContent = tr("cfgHint");
+  $("#cfg-forget-btn").textContent = tr("forgetPair");
+  $("#site-scope-label").textContent = tr("siteScopeLabel");
+  $("#site-use-current-btn").textContent = tr("siteUseCurrent");
+  $("#site-grant-btn").textContent = tr("siteGrant");
+  $("#site-revoke-btn").textContent = tr("siteRevoke");
+  $("#site-gemini-btn").textContent = tr("siteGemini");
+  $("#site-scope-hint").textContent = tr("siteScopeHint");
   $("#mode-chat-btn").textContent = tr("modeChat");
   $("#mode-agent-btn").textContent = tr("modeAgent");
   $("#lbl-include-page").textContent = tr("includePage");
@@ -305,7 +354,7 @@ function applyLanguage() {
 async function saveReloadSnapshot() {
   try {
     const draft = $("#prompt-input")?.value || "";
-    await chrome.storage.local.set({
+    await chrome.storage.session.set({
       [RELOAD_SNAPSHOT_KEY]: {
         messages: messages.slice(-40),
         draft,
@@ -841,7 +890,8 @@ async function sendPrompt() {
   renderBanner();
 }
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (sender?.id !== chrome.runtime.id || sender?.tab) return;
   if (msg?.type === "bridge_state") {
     state = {
       connectionStatus: msg.connectionStatus,
@@ -857,7 +907,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     renderAccounts();
     renderBanner();
     updateActiveAssistantMessage(state.activeTask);
-    if (!state.config?.token && state.connectionStatus !== "connected") {
+    if (!state.config?.hasToken && state.connectionStatus !== "connected") {
       $("#settings-drawer").classList.remove("hidden");
     }
   } else if (msg?.type === "task_event") {
@@ -885,15 +935,63 @@ $("#refresh-btn").addEventListener("click", () => {
   void chrome.runtime.sendMessage({ type: "refresh_accounts" });
 });
 
-$("#cfg-save-btn").addEventListener("click", async () => {
+const security = globalThis.MaamBrowserSecurity;
+
+async function savePairing(forget) {
   const port = Number($("#cfg-port").value || 17865);
-  const token = $("#cfg-token").value.trim();
-  await chrome.runtime.sendMessage({
-    type: "save_config",
-    config: { port, token },
-  });
-  $("#settings-drawer").classList.add("hidden");
+  const token = forget ? "" : $("#cfg-token").value.trim();
+  const status = $("#cfg-status");
+  if (!forget && !security.isPairToken(token)) {
+    status.textContent = tr("pairRequired");
+    return;
+  }
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "save_config", config: { port, token } });
+    if (!res?.ok) throw new Error(res?.error || tr("pairRequired"));
+    $("#cfg-token").value = "";
+    status.textContent = tr(forget ? "pairForgot" : "pairSaved");
+  } catch {
+    status.textContent = tr("pairRequired");
+  }
+}
+$("#cfg-save-btn").addEventListener("click", () => void savePairing(false));
+$("#cfg-forget-btn").addEventListener("click", () => void savePairing(true));
+$("#site-use-current-btn").addEventListener("click", async () => {
+  const tab = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const pattern = security.sitePattern(tab?.url);
+  if (!pattern) { $("#site-scope-status").textContent = tr("siteInvalid"); return; }
+  $("#site-scope-input").value = pattern.replace(/\*$/, "");
+  $("#site-scope-status").textContent = pattern;
 });
+
+async function grantSite(raw, gemini = false) {
+  const pattern = security.sitePattern(raw);
+  const status = $("#site-scope-status");
+  if (!pattern) { status.textContent = tr("siteInvalid"); return; }
+  try {
+    // Must run directly from a deliberate side-panel user gesture. Do not ask
+    // in a background RPC or from an AI-proposed navigation.
+    const allowed = await chrome.permissions.request({ origins: [pattern], ...(gemini ? { permissions: ["cookies"] } : {}) });
+    if (allowed) await security.rememberGrant(pattern, true);
+    status.textContent = allowed ? tr("siteGranted").replace("{0}", pattern) : tr("siteDenied");
+  } catch { status.textContent = tr("siteDenied"); }
+}
+$("#site-grant-btn").addEventListener("click", () => void grantSite($("#site-scope-input").value));
+$("#site-gemini-btn").addEventListener("click", () => void grantSite("https://gemini.google.com/", true));
+$("#site-revoke-btn").addEventListener("click", async () => {
+  const pattern = security.sitePattern($("#site-scope-input").value);
+  const status = $("#site-scope-status");
+  if (!pattern) { status.textContent = tr("siteInvalid"); return; }
+  try {
+    // Remove local authorization even if a browser revocation fails (e.g. an
+    // older broad grant). The background worker checks this exact list.
+    await security.rememberGrant(pattern, false);
+    await chrome.permissions.remove({ origins: [pattern], ...(pattern === security.GEMINI ? { permissions: ["cookies"] } : {}) });
+    void chrome.runtime.sendMessage({ type: "cancel_task" });
+    status.textContent = tr("siteRevoked").replace("{0}", pattern);
+  } catch { status.textContent = tr("siteDenied"); }
+});
+
 
 $("#account-select").addEventListener("change", (ev) => {
   selectedKey = ev.target.value || "";
@@ -1000,8 +1098,10 @@ async function bootstrap() {
     "diehao_panel_lang",
     "diehao_selected_account",
     "diehao_panel_mode",
-    RELOAD_SNAPSHOT_KEY,
   ]);
+  // Remove plaintext snapshots left by older extension versions. Browser
+  // session storage may be cleared by extension reload; do not persist drafts.
+  await chrome.storage.local.remove(RELOAD_SNAPSHOT_KEY).catch(() => {});
   if (saved?.diehao_panel_lang === "zh" || saved?.diehao_panel_lang === "zh-TW" || saved?.diehao_panel_lang === "en") {
     lang = saved.diehao_panel_lang;
   }
@@ -1011,7 +1111,8 @@ async function bootstrap() {
   if (saved?.diehao_panel_mode === "agent" || saved?.diehao_panel_mode === "chat") {
     setMode(saved.diehao_panel_mode);
   }
-  const snap = saved?.[RELOAD_SNAPSHOT_KEY];
+  const session = await chrome.storage.session?.get(RELOAD_SNAPSHOT_KEY).catch(() => null);
+  const snap = session?.[RELOAD_SNAPSHOT_KEY];
   if (snap && typeof snap === "object" && Date.now() - Number(snap.ts || 0) <= 5 * 60 * 1000) {
     if (Array.isArray(snap.messages) && snap.messages.length > 0) {
       messages = snap.messages;
@@ -1019,16 +1120,16 @@ async function bootstrap() {
     if (typeof snap.draft === "string" && snap.draft && $("#prompt-input")) {
       $("#prompt-input").value = snap.draft;
     }
-    void chrome.storage.local.remove(RELOAD_SNAPSHOT_KEY);
+    void chrome.storage.session.remove(RELOAD_SNAPSHOT_KEY);
   } else if (snap) {
-    void chrome.storage.local.remove(RELOAD_SNAPSHOT_KEY);
+    void chrome.storage.session.remove(RELOAD_SNAPSHOT_KEY);
   }
   const initial = await chrome.runtime.sendMessage({ type: "get_state" });
   if (initial) {
     state = initial;
     $("#cfg-port").value = String(state.config?.port || 17865);
-    $("#cfg-token").value = state.config?.token || "";
-    if (!state.config?.token) {
+    $("#cfg-token").value = "";
+    if (!state.config?.hasToken) {
       $("#settings-drawer").classList.remove("hidden");
     }
   }

@@ -681,6 +681,11 @@ pub struct LocalMcpServerConfig {
   pub port: u16,
   #[serde(default)]
   pub token: String,
+  // Explicit device-local grants. Missing fields in legacy configs deny access.
+  #[serde(default)]
+  pub allow_read: bool,
+  #[serde(default)]
+  pub allow_write: bool,
 }
 
 impl Default for LocalMcpServerConfig {
@@ -689,6 +694,8 @@ impl Default for LocalMcpServerConfig {
       enabled: false,
       port: default_local_mcp_port(),
       token: String::new(),
+      allow_read: false,
+      allow_write: false,
     }
   }
 }
@@ -702,6 +709,8 @@ pub struct LocalMcpStatus {
   pub port: u16,
   pub token: String,
   pub endpoint: String,
+  pub allow_read: bool,
+  pub allow_write: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_error: Option<String>,
 }

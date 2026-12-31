@@ -101,6 +101,8 @@ mod notes_desktop_tools;
 mod webview_lifecycle;
 
 #[cfg(test)]
+mod p0_alias_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1023,7 +1025,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
       };
     };
     rounds += 1;
-    eprintln!(
+    crate::safe_runtime_eprintln!(
       "[protocol-auto-approve] {:?} round={} aid={} decision={}",
       provider_id, rounds, approval.approval_id, decision
     );
@@ -3154,31 +3156,24 @@ impl SessionManager {
       account.proxy_session_nonce.as_deref(),
       false,
     );
-    if account.proxy_pool_id.is_none()
-      && account.proxy_via_relay
-      && !resolved_single.trim().is_empty()
-      && (store.settings.relay_proxy.enabled || account.proxy_relay_url.is_some())
-    {
-      if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
-        let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
-          &account.uuid,
-          "__relay_chain__",
-          vec![chained],
-          Some(0),
-          false,
-        )?;
-        return Ok(Some(local_url));
-      }
-      #[cfg(any(desktop, mobile))]
-      if account.proxy_relay_url.is_some()
-        || crate::singbox_sidecar::resolve_relay_outbound(
-          &store.settings.relay_proxy,
-          &store.proxy_pools,
-        )
-        .is_some()
+    if account.proxy_via_relay {
+      // Opting in to a relay is an explicit routing constraint. A missing
+      // or invalid relay configuration must never downgrade to single-hop.
+      if !resolved_single.trim().is_empty()
+        && (store.settings.relay_proxy.enabled || account.proxy_relay_url.is_some())
       {
-        return Err("中转链式代理未就绪，已阻止绕过中转直连".to_string());
+        if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
+          let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
+            &account.uuid,
+            "__relay_chain__",
+            vec![chained],
+            Some(0),
+            false,
+          )?;
+          return Ok(Some(local_url));
+        }
       }
+      return Err("中繼鏈式代理未就緒，已阻止繞過中繼直接連線".to_string());
     }
     let parsed = platform::parse_account_proxy(&resolved_single)?;
     if account.proxy_skip_system_proxy {
@@ -3188,6 +3183,30 @@ impl SessionManager {
       }
     }
     Ok(parsed)
+  }
+
+  /// Resolve the routing decision without conflating a configured but
+  /// unusable proxy (Err) with an intentionally unconfigured account (None).
+  pub(super) fn resolve_account_proxy_for_key(
+    store: &AccountsStoreFile,
+    key: &AccountKey,
+  ) -> Result<Option<Url>, String> {
+    let key = base_account_key(key);
+    let account = store.accounts.iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      .ok_or_else(|| "找不到帳號，已停止相關網路操作".to_string())?;
+    Self::resolve_account_effective_proxy(store, account)
+  }
+
+  pub(super) fn resolve_account_webview_proxy_raw(
+    store: &AccountsStoreFile,
+    account: &AccountRecord,
+  ) -> Result<String, String> {
+    let upstream = Self::resolve_account_effective_proxy(store, account)?;
+    let local_proxy = upstream.as_ref()
+      .map(crate::proxy_bridge::resolve_local_http_proxy)
+      .transpose()?;
+    Ok(local_proxy.map(|url| url.to_string()).unwrap_or_default())
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -4891,9 +4910,8 @@ impl SessionManager {
           if locked.store.pending_cleanup.contains(&key) {
             return None;
           }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-            .ok()
-            .flatten();
+          // Do not keep alive a session whose configured proxy is unavailable.
+          let proxy = Self::resolve_account_effective_proxy(&locked.store, a).ok()?;
           let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
           Some((key, proxy, pdir))
         })
@@ -5088,7 +5106,7 @@ impl SessionManager {
     let mut auth_count = 0usize;
     for acc in &locked.store.accounts {
       *provider_counts
-        .entry(acc.provider_id.as_str().to_string())
+        .entry(crate::observability::diagnostic_provider_category(acc.provider_id.as_str()).to_string())
         .or_insert(0) += 1;
       if acc.auth_state == AuthState::Authenticated {
         auth_count += 1;
@@ -5149,15 +5167,13 @@ impl SessionManager {
     summary: Option<String>,
   ) -> Result<crate::observability::DiagnosticSubmitResult, String> {
     let (meta, _, _, app_data_dir) = self.build_diagnostic_meta_and_auth().await;
-    let clean_summary = crate::observability::sanitize_diagnostic_text(
-      summary.as_deref().unwrap_or("").trim(),
-    );
+    let _ = summary; // Privacy boundary: no free-form text in diagnostic files.
     let (logs, log_lines) = crate::observability::read_sanitized_logs(256 * 1024);
     let meta_pretty = serde_json::to_string_pretty(&meta).unwrap_or_else(|_| "{}".to_string());
     let bundle = format!(
       "=== Diehao Diagnostic Bundle ===\nGeneratedAtMs: {}\nSummary: {}\n\n--- Environment Meta (Sanitized) ---\n{}\n\n--- Logs (Sanitized) ---\n{}\n",
       now_ms(),
-      if clean_summary.is_empty() { "(none)" } else { &clean_summary },
+      "(omitted for privacy)",
       meta_pretty,
       if logs.is_empty() { "(no logs recorded)" } else { &logs }
     );
@@ -5200,13 +5216,13 @@ impl SessionManager {
     let Some(base_url) = official_url else {
       return Err("当前安装包未配置官方日志接收服务，请改用「导出本地日志」发给开发者".to_string());
     };
-    let clean_summary = summary.as_deref().unwrap_or("").trim();
+    let _ = summary; // Privacy boundary: no free-form text in diagnostic reports.
     let (logs, log_lines) = crate::observability::read_sanitized_logs(256 * 1024);
     let byte_size = logs.len();
     let report_id = crate::observability::submit_diagnostic_report_to_server(
       &base_url,
       official_token.as_deref(),
-      clean_summary,
+      "",
       &meta,
       &logs,
     )

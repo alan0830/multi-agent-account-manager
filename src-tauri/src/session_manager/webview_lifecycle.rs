@@ -2126,7 +2126,7 @@ impl SessionManager {
     alive_flag: Arc<AtomicBool>,
     load_gen: Arc<AtomicU64>,
     desktop_bridge_js: &str,
-  ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
+  ) -> Result<tauri::webview::WebviewBuilder<tauri::Wry>, String> {
     let alive_nav = Arc::clone(&alive_flag);
     let mgr_for_nav = Arc::clone(self);
     let app_for_nav = app.clone();
@@ -2664,17 +2664,10 @@ impl SessionManager {
 
     #[cfg(target_os = "linux")]
     if let Some(upstream) = proxy_url {
-      match crate::proxy_bridge::resolve_local_http_proxy(upstream) {
-        Ok(local_http) => {
-          builder = builder.proxy_url(local_http);
-        }
-        Err(err) => {
-          eprintln!("[linux-proxy] failed to resolve local proxy for webview: {err}");
-        }
-      }
+      builder = builder.proxy_url(crate::proxy_bridge::resolve_local_http_proxy(upstream)?);
     }
 
-    builder
+    Ok(builder)
   }
 
   #[cfg(desktop)]
@@ -2796,11 +2789,11 @@ impl SessionManager {
         if !alive_flag.load(Ordering::SeqCst) {
           return Err("该账号页面已关闭".to_string());
         }
-        platform::with_windows_account_proxy(build(), proxy_url.as_ref(), &app.config().identifier)
+        platform::with_windows_account_proxy(build()?, proxy_url.as_ref(), &app.config().identifier)
       },
     ).await?;
     #[cfg(not(windows))]
-    let webview = main_win.add_child(build(), init_pos, init_size)
+    let webview = main_win.add_child(build()?, init_pos, init_size)
       .map_err(|error| format!("创建独立账号视图失败: {error}"))?;
 
     let (effective_zoom, keep_behind, keep_offscreen_win) = {
@@ -4611,12 +4604,11 @@ impl SessionManager {
                 let acc = locked.store.accounts.iter().find(|a| {
                   a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid
                 })?;
-                let eff = Self::resolve_account_effective_proxy(&locked.store, acc)
-                  .ok()
-                  .flatten();
-                let resolved = eff
-                  .as_ref()
-                  .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(u).ok())
+                let eff = Self::resolve_account_effective_proxy(&locked.store, acc).ok()?;
+                let resolved = eff.as_ref()
+                  .map(crate::proxy_bridge::resolve_local_http_proxy)
+                  .transpose()
+                  .ok()?
                   .map(|u| platform::format_account_proxy(&u));
                 Some((slot.switch_seq, resolved))
               })
@@ -5027,7 +5019,11 @@ impl SessionManager {
       return;
     };
     #[cfg(not(windows))]
-    let _ = proxy;
+    if proxy.is_some() {
+      // This probe only binds an account proxy on Windows. Do not make the
+      // optional identity request without its configured route.
+      return;
+    }
     let Some(window) = app.get_window("main") else {
       return;
     };
@@ -5630,29 +5626,10 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  pub(super) async fn record_page_error_diag(&self, key: &AccountKey, error: &str, diag: &str) {
-    use std::io::Write;
-    let path = {
-      let locked = self.inner.lock().await;
-      locked.app_data_dir.join("page_error_diag.log")
-    };
-    let ts = now_ms();
-    let line = format!(
-      "ts={ts} provider={} uuid={} error={} diag={}\n",
-      key.provider_id.as_str(),
-      key.uuid,
-      error,
-      diag
-    );
-    if let Ok(existing) = std::fs::read_to_string(&path) {
-      if existing.len() > 256 * 1024 {
-        let _ = std::fs::write(&path, line.as_bytes());
-        return;
-      }
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-      let _ = f.write_all(line.as_bytes());
-    }
+  pub(super) async fn record_page_error_diag(&self, key: &AccountKey, _error: &str, _diag: &str) {
+    crate::observability::log_event("WARN", "page",
+      &format!("provider={} webview page error; details omitted",
+        crate::observability::diagnostic_provider_category(key.provider_id.as_str())));
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -5999,7 +5976,9 @@ impl SessionManager {
         changed = true;
       }
     }
-    if email_changed {
+    // A display name remains user-controlled once automatic naming is off,
+    // even when it happens to match a previously detected account email.
+    if email_changed && target.auto_alias {
       if let (Some(old_email), Some(new_email)) = (&prev_email, &detected_email) {
         if target.alias.eq_ignore_ascii_case(old_email) {
           target.alias = new_email.clone();

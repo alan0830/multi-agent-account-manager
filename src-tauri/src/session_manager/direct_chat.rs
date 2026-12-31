@@ -255,7 +255,7 @@ impl SessionManager {
     let acc = store.accounts.iter().find(|a| {
       a.provider_id == pid && a.uuid == norm_uuid && a.auth_state != AuthState::LoggedOut
     })?;
-    let proxy_url = Self::resolve_account_effective_proxy(store, acc).ok().flatten();
+    let proxy_url = Self::resolve_account_effective_proxy(store, acc).ok()?;
     let timezone = acc.timezone.clone().or_else(|| {
       acc.proxy_pool_id.as_deref().and_then(|pool_id| {
         store
@@ -589,11 +589,11 @@ impl SessionManager {
           }
         }
       }
-      if let Err(ref err) = res {
+      if res.is_err() {
         crate::observability::log_event(
           "WARN",
           "cookie",
-          &format!("read_protocol_cookie({}): {err}", key.provider_id.as_str()),
+          "read_protocol_cookie failed; details omitted",
         );
       }
       return res;
@@ -3734,7 +3734,7 @@ impl SessionManager {
               crate::observability::log_event(
                 "WARN",
                 "protocol",
-                &format!("direct {} FallbackWebView: {msg}", key.provider_id.as_str()),
+                "direct FallbackWebView; details omitted",
               );
               mgr
                 .update_direct_reply(
@@ -4032,28 +4032,23 @@ impl SessionManager {
                     .await
                     .unwrap_or_default();
                   if !next_cookie.trim().is_empty() {
-                    let next_proxy = {
+                    let proxy_result = {
                       let locked = mgr.inner.lock().await;
-                      locked
-                        .store
-                        .accounts
-                        .iter()
-                        .find(|a| a.provider_id == next_key.provider_id && a.uuid == next_key.uuid)
-                        .and_then(|a| {
-                          SessionManager::resolve_account_effective_proxy(&locked.store, a)
-                            .ok()
-                            .flatten()
-                        })
+                      SessionManager::resolve_account_proxy_for_key(&locked.store, &next_key)
                     };
-                    switch_count = switch_count.saturating_add(1);
-                    let _ = prog_tx.send(format!(
-                      "当前账号{reason}，按实时额度自动切换至 {next_alias} 发送..."
-                    ));
-                    effective_key = next_key;
-                    effective_proxy_url = next_proxy;
-                    effective_cookie_header = next_cookie;
-                    switched_from_alias = Some(orig_alias.clone());
-                    switched_to_alias = Some(next_alias);
+                    if let Ok(next_proxy) = proxy_result {
+                      switch_count = switch_count.saturating_add(1);
+                      let _ = prog_tx.send(format!(
+                        "当前账号{reason}，按实时额度自动切换至 {next_alias} 发送..."
+                      ));
+                      effective_key = next_key;
+                      effective_proxy_url = next_proxy;
+                      effective_cookie_header = next_cookie;
+                      switched_from_alias = Some(orig_alias.clone());
+                      switched_to_alias = Some(next_alias);
+                    } else {
+                      let _ = prog_tx.send("候選帳號代理無法使用，已略過此帳號".to_string());
+                    }
                   }
                 }
               }
@@ -4133,14 +4128,14 @@ impl SessionManager {
                 muse_res = resolved_muse;
                 continue;
               }
-              let next_proxy = {
+              let proxy_result = {
                 let locked = mgr.inner.lock().await;
-                locked
-                  .store
-                  .accounts
-                  .iter()
-                  .find(|a| a.provider_id == next_key.provider_id && a.uuid == next_key.uuid)
-                  .and_then(|a| SessionManager::resolve_account_effective_proxy(&locked.store, a).ok().flatten())
+                SessionManager::resolve_account_proxy_for_key(&locked.store, &next_key)
+              };
+              let Ok(next_proxy) = proxy_result else {
+                let _ = prog_tx.send("候選帳號代理無法使用，已略過此帳號".to_string());
+                muse_res = resolved_muse;
+                continue;
               };
               switch_count = switch_count.saturating_add(1);
               let switch_msg = match limit_kind {

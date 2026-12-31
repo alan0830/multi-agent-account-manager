@@ -14,13 +14,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+mod security;
 use tauri::AppHandle;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::http::{header, Response as HttpResponse, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
@@ -216,9 +215,6 @@ struct ChatHistoryEntry {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ClientIncomingMsg {
-  Auth {
-    token: String,
-  },
   Ping,
   ListAccounts,
   StartChat {
@@ -379,29 +375,19 @@ pub fn generate_bridge_token() -> String {
 }
 
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
-  let ab = a.as_bytes();
-  let bb = b.as_bytes();
-  if ab.len() != bb.len() {
-    return false;
-  }
-  let mut diff = 0u8;
-  for i in 0..ab.len() {
-    diff |= ab[i] ^ bb[i];
-  }
-  diff == 0
+  security::constant_time_eq(a, b)
 }
 
 pub fn validate_extension_origin(origin: Option<&str>) -> bool {
-  let Some(raw) = origin.map(str::trim).filter(|s| !s.is_empty()) else {
-    return false;
-  };
-  let lower = raw.to_ascii_lowercase();
-  if !(lower.starts_with("chrome-extension://") || lower.starts_with("edge-extension://")) {
-    return false;
-  }
-  let rest = lower.split_once("://").map(|(_, r)| r).unwrap_or("");
-  let ext_id = rest.trim_end_matches('/');
-  !ext_id.is_empty() && ext_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+  security::valid_extension_origin(origin)
+}
+
+pub(crate) fn next_browser_pairing_token(old_token: &str, enabled: bool, regenerate: bool) -> String {
+  security::next_pairing_token(old_token, enabled, regenerate, generate_bridge_token)
+}
+
+fn bridge_audit(event: &'static str) {
+  crate::observability::log_event("INFO", "browser_bridge_security", event);
 }
 
 fn is_http_or_https(raw: &str) -> bool {
@@ -973,7 +959,9 @@ pub fn ensure_bundled_extension_up_to_date(app_data_dir: &Path) {
     .ok()
     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
     .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(str::trim).map(ToString::to_string));
-  if disk_ver.as_deref() != Some(target) {
+  let current_manifest = std::fs::read(root.join("manifest.json")).ok();
+  if disk_ver.as_deref() != Some(target)
+    || current_manifest.as_deref() != Some(include_bytes!("../../browser-extension/manifest.json").as_slice()) {
     let _ = export_bundled_extension(app_data_dir);
   }
 }
@@ -990,7 +978,7 @@ pub fn export_bundled_extension(app_data_dir: &Path) -> Result<PathBuf, String> 
     ("_locales/zh_TW/messages.json", include_bytes!("../../browser-extension/_locales/zh_TW/messages.json")),
     ("_locales/en/messages.json", include_bytes!("../../browser-extension/_locales/en/messages.json")),
     ("background.js", include_bytes!("../../browser-extension/background.js")),
-    ("cdp_engine.js", include_bytes!("../../browser-extension/cdp_engine.js")),
+    ("browser_security.js", include_bytes!("../../browser-extension/browser_security.js")),
     ("takeover_overlay.js", include_bytes!("../../browser-extension/takeover_overlay.js")),
     ("content_bridge.js", include_bytes!("../../browser-extension/content_bridge.js")),
     ("sidepanel.html", include_bytes!("../../browser-extension/sidepanel.html")),
@@ -1154,6 +1142,8 @@ pub struct BrowserBridgeRuntime {
   lifecycle_lock: tokio::sync::Mutex<()>,
   shutdown_tx: watch::Sender<u64>,
   generation: AtomicU64,
+  pending_auth: Arc<tokio::sync::Semaphore>,
+  auth_throttle: StdMutex<security::AuthThrottle>,
 }
 
 impl BrowserBridgeRuntime {
@@ -1172,6 +1162,8 @@ impl BrowserBridgeRuntime {
       lifecycle_lock: tokio::sync::Mutex::new(()),
       shutdown_tx,
       generation: AtomicU64::new(0),
+      pending_auth: Arc::new(tokio::sync::Semaphore::new(16)),
+      auth_throttle: StdMutex::new(security::AuthThrottle::default()),
     })
   }
 
@@ -1284,6 +1276,10 @@ impl BrowserBridgeRuntime {
   pub fn stop(&self) {
     let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = self.shutdown_tx.send(next_gen);
+    // Stop routing new desktop RPCs to a client whose token has been revoked.
+    if let Ok(mut sessions) = self.live_sessions.lock() {
+      sessions.clear();
+    }
     if let Ok(mut stop_guard) = self.server_stop.lock() {
       if let Some(tx) = stop_guard.take() {
         let _ = tx.send(());
@@ -1304,6 +1300,12 @@ impl BrowserBridgeRuntime {
       let _ = tokio::time::timeout(Duration::from_millis(600), prev_handle).await;
     }
     if let Ok(mut g) = self.config.lock() {
+      if g.token != next_cfg.token || g.enabled != next_cfg.enabled {
+        if let Ok(mut throttle) = self.auth_throttle.lock() {
+          *throttle = security::AuthThrottle::default();
+        }
+        bridge_audit("pairing_state_changed");
+      }
       *g = next_cfg.clone();
     }
     if let Ok(mut err_g) = self.last_error.lock() {
@@ -1314,7 +1316,13 @@ impl BrowserBridgeRuntime {
       let _ = export_bundled_extension(&self.app_data_dir);
     }
 
-    if !next_cfg.enabled || next_cfg.token.trim().is_empty() {
+    if !next_cfg.enabled {
+      return;
+    }
+    if !security::valid_pairing_token(&next_cfg.token) {
+      if let Ok(mut err_g) = self.last_error.lock() {
+        *err_g = Some("配對金鑰格式無效，請重新產生配對金鑰".to_string());
+      }
       return;
     }
 
@@ -1349,12 +1357,14 @@ impl BrowserBridgeRuntime {
           _ = &mut stop_rx => break,
           accepted = listener.accept() => {
             match accepted {
-              Ok((stream, _peer)) => {
+              Ok((stream, peer)) => {
+                if !peer.ip().is_loopback() { continue; }
+                let Ok(permit) = Arc::clone(&rt.pending_auth).try_acquire_owned() else { continue; };
                 let rt_conn = Arc::clone(&rt);
                 let mgr_conn = Arc::clone(&mgr);
                 let app_conn = app.clone();
                 tauri::async_runtime::spawn(async move {
-                  rt_conn.handle_connection(stream, mgr_conn, app_conn, gen_id).await;
+                  rt_conn.handle_connection(stream, mgr_conn, app_conn, gen_id, port, permit).await;
                 });
               }
               Err(err) => {
@@ -1380,6 +1390,8 @@ impl BrowserBridgeRuntime {
     mgr: Arc<SessionManager>,
     app: AppHandle,
     gen_id: u64,
+    port: u16,
+    permit: tokio::sync::OwnedSemaphorePermit,
   ) {
     let mut peek_buf = [0u8; 32];
     if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(3), stream.peek(&mut peek_buf)).await {
@@ -1387,60 +1399,60 @@ impl BrowserBridgeRuntime {
       if head.starts_with(b"GET /health ") || head.starts_with(b"HEAD /health ") {
         let is_head = head.starts_with(b"HEAD ");
         let mut req_buf = [0u8; 4096];
-        let mut total = 0usize;
-        while total < req_buf.len() {
-          match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut req_buf[total..])).await {
-            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break,
-            Ok(Ok(read_n)) => {
-              total += read_n;
-              if req_buf[..total].windows(4).any(|w| w == b"\r\n\r\n") {
-                break;
-              }
+        let headers = tokio::time::timeout(Duration::from_secs(2), async {
+          let mut total = 0usize;
+          while total < req_buf.len() {
+            let n = stream.read(&mut req_buf[total..]).await.ok()?;
+            if n == 0 { return None; }
+            total += n;
+            if req_buf[..total].windows(4).any(|w| w == b"\r\n\r\n") {
+              return std::str::from_utf8(&req_buf[..total]).ok().map(str::to_owned);
             }
           }
+          None
+        }).await.ok().flatten();
+        if let Some(headers) = headers {
+          let fields = |name: &str| -> Option<&str> {
+            let mut matches = headers.lines().skip(1)
+              .take_while(|line| !line.trim().is_empty())
+              .filter_map(|line| line.split_once(':'))
+              .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+              .map(|(_, value)| value.trim());
+            let value = matches.next();
+            if matches.next().is_some() { None } else { value }
+          };
+          let origin = fields("Origin");
+          if security::valid_loopback_host(fields("Host"), port)
+            && origin.map(|v| validate_extension_origin(Some(v))).unwrap_or(true) {
+            let cors = origin.map(|v| format!("Access-Control-Allow-Origin: {v}\r\nVary: Origin\r\n")).unwrap_or_default();
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n{cors}Content-Length: 2\r\nConnection: close\r\n\r\n{}", if is_head { "" } else { "ok" });
+            let _ = stream.write_all(response.as_bytes()).await;
+          }
         }
-        let resp: &[u8] = if is_head {
-          b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
-        } else {
-          b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-        };
-        let _ = stream.write_all(resp).await;
-        let _ = stream.flush().await;
         return;
       }
     }
 
-    let origin_ok = Arc::new(AtomicBool::new(false));
-    let origin_check = Arc::clone(&origin_ok);
-
-    let callback = |req: &Request, response: Response| -> Result<Response, ErrorResponse> {
-      let origin = req
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok());
-      if validate_extension_origin(origin) {
-        origin_check.store(true, Ordering::SeqCst);
-        Ok(response)
-      } else {
-        let resp = HttpResponse::builder()
-          .status(StatusCode::FORBIDDEN)
-          .body(Some("Forbidden extension origin".to_string()))
-          .unwrap_or_else(|_| ErrorResponse::new(Some("Forbidden".to_string())));
-        Err(resp)
-      }
-    };
-
+    // Bound the pre-auth handshake, reject incorrect origins/Host/path, and do
+    // not create unbounded tasks or retain unauthenticated sockets.
+    if !self.auth_throttle.lock().map(|mut t| t.allows(Instant::now())).unwrap_or(false) {
+      return;
+    }
+    let callback = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                    response: tokio_tungstenite::tungstenite::handshake::server::Response| security::verify_bridge_handshake(req, response, port);
     let mut ws_cfg = WebSocketConfig::default();
     ws_cfg.max_message_size = Some(16 * 1024 * 1024);
     ws_cfg.max_frame_size = Some(8 * 1024 * 1024);
-    let Ok(ws_stream) =
-      tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_cfg)).await
-    else {
+    let handshake = tokio::time::timeout(
+      Duration::from_secs(5),
+      tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_cfg)),
+    ).await;
+    let Ok(Ok(ws_stream)) = handshake else {
+      if self.auth_throttle.lock().map(|mut t| t.record_failure(Instant::now())).unwrap_or(false) {
+        bridge_audit("rejected_handshake");
+      }
       return;
     };
-    if !origin_ok.load(Ordering::SeqCst) {
-      return;
-    }
 
     let (mut ws_sink, mut ws_source) = ws_stream.split();
     if self.generation.load(Ordering::SeqCst) != gen_id {
@@ -1448,22 +1460,25 @@ impl BrowserBridgeRuntime {
       return;
     }
 
-    // Wait for first frame auth within 5 seconds
-    let auth_frame = tokio::time::timeout(Duration::from_secs(5), ws_source.next()).await;
-    let first_msg = match auth_frame {
-      Ok(Some(Ok(Message::Text(txt)))) => serde_json::from_str::<ClientIncomingMsg>(&txt).ok(),
-      _ => None,
-    };
-
-    let expected_token = self.config.lock().map(|g| g.token.clone()).unwrap_or_default();
-    let authed = matches!(
-      first_msg,
-      Some(ClientIncomingMsg::Auth { ref token }) if !expected_token.is_empty() && constant_time_eq(token.trim(), expected_token.trim())
-    );
+    // Mutual challenge-response before any account data or browser commands.
+    // The token remains a local secret (no bearer token sent over WebSocket).
+    let expected_token = self.config.lock().ok().and_then(|g|
+      (g.enabled && security::valid_pairing_token(&g.token)).then(|| g.token.clone()));
+    let proof_valid = if let Some(token) = expected_token.as_deref() {
+      security::authenticate_stream(&mut ws_sink, &mut ws_source, token).await
+    } else { false };
+    let current_generation = self.generation.load(Ordering::SeqCst);
+    let authed = proof_valid
+      && security::accepts_generation(current_generation, gen_id)
+      && self.auth_throttle.lock().map(|mut t| t.allows(Instant::now())).unwrap_or(false)
+      && self.config.lock().map(|g| g.enabled && expected_token.as_deref() == Some(g.token.as_str())).unwrap_or(false);
     if !authed {
+      if self.auth_throttle.lock().map(|mut t| t.record_failure(Instant::now())).unwrap_or(false) {
+        bridge_audit("rejected_auth");
+      }
       let _ = ws_sink
         .send(Message::Text(
-          json!({ "type": "auth_error", "error": "配对密钥无效或已过期" })
+          json!({ "type": "auth_error", "error": "配對金鑰無效、已失效或擴充功能版本未重新載入" })
             .to_string()
             .into(),
         ))
@@ -1472,6 +1487,8 @@ impl BrowserBridgeRuntime {
       return;
     }
 
+    // Only authenticated connections count toward the established-session cap.
+    drop(permit);
     let session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst);
     let over_limit = if let Ok(mut set) = self.active_sessions.lock() {
       if set.len() >= 8 {
@@ -1518,6 +1535,10 @@ impl BrowserBridgeRuntime {
 
     ensure_bundled_extension_up_to_date(&self.app_data_dir);
     let initial_accounts = mgr.list_bridge_accounts().await;
+    if self.generation.load(Ordering::SeqCst) != gen_id {
+      return;
+    }
+    bridge_audit("authenticated");
     if ws_sink
       .send(Message::Text(
         json!({
@@ -1555,7 +1576,9 @@ impl BrowserBridgeRuntime {
       in_flight_note_actions: Arc::new(StdMutex::new(HashSet::new())),
     });
     if let Ok(mut map) = self.live_sessions.lock() {
-      map.insert(session_id, Arc::clone(&session));
+      if self.generation.load(Ordering::SeqCst) == gen_id {
+        map.insert(session_id, Arc::clone(&session));
+      }
     }
 
     let mut shutdown_rx = self.shutdown_tx.subscribe();
@@ -1585,6 +1608,22 @@ impl BrowserBridgeRuntime {
         Ok(_) => continue,
       };
 
+      if self.generation.load(Ordering::SeqCst) != gen_id {
+        break;
+      }
+      // Static operation categories only; never log payloads, aliases, URLs,
+      // authentication headers, cookies, page contents or task strings.
+      match &msg {
+        ClientIncomingMsg::ListAccounts => bridge_audit("list_accounts"),
+        ClientIncomingMsg::ListNotes => bridge_audit("list_notes"),
+        ClientIncomingMsg::SaveNote { .. } => bridge_audit("save_note"),
+        ClientIncomingMsg::ResolveNoteAction { .. } => bridge_audit("resolve_note"),
+        ClientIncomingMsg::UndoNoteAction { .. } => bridge_audit("undo_note"),
+        ClientIncomingMsg::StartChat { .. } => bridge_audit("start_chat"),
+        ClientIncomingMsg::StartAgentTask { .. } => bridge_audit("start_agent_task"),
+        ClientIncomingMsg::GeminiRpcResult { .. } => bridge_audit("gemini_rpc_result"),
+        _ => (),
+      }
       match msg {
         ClientIncomingMsg::Ping => {
           session.send_json(json!({ "type": "pong" }));
@@ -1968,7 +2007,6 @@ impl BrowserBridgeRuntime {
             }
           });
         }
-        ClientIncomingMsg::Auth { .. } => {}
       }
     }
 
@@ -1978,6 +2016,7 @@ impl BrowserBridgeRuntime {
       }
     }
     write_handle.abort();
+    bridge_audit("disconnected");
   }
 }
 
@@ -2782,7 +2821,7 @@ mod tests {
       "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
     )));
     assert!(validate_extension_origin(Some(
-      "edge-extension://xyz_123-abc"
+      "edge-extension://abcdefghijklmnopabcdefghijklmnop"
     )));
     assert!(!validate_extension_origin(None));
     assert!(!validate_extension_origin(Some("")));
@@ -2790,6 +2829,7 @@ mod tests {
     assert!(!validate_extension_origin(Some("http://127.0.0.1:8080")));
     assert!(!validate_extension_origin(Some("chrome-extension://")));
   }
+
 
   #[test]
   fn constant_time_eq_works() {

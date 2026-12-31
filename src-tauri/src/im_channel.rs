@@ -1087,7 +1087,7 @@ impl ImChannelRuntime {
     };
     for sink in sinks {
       if let Err(err) = sink.send_text(text).await {
-        eprintln!("[im_channel] 群汇报推送 IM 失败 ({group_id}): {err}");
+        crate::safe_runtime_eprintln!("[im_channel] 群汇报推送 IM 失败 ({group_id}): {err}");
       }
     }
   }

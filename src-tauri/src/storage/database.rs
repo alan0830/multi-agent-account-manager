@@ -6,10 +6,15 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 const SCHEMA: i64 = 1;
-// Version 2 marks a Windows database whose sensitive rows have been sealed
-// and whose old SQLite freelist/WAL were compacted. Older app builds must not
-// open a protected DB as though it contained plaintext JSON.
-const PROTECTED_SCHEMA: i64 = 2;
+// Version 2 (through 1.1.1) sealed only credential-bearing rows.
+// Version 3 uses the SAME DPAPI envelope for every JSON payload. The temporary
+// schema 103 is committed atomically with encrypted rows, before VACUUM/WAL
+// cleanup: older clients refuse it, and a restart must finish cleanup first.
+// Non-Windows continues to use schema 1 and cannot open Windows databases.
+const CREDENTIAL_SCHEMA: i64 = 2;
+const PROTECTED_SCHEMA: i64 = 3;
+const CLEANUP_PENDING_SCHEMA: i64 = 103;
+#[cfg(windows)]
 const CREDENTIAL_TABLES: &[&str] = &[
   "state", "accounts", "external_agents", "proxy_pools", "proxy_nodes", "custom_providers",
 ];
@@ -89,59 +94,115 @@ fn create_schema(connection: &Connection) -> DbResult<()> {
   Ok(())
 }
 
-fn encode_payload(table: &str, plaintext: String) -> DbResult<String> {
-  if CREDENTIAL_TABLES.contains(&table) {
-    let bytes = credential_protection::protect_for_disk(plaintext.as_bytes())?;
-    Ok(String::from_utf8(bytes)?)
-  } else {
-    Ok(plaintext)
-  }
+fn encode_payload(plaintext: String) -> DbResult<String> {
+  // Every JSON-bearing table uses the same envelope on Windows; the
+  // protection helper intentionally preserves the non-Windows format.
+  Ok(String::from_utf8(credential_protection::protect_for_disk(plaintext.as_bytes())?)?)
 }
 
 fn decode_payload(table: &str, stored: String) -> DbResult<String> {
-  if CREDENTIAL_TABLES.contains(&table) {
-    if credential_protection::needs_migration(stored.as_bytes()) {
-      return Err("本機憑據資料未受 Windows DPAPI 保護，已停止讀取".into());
-    }
-    let bytes = credential_protection::unprotect_from_disk(stored.as_bytes())?;
-    Ok(String::from_utf8(bytes)?)
-  } else {
-    Ok(stored)
+  if credential_protection::needs_migration(stored.as_bytes()) {
+    return Err(format!("{table} 本機資料未受 Windows DPAPI 保護，已停止讀取").into());
   }
+  Ok(String::from_utf8(credential_protection::unprotect_from_disk(stored.as_bytes())?)?)
 }
 
-/// Migrate old rows inside the same transaction that validates their content.
-/// Any failure rolls back the replacement of the original plaintext rows.
+fn parse_payload<T: DeserializeOwned>(table: &str, plaintext: &str) -> DbResult<T> {
+  // serde_json errors may quote the invalid input; never propagate content.
+  serde_json::from_str(plaintext).map_err(|_| format!("{table} 本機資料格式無效").into())
+}
+
+/// Validate and seal all payloads in a single transaction. Traverse in
+/// bounded pages; do not hold an entire chat history in memory. Keys and
+/// row positions stay intact. On schema 2, existing credential ciphertext is
+/// mandatory; a tampered plaintext credential is not treated as a legacy row.
 #[cfg(windows)]
-fn migrate_credential_rows(connection: &Connection) -> DbResult<()> {
-  for &table in CREDENTIAL_TABLES {
-    let mut statement = connection.prepare(&format!("SELECT owner,id,payload FROM {table}"))?;
-    let rows = statement.query_map([], |row| Ok((
-      row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(statement);
-    for (owner, id, payload) in rows {
-      if credential_protection::needs_migration(payload.as_bytes()) {
-        let encrypted = encode_payload(table, payload)?;
-        connection.execute(
-          &format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
-          params![encrypted, owner, id],
-        )?;
+fn migrate_payload_rows(connection: &Connection, from_schema: i64) -> DbResult<()> {
+  for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
+    let mut last_key: Option<(String, String)> = None;
+    loop {
+      let rows = {
+        // Keyset pagination can use the primary key instead of re-scanning
+        // the entire table on each page.
+        let where_clause = if last_key.is_some() { "WHERE (owner,id) > (?1,?2)" } else { "" };
+        let mut statement = connection.prepare(&format!(
+          "SELECT owner,id,payload FROM {table} {where_clause} ORDER BY owner,id LIMIT 16"
+        ))?;
+        let mut rows = match &last_key {
+          Some((owner, id)) => statement.query(params![owner, id])?,
+          None => statement.query([])?,
+        };
+        let mut page = Vec::new();
+        while let Some(row) = rows.next()? {
+          page.push((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?));
+        }
+        page
+      };
+      if rows.is_empty() { break; }
+      for (owner, id, payload) in rows {
+        let needs_migration = credential_protection::needs_migration(payload.as_bytes());
+        if needs_migration && (from_schema == CLEANUP_PENDING_SCHEMA
+          || (from_schema == CREDENTIAL_SCHEMA && CREDENTIAL_TABLES.contains(&table)))
+        {
+          return Err(format!("{table} 已標記加密的本機資料缺少 DPAPI 封套，已停止遷移").into());
+        }
+        let plaintext = if needs_migration { payload.clone() } else { decode_payload(table, payload.clone())? };
+        // Validate old history as well as the live window. Generic metadata
+        // JSON is also validated by Reader::load before committing.
+        match table {
+          "messages" => {
+            let message: GroupChatMessage = parse_payload(table, &plaintext)?;
+            if message.id != id {
+              return Err("歷史消息標識不匹配，已停止遷移".into());
+            }
+          }
+          "tasks" => { let _: GroupReplyTask = parse_payload(table, &plaintext)?; }
+          _ => { let _: Value = parse_payload(table, &plaintext)?; }
+        }
+        if needs_migration {
+          let encrypted = encode_payload(plaintext.clone())?;
+          if decode_payload(table, encrypted.clone())? != plaintext {
+            return Err("本機資料加密遷移驗證失敗".into());
+          }
+          connection.execute(
+            &format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+            params![encrypted, &owner, &id],
+          )?;
+        }
+        last_key = Some((owner, id));
       }
     }
+  }
+  // Detect corrupt historical order and orphan tasks before the encrypted
+  // transaction commits; the live-window reader alone cannot check cold rows.
+  let bad_order: bool = connection.query_row(
+    "SELECT EXISTS (
+       SELECT 1 FROM threads t LEFT JOIN messages m ON m.owner=t.owner
+       GROUP BY t.owner, t.first_live
+       HAVING COUNT(m.id)=0 OR MIN(m.position)<>0
+          OR MAX(m.position)<>COUNT(m.id)-1
+          OR COUNT(DISTINCT m.position)<>COUNT(m.id)
+          OR t.first_live<0 OR t.first_live>=COUNT(m.id)
+     )", [], |row| row.get(0),
+  )?;
+  let bad_fk: bool = connection.query_row(
+    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)", [], |row| row.get(0),
+  )?;
+  if bad_order || bad_fk {
+    return Err("歷史消息完整性校驗失敗，已停止遷移".into());
   }
   Ok(())
 }
 
 #[cfg(windows)]
-fn finish_credential_migration(connection: &Connection) -> DbResult<()> {
-  // Rebuild to scrub previously freed SQLite pages from older plaintext
-  // versions, then ensure the old WAL has been checkpointed and truncated.
-  // A failure leaves schema 1, so the next startup retries the cleanup.
+fn finish_payload_migration(connection: &Connection) -> DbResult<()> {
+  // Rebuild to scrub previously freed SQLite pages, then checkpoint and
+  // truncate the WAL. A failure leaves schema 103; the next startup retries
+  // cleanup without allowing older readers to see the newly encrypted rows.
   connection.execute_batch("VACUUM;")?;
   let busy: i64 = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
   if busy != 0 {
-    return Err("本機憑據遷移時無法清除舊 WAL，請關閉其他執行個體後重試".into());
+    return Err("本機資料遷移時無法清除舊 WAL，請關閉其他執行個體後重試".into());
   }
   connection.pragma_update(None, "user_version", PROTECTED_SCHEMA)?;
   Ok(())
@@ -181,7 +242,7 @@ impl Writer<'_> {
     let key = (table, owner.to_owned(), id.to_owned());
     let stamp = (position, Sha256::digest(payload.as_bytes()).into());
     if self.old.rows.get(&key) != Some(&stamp) {
-      let payload = encode_payload(table, payload)?;
+      let payload = encode_payload(payload)?;
       if table == "tasks" {
         self.connection.prepare_cached(
           "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
@@ -347,11 +408,7 @@ impl Reader<'_> {
       let position = row.get(1)?;
       let payload = decode_payload(table, row.get(2)?)?;
       self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
-      if CREDENTIAL_TABLES.contains(&table) {
-        items.push(serde_json::from_str(&payload).map_err(|_| format!("{table} 憑據資料格式無效"))?);
-      } else {
-        items.push(serde_json::from_str(&payload)?);
-      }
+      items.push(parse_payload(table, &payload)?);
     }
     Ok(items)
   }
@@ -371,16 +428,17 @@ impl Reader<'_> {
     while let Some(row) = rows.next()? {
       let id: String = row.get(0)?;
       let position: usize = row.get(1)?;
-      let payload: String = row.get(2)?;
-      let mut message: GroupChatMessage = serde_json::from_str(&payload)?;
+      let payload = decode_payload("messages", row.get(2)?)?;
+      let mut message: GroupChatMessage = parse_payload("messages", &payload)?;
       if message.id != id || position != first + messages.len() {
         return Err("消息标识或顺序不匹配".into());
       }
       if position >= start {
         self.index.rows.insert(("messages", owner.clone(), id.clone()), (position, Sha256::digest(payload.as_bytes()).into()));
       }
-      if let Some(task) = row.get::<_, Option<String>>(3)? {
-        message.task = Some(serde_json::from_str(&task)?);
+      if let Some(stored_task) = row.get::<_, Option<String>>(3)? {
+        let task = decode_payload("tasks", stored_task)?;
+        message.task = Some(parse_payload("tasks", &task)?);
         if position >= start {
           self.index.rows.insert(("tasks", owner.clone(), id), (position, Sha256::digest(task.as_bytes()).into()));
         }
@@ -548,7 +606,7 @@ impl Database {
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
     connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
     #[cfg(windows)]
-    connection.execute_batch("PRAGMA secure_delete=ON;")?;
+    connection.execute_batch("PRAGMA secure_delete=ON; PRAGMA synchronous=FULL;")?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let mut migrated = false;
@@ -576,15 +634,23 @@ impl Database {
         }
         (copy, index)
       }
-      SCHEMA => {
+      SCHEMA | CREDENTIAL_SCHEMA | CLEANUP_PENDING_SCHEMA if cfg!(windows) => {
         #[cfg(windows)]
-        migrate_credential_rows(&transaction)?;
+        migrate_payload_rows(&transaction, version)?;
         Reader::load(&transaction, false)?
       }
+      SCHEMA => Reader::load(&transaction, false)?,
       PROTECTED_SCHEMA if cfg!(windows) => Reader::load(&transaction, false)?,
-      PROTECTED_SCHEMA => return Err("此資料庫受 Windows DPAPI 保護，請在原 Windows 使用者下讀取或使用加密同步".into()),
+      CREDENTIAL_SCHEMA | PROTECTED_SCHEMA | CLEANUP_PENDING_SCHEMA => return Err("此資料庫受 Windows DPAPI 保護，請在原 Windows 使用者下讀取或使用加密同步".into()),
       _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
     };
+    #[cfg(windows)]
+    if version != PROTECTED_SCHEMA {
+      // Seal rows + mark pending in the same durable transaction. A crash
+      // before commit leaves schema 1/2 untouched; a crash after commit must
+      // finish the cleanup before the new app permits writes.
+      transaction.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA)?;
+    }
     transaction.commit()?;
     #[cfg(windows)]
     {
@@ -593,13 +659,14 @@ impl Database {
       credential_protection::protect_existing_file(&legacy)?;
       credential_protection::protect_existing_file(&backup)?;
       if version != PROTECTED_SCHEMA {
-        finish_credential_migration(&connection)?;
+        finish_payload_migration(&connection)?;
       }
+      connection.execute_batch("PRAGMA synchronous=NORMAL;")?;
     }
     connection.execute_batch("PRAGMA journal_mode=WAL;")?;
     if migrated {
       if let Err(error) = fs::rename(&legacy, &backup) {
-        eprintln!("旧数据保留在原路径，备份重命名失败：{error}");
+        crate::safe_runtime_eprintln!("旧数据保留在原路径，备份重命名失败：{error}");
       }
       trim_cache(&mut store);
     }
@@ -686,21 +753,23 @@ impl Database {
 
     let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if msg_changed {
+      let protected = encode_payload(msg_payload)?;
       transaction
         .prepare_cached(
           "INSERT INTO messages(owner,id,position,payload) VALUES(?1,?2,?3,?4)
            ON CONFLICT(owner,id) DO UPDATE SET position=excluded.position,payload=excluded.payload",
         )?
-        .execute(params![&owner, target_id, position, &msg_payload])?;
+        .execute(params![&owner, target_id, position, protected])?;
     }
     if task_upsert {
       if let Some((ref tp, _)) = task_data {
+        let protected = encode_payload(tp.clone())?;
         transaction
           .prepare_cached(
             "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
              ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload",
           )?
-          .execute(params![&owner, target_id, tp])?;
+          .execute(params![&owner, target_id, protected])?;
       }
     } else if task_delete {
       transaction
@@ -795,6 +864,7 @@ impl AccountStorage {
   pub fn include_history(
     &self, groups: &mut [GroupChatRecord], chats: &mut [CueDirectChatRecord],
   ) -> Result<(), String> {
+    if let Some(error) = &self.error { return Err(error.clone()); }
     let Some(database) = &self.database else {
       return Ok(());
     };
@@ -817,6 +887,7 @@ impl AccountStorage {
     query: &str,
     limit: usize,
   ) -> Result<Vec<GroupChatMessage>, String> {
+    if let Some(error) = &self.error { return Err(error.clone()); }
     let q = query.trim().to_lowercase();
     if q.is_empty() || limit == 0 {
       return Ok(Vec::new());
@@ -835,10 +906,9 @@ impl AccountStorage {
       .map_err(|e| format!("读取群聊历史失败: {e}"))?;
     let mut hits = Vec::new();
     for raw in rows {
-      let Ok(payload) = raw else { continue };
-      let Ok(msg) = serde_json::from_str::<GroupChatMessage>(&payload) else {
-        continue;
-      };
+      let payload = decode_payload("messages", raw.map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+      let msg: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
       if msg.content.to_lowercase().contains(&q) || msg.sender_name.to_lowercase().contains(&q) {
         hits.push(msg);
         if hits.len() >= limit {
@@ -849,20 +919,20 @@ impl AccountStorage {
     Ok(hits)
   }
 
-  pub fn find_sync_blob_sha256(&self, safe_name: &str) -> Option<String> {
-    let database = self.database.as_ref()?.lock().ok()?;
-    let mut statement = database
-      .connection
-      .prepare_cached("SELECT payload FROM messages WHERE instr(payload, ?1) > 0")
-      .ok()?;
-    let mut rows = statement.query([safe_name]).ok()?;
-    while let Ok(Some(row)) = rows.next() {
-      let Ok(payload) = row.get::<_, String>(0) else {
-        continue;
-      };
-      let Ok(message) = serde_json::from_str::<GroupChatMessage>(&payload) else {
-        continue;
-      };
+  pub fn find_sync_blob_sha256(&self, safe_name: &str) -> Result<Option<String>, String> {
+    if let Some(error) = &self.error { return Err(error.clone()); }
+    let Some(database) = &self.database else { return Ok(None); };
+    let database = database.lock().map_err(|_| "資料庫狀態異常".to_string())?;
+    // DPAPI ciphertext cannot use SQLite instr(payload, ...). Scan and decode
+    // one row at a time. This cold-history path is called only if in-memory
+    // media lookup fails, not for every message render.
+    let mut statement = database.connection.prepare_cached("SELECT payload FROM messages")
+      .map_err(|e| e.to_string())?;
+    let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+      let stored: String = row.get(0).map_err(|e| e.to_string())?;
+      let payload = decode_payload("messages", stored).map_err(|e| e.to_string())?;
+      let message: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
       if let Some(sha) = message.media.into_iter().find_map(|m| {
         if m.local_path.as_deref().map(str::trim) == Some(safe_name) {
           m.sync_blob_sha256
@@ -870,10 +940,10 @@ impl AccountStorage {
           None
         }
       }) {
-        return Some(sha);
+        return Ok(Some(sha));
       }
     }
-    None
+    Ok(None)
   }
 
   pub fn history(directory: &Path, owner: &str, before: usize) -> Result<Vec<GroupChatMessage>, String> {
@@ -884,6 +954,12 @@ impl AccountStorage {
       .busy_timeout(std::time::Duration::from_secs(5))
       .map_err(|error| error.to_string())?;
     let transaction = connection.transaction().map_err(|error| error.to_string())?;
+    let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))
+      .map_err(|error| error.to_string())?;
+    let expected = if cfg!(windows) { PROTECTED_SCHEMA } else { SCHEMA };
+    if version != expected {
+      return Err("本機資料庫尚未完成遷移或版本不相容，已停止讀取歷史消息".to_string());
+    }
     let start: usize = transaction.query_row(
       "SELECT COALESCE((SELECT first_live FROM threads WHERE owner=?1), 0)", [owner], |row| row.get(0)
     ).map_err(|error| error.to_string())?;
@@ -907,9 +983,16 @@ impl AccountStorage {
       .map_err(|error| error.to_string())?;
     let mut messages = Vec::new();
     for row in rows {
-      let (payload, task) = row.map_err(|error| error.to_string())?;
-      let mut message: GroupChatMessage = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
-      message.task = task.as_deref().map(serde_json::from_str).transpose().map_err(|error| error.to_string())?;
+      let (stored, task) = row.map_err(|error| error.to_string())?;
+      let payload = decode_payload("messages", stored).map_err(|e| e.to_string())?;
+      let mut message: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
+      message.task = match task {
+        Some(stored) => {
+          let task = decode_payload("tasks", stored).map_err(|e| e.to_string())?;
+          Some(parse_payload("tasks", &task).map_err(|e| e.to_string())?)
+        }
+        None => None,
+      };
       messages.push(message);
     }
     if messages.len() != limit.min(before) {
@@ -1038,6 +1121,8 @@ mod tests {
     let mut initial = AccountsStoreFile::default();
     initial.settings.local_gateway.api_key = "test-gateway-key-11".into();
     initial.settings.webdav.sync_passphrase = "test-sync-secret-22".into();
+    initial.settings.local_mcp.token = "fictional-mcp-token-66".into();
+    initial.settings.browser_bridge.token = "fictional-browser-bridge-token-77".into();
     initial.cloud_account.access_token = "test-oauth-token-33".into();
     initial.external_agents.push(ExternalAgentRecord {
       id: Uuid::new_v4().to_string(), kind: ExternalAgentKind::OpenaiApi,
@@ -1094,7 +1179,7 @@ mod tests {
       let Ok(disk) = fs::read(path) else { continue; };
       for secret in [
         "test-gateway-key-11", "test-sync-secret-22", "test-oauth-token-33",
-        "test-provider-key-44", "test-provider-key-55",
+        "test-provider-key-44", "test-provider-key-55", "fictional-mcp-token-66", "fictional-browser-bridge-token-77",
       ] {
         assert!(!disk.windows(secret.len()).any(|part| part == secret.as_bytes()), "plaintext secret remained on disk");
       }
@@ -1138,6 +1223,213 @@ mod tests {
     assert_eq!(payload, invalid);
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     assert_eq!(version, SCHEMA);
+  }
+
+  #[cfg(windows)]
+  fn make_legacy_schema2_db(directory: &Path, initial: &AccountsStoreFile) {
+    let connection = Connection::open(directory.join("accounts.db")).unwrap();
+    create_schema(&connection).unwrap();
+    Writer {
+      connection: &connection, old: &Index::default(), next: Index::default(),
+      messages: MessageWrites::All,
+    }.write(initial).unwrap();
+    // Schema 2 had DPAPI credentials but plaintext content. Reproduce its
+    // precise on-disk shape, not the new Writer format.
+    for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
+      if CREDENTIAL_TABLES.contains(&table) { continue; }
+      let rows = {
+        let mut stmt = connection.prepare(&format!("SELECT owner,id,payload FROM {table}")).unwrap();
+        let rows = stmt.query_map([], |r| Ok((
+          r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+        ))).unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+      };
+      for (owner, id, encrypted) in rows {
+        let plaintext = String::from_utf8(credential_protection::unprotect_from_disk(encrypted.as_bytes()).unwrap()).unwrap();
+        connection.execute(&format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+          params![plaintext, owner, id]).unwrap();
+      }
+    }
+    connection.pragma_update(None, "user_version", CREDENTIAL_SCHEMA).unwrap();
+  }
+
+  #[cfg(windows)]
+  fn content_fixture() -> AccountsStoreFile {
+    let mut initial = AccountsStoreFile::default();
+    initial.settings.webdav.sync_passphrase = "fictional-schema2-sync-phrase-41".into();
+    let mut msgs: Vec<GroupChatMessage> = (0..140)
+      .map(|i| make_msg(&format!("m{i}"), "assistant", &format!("fictional-private-chat-{i}"), GroupReplyStatus::Done))
+      .collect();
+    msgs[3].content = "fictional-cold-exact-message-3".into();
+    msgs[3].task = Some(Box::new(GroupReplyTask::new("m0", "fictional-task-prompt-42", GroupTaskKind::Reply)));
+    let mut group = make_group("g1", msgs);
+    group.name = "fictional-private-group-43".into();
+    group.shared_context = "fictional-shared-context-44".into();
+    initial.group_chats.push(group);
+    initial.notes.push(NoteRecord {
+      id: "note1".into(), title: "fictional-note-title-45".into(), content: "fictional-note-body-46".into(),
+      tags: Vec::new(), pinned: false, source_label: None, created_at_ms: 1, updated_at_ms: 1,
+    });
+    initial.prompt_templates.push(PromptTemplate {
+      id: "prompt1".into(), shortcut: "fake".into(), title: "fake".into(), content: "fictional-prompt-47".into(),
+    });
+    initial
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_schema2_history_notes_tasks_and_fast_path() {
+    let dir = TempDir::new("dpapi-content");
+    let legacy = dir.0.join("accounts.json");
+    let db_path = dir.0.join("accounts.db");
+    let initial = content_fixture();
+    make_legacy_schema2_db(&dir.0, &initial);
+
+    let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    assert!(storage.error().is_none());
+    {
+      let connection = Connection::open(&db_path).unwrap();
+      let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      assert_eq!(version, PROTECTED_SCHEMA);
+      for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
+        let mut stmt = connection.prepare(&format!("SELECT payload FROM {table}")).unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        for row in rows {
+          assert!(credential_protection::is_protected(row.unwrap().as_bytes()), "{table}");
+        }
+      }
+    }
+    assert_eq!(store.notes, initial.notes);
+    assert_eq!(store.prompt_templates, initial.prompt_templates);
+    let mut groups = store.group_chats.clone();
+    let mut chats = store.cue_direct_chats.clone();
+    storage.include_history(&mut groups, &mut chats).unwrap();
+    assert_eq!(groups, initial.group_chats);
+    let hits = storage.search_group_messages("g1", "fictional-cold-exact-message-3", 5).unwrap();
+    assert!(hits.iter().any(|m| m.id == "m3"));
+    let page = AccountStorage::history(&dir.0, "group:g1", 20).unwrap();
+    assert_eq!(page[3].task, initial.group_chats[0].messages[3].task);
+
+    let message = store.group_chats[0].messages.last_mut().unwrap();
+    message.content = "fictional-private-fast-message-48".into();
+    message.task = Some(Box::new(GroupReplyTask::new("m138", "fictional-fast-task-49", GroupTaskKind::Reply)));
+    let id = message.id.clone();
+    storage.save(&mut store, MessageWrites::Only(&id)).unwrap();
+    drop(storage);
+    let (storage, restored, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    assert_eq!(restored.group_chats[0].messages.last(), store.group_chats[0].messages.last());
+    drop(storage);
+
+    for path in [&db_path, &db_path.with_file_name("accounts.db-wal")] {
+      let Ok(disk) = fs::read(path) else { continue; };
+      for secret in ["fictional-schema2-sync-phrase-41", "fictional-private-chat-", "fictional-cold-exact-message-3", "fictional-task-prompt-42",
+        "fictional-private-group-43", "fictional-shared-context-44", "fictional-note-title-45",
+        "fictional-note-body-46", "fictional-prompt-47", "fictional-private-fast-message-48", "fictional-fast-task-49"] {
+        assert!(!disk.windows(secret.len()).any(|part| part == secret.as_bytes()), "plaintext payload remained on disk");
+      }
+    }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_schema2_migration_rollback_and_pending_cleanup_retry() {
+    let dir = TempDir::new("dpapi-pending");
+    let db_path = dir.0.join("accounts.db");
+    let legacy = dir.0.join("accounts.json");
+    let initial = content_fixture();
+    make_legacy_schema2_db(&dir.0, &initial);
+    {
+      let mut conn = Connection::open(&db_path).unwrap();
+      let tx = conn.transaction().unwrap();
+      migrate_payload_rows(&tx, CREDENTIAL_SCHEMA).unwrap();
+      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA).unwrap();
+      // Simulates interruption before commit: SQLite rolls back all rows
+      // and the version marker, so the old DB can still resume.
+      drop(tx);
+      let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      assert_eq!(version, CREDENTIAL_SCHEMA);
+      let payload: String = conn.query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| r.get(0)).unwrap();
+      assert!(!credential_protection::is_protected(payload.as_bytes()));
+      let tx = conn.transaction().unwrap();
+      migrate_payload_rows(&tx, CREDENTIAL_SCHEMA).unwrap();
+      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA).unwrap();
+      tx.commit().unwrap();
+      // Simulates interruption after commit but before VACUUM/checkpoint.
+      // Old schema-2 clients reject version 103; current startup resumes.
+    }
+    let (storage, store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "{notice:?}");
+    let mut groups = store.group_chats;
+    let mut chats = store.cue_direct_chats;
+    storage.include_history(&mut groups, &mut chats).unwrap();
+    assert_eq!(groups, initial.group_chats);
+    let connection = Connection::open(&db_path).unwrap();
+    assert_eq!(connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), PROTECTED_SCHEMA);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_schema2_rejects_bad_cold_history_without_rewriting_or_losing_rows() {
+    let dir = TempDir::new("dpapi-cold-bad");
+    let db_path = dir.0.join("accounts.db");
+    let legacy = dir.0.join("accounts.json");
+    make_legacy_schema2_db(&dir.0, &content_fixture());
+    let raw = r#"{"bad":"fictional-malformed-history"}"#;
+    {
+      let conn = Connection::open(&db_path).unwrap();
+      conn.execute("UPDATE messages SET payload=?1 WHERE id='m3'", [raw]).unwrap();
+    }
+    let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_some());
+    assert!(storage.error().is_some());
+    assert!(storage.save(&mut store, MessageWrites::All).is_err());
+    let connection = Connection::open(&db_path).unwrap();
+    let payload: String = connection.query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| r.get(0)).unwrap();
+    assert_eq!(payload, raw);
+    assert_eq!(connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), CREDENTIAL_SCHEMA);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_schema2_refuses_plaintext_credential_tampering() {
+    let dir = TempDir::new("dpapi-schema2-tamper");
+    let db_path = dir.0.join("accounts.db");
+    let legacy = dir.0.join("accounts.json");
+    make_legacy_schema2_db(&dir.0, &content_fixture());
+    let raw = serde_json::to_string(&AppSettings::default()).unwrap();
+    {
+      let conn = Connection::open(&db_path).unwrap();
+      conn.execute("UPDATE state SET payload=?1 WHERE id='settings'", [&raw]).unwrap();
+    }
+    let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_some());
+    assert!(storage.error().is_some());
+    assert!(storage.save(&mut store, MessageWrites::All).is_err());
+    let conn = Connection::open(&db_path).unwrap();
+    let payload: String = conn.query_row("SELECT payload FROM state WHERE id='settings'", [], |r| r.get(0)).unwrap();
+    assert_eq!(payload, raw);
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), CREDENTIAL_SCHEMA);
+    assert!(AccountStorage::history(&dir.0, "group:g1", 20).is_err());
+  }
+
+  #[cfg(not(windows))]
+  #[test]
+  fn non_windows_refuses_windows_protected_and_cleanup_pending_schema() {
+    for version in [CREDENTIAL_SCHEMA, PROTECTED_SCHEMA, CLEANUP_PENDING_SCHEMA] {
+      let dir = TempDir::new("windows-protected");
+      let db = dir.0.join("accounts.db");
+      let conn = Connection::open(&db).unwrap();
+      conn.pragma_update(None, "user_version", version).unwrap();
+      drop(conn);
+      let (mut storage, mut store, notice) = AccountStorage::open(&dir.0.join("accounts.json"));
+      assert!(notice.is_some());
+      assert!(storage.error().is_some());
+      assert!(storage.save(&mut store, MessageWrites::All).is_err());
+      let conn = Connection::open(&db).unwrap();
+      assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), version);
+    }
   }
 
   #[test]
@@ -1249,10 +1541,10 @@ mod tests {
 
     assert!(store.group_chats[0].messages.iter().all(|m| m.id != "m0"));
     assert_eq!(
-      storage.find_sync_blob_sha256("cold_shot_1.png").as_deref(),
+      storage.find_sync_blob_sha256("cold_shot_1.png").unwrap().as_deref(),
       Some("deadbeef1234")
     );
-    assert!(storage.find_sync_blob_sha256("missing.png").is_none());
+    assert!(storage.find_sync_blob_sha256("missing.png").unwrap().is_none());
   }
 
   #[test]

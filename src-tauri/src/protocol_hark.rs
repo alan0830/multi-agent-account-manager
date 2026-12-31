@@ -992,14 +992,14 @@ async fn presign_hark_image_keys(
             }
           }
         }
-        eprintln!("[hark-media] presigned {}/{} keys", out.len(), unique_keys.len());
+        crate::safe_runtime_eprintln!("[hark-media] presigned {}/{} keys", out.len(), unique_keys.len());
       }
     }
     Ok(resp) => {
-      eprintln!("[hark-media] POST /images/presign HTTP {}", resp.status().as_u16());
+      crate::safe_runtime_eprintln!("[hark-media] POST /images/presign HTTP {}", resp.status().as_u16());
     }
     Err(err) => {
-      eprintln!("[hark-media] POST /images/presign err: {}", err);
+      crate::safe_runtime_eprintln!("[hark-media] POST /images/presign err: {}", err);
     }
   }
   out

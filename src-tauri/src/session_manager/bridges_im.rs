@@ -361,11 +361,12 @@ impl SessionManager {
       cfg.port = port;
       cfg.max_agent_steps = clamped_steps;
       cfg.require_approval_for_sensitive = require_approval_for_sensitive;
-      if regenerate_token || (enabled && cfg.token.trim().is_empty()) {
-        cfg.token = crate::browser_bridge::generate_bridge_token();
+      cfg.token = crate::browser_bridge::next_browser_pairing_token(&cfg.token, enabled, regenerate_token);
+      let previous = std::mem::replace(&mut locked.store.settings.browser_bridge, cfg.clone());
+      if let Err(err) = locked.persist_metadata() {
+        locked.store.settings.browser_bridge = previous;
+        return Err(err);
       }
-      locked.store.settings.browser_bridge = cfg.clone();
-      locked.persist_metadata()?;
       self.mark_store_dirty();
       let snap = Self::snapshot_from_locked(&locked);
       (cfg, snap)

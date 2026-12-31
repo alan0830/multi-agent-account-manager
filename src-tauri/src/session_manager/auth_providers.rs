@@ -48,11 +48,11 @@ impl SessionManager {
           }
         }
       }
-      if let Err(ref err) = res {
+      if res.is_err() {
         crate::observability::log_event(
           "WARN",
           "cookie",
-          &format!("read_multi_host_cookie_header({}): {err}", key.provider_id.as_str()),
+          "read_multi_host_cookie_header failed; details omitted",
         );
       }
       return res;
@@ -661,14 +661,22 @@ impl SessionManager {
       })
       .unwrap_or_else(|| "google".to_string());
 
-    let proxy_url = {
+    let proxy_result = {
       let locked = self.inner.lock().await;
-      locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id.is_hark() && a.uuid == uuid)
-        .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+      let key = AccountKey { provider_id: ProviderId::hark(), uuid: uuid.to_string() };
+      Self::resolve_account_proxy_for_key(&locked.store, &key)
+    };
+    let proxy_url = match proxy_result {
+      Ok(proxy) => proxy,
+      Err(_) => {
+        let snap = {
+          let mut locked = self.inner.lock().await;
+          locked.notice = Some("帳號代理無法使用，已停止登入請求，避免直接連線".to_string());
+          Self::snapshot_from_locked(&locked)
+        };
+        self.emit_snapshot(app, &snap);
+        return;
+      }
     };
 
     let mgr_cb = Arc::clone(self);
@@ -2456,9 +2464,7 @@ impl SessionManager {
 
       #[cfg(target_os = "linux")]
       if let Some(ref upstream) = proxy_url {
-        if let Ok(effective) = crate::proxy_bridge::resolve_local_http_proxy(upstream) {
-          builder = builder.proxy_url(effective);
-        }
+        builder = builder.proxy_url(crate::proxy_bridge::resolve_local_http_proxy(upstream)?);
       }
 
       #[cfg(windows)]

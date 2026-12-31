@@ -761,7 +761,7 @@ pub fn format_account_proxy(proxy: &url::Url) -> String {
 
 #[cfg(windows)]
 pub const WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS: &str =
-  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+  "--disable-features=msWebOOUI,msPdfOOUI \
    --disable-background-timer-throttling \
    --disable-renderer-backgrounding \
    --disable-backgrounding-occluded-windows \
@@ -3426,7 +3426,7 @@ pub async fn write_macos_cookies_to_store(
           NSHTTPCookie::cookieWithProperties(&props)
         }));
         let Some(ck) = ck_res.ok().flatten() else {
-          eprintln!("[cookie-import] macOS cookieWithProperties skipped: {} ({})", spec.name, spec.domain);
+          crate::safe_runtime_eprintln!("[cookie-import] macOS cookieWithProperties skipped: {} ({})", spec.name, spec.domain);
           continue;
         };
         ns_cookies.push(ck);
@@ -5931,9 +5931,9 @@ pub fn windows_manager_should_use_sw_render(base_dir: &std::path::Path) -> bool 
 #[cfg(windows)]
 pub fn windows_manager_webview_args(software_render: bool) -> String {
   if software_render {
-    "--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion".to_string()
+    "--disable-gpu --disable-gpu-compositing --disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion".to_string()
   } else {
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion".to_string()
+    "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion".to_string()
   }
 }
 
@@ -7600,7 +7600,13 @@ mod tests {
     let url80 = parse_account_proxy("http://proxy.local:80").unwrap().unwrap();
     let args80 = windows_proxy_browser_args(&url80);
     assert!(args80.contains("--proxy-server=http://proxy.local:80"));
-    assert!(args80.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+    assert!(args80.contains("--disable-features=msWebOOUI,msPdfOOUI"));
+    assert!(!args80.contains("msSmartScreenProtection"));
+    for software_render in [false, true] {
+      let manager_args = windows_manager_webview_args(software_render);
+      assert!(!manager_args.contains("msSmartScreenProtection"));
+      assert!(!manager_args.contains("--disable-gpu-sandbox"));
+    }
     assert!(args80.contains("--autoplay-policy=no-user-gesture-required"));
 
     let ipv6 = parse_account_proxy("http://[::1]:7890").unwrap().unwrap();
@@ -8125,30 +8131,25 @@ pub async fn probe_ip_purity_with_proxy(
     return Some(cached);
   }
   if let Some(proxy_raw) = raw_proxy.map(str::trim).filter(|s| !s.is_empty()) {
-    if let Ok(Some(proxy_url)) = parse_account_proxy(proxy_raw) {
-      let effective = if skip_system_proxy {
-        crate::proxy_bridge::resolve_local_http_proxy_direct(&proxy_url).ok()
-      } else {
-        crate::proxy_bridge::resolve_local_http_proxy(&proxy_url).ok()
-      };
-      if let Some(eff_url) = effective {
-        if let Ok(proxy) = reqwest::Proxy::all(eff_url.as_str()) {
-          if let Ok(client) = new_reqwest_client_builder()
-            .user_agent("curl/8.7.1")
-            .no_proxy()
-            .proxy(proxy)
-            .connect_timeout(std::time::Duration::from_secs(4))
-            .timeout(std::time::Duration::from_secs(6))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-          {
-            if let Some(report) = probe_ip_purity_with_client(&ip, &client).await {
-              return Some(report);
-            }
-          }
-        }
-      }
-    }
+    // Explicit proxy diagnostics must not expose the user's real IP on any
+    // direct retry. A failed proxy or failed remote probe remains a failure.
+    let proxy_url = parse_account_proxy(proxy_raw).ok()??;
+    let effective = if skip_system_proxy {
+      crate::proxy_bridge::resolve_local_http_proxy_direct(&proxy_url).ok()?
+    } else {
+      crate::proxy_bridge::resolve_local_http_proxy(&proxy_url).ok()?
+    };
+    let proxy = reqwest::Proxy::all(effective.as_str()).ok()?;
+    let client = new_reqwest_client_builder()
+      .user_agent("curl/8.7.1")
+      .no_proxy()
+      .proxy(proxy)
+      .connect_timeout(std::time::Duration::from_secs(4))
+      .timeout(std::time::Duration::from_secs(6))
+      .redirect(reqwest::redirect::Policy::none())
+      .build()
+      .ok()?;
+    return probe_ip_purity_with_client(&ip, &client).await;
   }
   let client = new_reqwest_client_builder()
     .user_agent("curl/8.7.1")

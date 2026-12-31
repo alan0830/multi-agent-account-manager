@@ -443,29 +443,24 @@ impl SessionManager {
             .await
             .unwrap_or_default();
           if !next_cookie.trim().is_empty() {
-            let next_proxy = {
+            let proxy_result = {
               let locked = self.inner.lock().await;
-              locked
-                .store
-                .accounts
-                .iter()
-                .find(|a| a.provider_id == next_key.provider_id && a.uuid == next_key.uuid)
-                .and_then(|a| {
-                  Self::resolve_account_effective_proxy(&locked.store, a)
-                    .ok()
-                    .flatten()
-                })
+              Self::resolve_account_proxy_for_key(&locked.store, &next_key)
             };
-            switch_count = switch_count.saturating_add(1);
-            let _ = prog_tx.send(format!(
-              "当前账号{reason}，按实时额度自动切换至 {next_alias} 发送..."
-            ));
-            active_muse_key = next_key;
-            active_proxy_url = next_proxy;
-            active_cookie_header = next_cookie;
-            switched_from_alias = Some(orig_member_alias.clone());
-            switched_to_alias = Some(next_alias);
-            bound_thread_url = None;
+            if let Ok(next_proxy) = proxy_result {
+              switch_count = switch_count.saturating_add(1);
+              let _ = prog_tx.send(format!(
+                "当前账号{reason}，按实时额度自动切换至 {next_alias} 发送..."
+              ));
+              active_muse_key = next_key;
+              active_proxy_url = next_proxy;
+              active_cookie_header = next_cookie;
+              switched_from_alias = Some(orig_member_alias.clone());
+              switched_to_alias = Some(next_alias);
+              bound_thread_url = None;
+            } else {
+              let _ = prog_tx.send("候選帳號代理無法使用，已略過此帳號".to_string());
+            }
           }
         }
       }
@@ -751,14 +746,13 @@ impl SessionManager {
         if next_cookie.trim().is_empty() {
           continue;
         }
-        let next_proxy = {
+        let proxy_result = {
           let locked = self.inner.lock().await;
-          locked
-            .store
-            .accounts
-            .iter()
-            .find(|a| a.provider_id == next_key.provider_id && a.uuid == next_key.uuid)
-            .and_then(|a| Self::resolve_account_effective_proxy(&locked.store, a).ok().flatten())
+          Self::resolve_account_proxy_for_key(&locked.store, &next_key)
+        };
+        let Ok(next_proxy) = proxy_result else {
+          let _ = prog_tx.send("候選帳號代理無法使用，已略過此帳號".to_string());
+          continue;
         };
         switch_count = switch_count.saturating_add(1);
         let switch_msg = match limit_kind {
@@ -808,7 +802,7 @@ impl SessionManager {
 
     match outcome {
       crate::protocol_client::ProtocolOutcome::Ok(reply) => {
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[protocol] {:?} {} -> Ok (text_len={}, media={})",
           member_key.provider_id,
           member_key.uuid,
@@ -996,14 +990,14 @@ impl SessionManager {
           let _ = self.store_group_submission(group_id, msg_id, None, false, None).await;
         }
         self.invalidate_windows_protocol_cookie_cache(&base_account_key(&active_muse_key));
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[protocol] {:?} {} -> NeedsAuth: {}",
           member_key.provider_id, member_key.uuid, reason
         );
         crate::observability::log_event(
           "WARN",
           "group",
-          &format!("member {} NeedsAuth: {reason}", member_key.provider_id.as_str()),
+          "member NeedsAuth; details omitted",
         );
         if can_fp_fallback && switched_to_alias.is_none() {
           let submission_unconfirmed = {
@@ -1094,14 +1088,14 @@ impl SessionManager {
         Some(None)
       }
       crate::protocol_client::ProtocolOutcome::FallbackWebView(reason) => {
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[protocol] {:?} {} -> FallbackWebView: {}",
           member_key.provider_id, member_key.uuid, reason
         );
         crate::observability::log_event(
           "WARN",
           "group",
-          &format!("member {} FallbackWebView: {reason}", member_key.provider_id.as_str()),
+          "member FallbackWebView; details omitted",
         );
         let (mut submission_unconfirmed, dot_receipt_has_id, has_existing_output) = {
           let locked = self.inner.lock().await;
@@ -1246,7 +1240,9 @@ impl SessionManager {
             }
         }) {
           if let Some(spec) = resolve_provider(&acc.provider_id) {
-            let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+            let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
+              continue;
+            };
             picked.push((
               acc.provider_id.clone(),
               acc.uuid.clone(),
@@ -1261,7 +1257,7 @@ impl SessionManager {
       picked
     };
 
-    eprintln!("[smoke] found {} authenticated targets", targets.len());
+    crate::safe_runtime_eprintln!("[smoke] found {} authenticated targets", targets.len());
     for (pid, uuid, alias, tz, proxy, entry_url) in targets {
       let Ok(url) = Url::parse(&entry_url) else { continue };
       #[cfg(not(target_os = "macos"))]
@@ -1280,7 +1276,7 @@ impl SessionManager {
           String::new()
         }
       };
-      eprintln!(
+      crate::safe_runtime_eprintln!(
         "[smoke] testing {:?} '{}' cookie_len={} proxy={:?}",
         pid,
         alias,
@@ -1289,7 +1285,7 @@ impl SessionManager {
       );
       if pid.is_hark() {
         let sess = crate::protocol_hark::check_session(proxy.as_ref(), &cookie_header).await;
-        eprintln!("[smoke] hark check_session => {:?}", sess);
+        crate::safe_runtime_eprintln!("[smoke] hark check_session => {:?}", sess);
         let reply = crate::protocol_hark::send_and_poll_reply(
           proxy.as_ref(),
           &cookie_header,
@@ -1301,7 +1297,7 @@ impl SessionManager {
           None,
         )
         .await;
-        eprintln!("[smoke] hark send_and_poll_reply => {:?}", reply);
+        crate::safe_runtime_eprintln!("[smoke] hark send_and_poll_reply => {:?}", reply);
       } else if pid.is_cue() {
         let cookie_all = {
           #[cfg(target_os = "macos")]
@@ -1329,7 +1325,7 @@ impl SessionManager {
           }
         };
         let sess = crate::protocol_cue::check_session(proxy.as_ref(), &cookie_all).await;
-        eprintln!("[smoke] cue check_session => {:?}", sess);
+        crate::safe_runtime_eprintln!("[smoke] cue check_session => {:?}", sess);
         let reply = crate::protocol_cue::send_and_stream_reply(
           proxy.as_ref(),
           &cookie_all,
@@ -1339,7 +1335,7 @@ impl SessionManager {
           None,
         )
         .await;
-        eprintln!("[smoke] cue send_and_stream_reply => {:?}", reply);
+        crate::safe_runtime_eprintln!("[smoke] cue send_and_stream_reply => {:?}", reply);
       } else if pid.is_xiaodou() {
         let key_xd = AccountKey {
           provider_id: pid.clone(),
@@ -1350,7 +1346,7 @@ impl SessionManager {
           .await
           .unwrap_or(cookie_header);
         let st = crate::protocol_xiaodou::fetch_account_status(proxy.as_ref(), &cookie_all).await;
-        eprintln!("[smoke] xiaodou status => {:?}", st);
+        crate::safe_runtime_eprintln!("[smoke] xiaodou status => {:?}", st);
         let reply = crate::protocol_xiaodou::send_and_stream_reply(
           proxy.as_ref(),
           &cookie_all,
@@ -1360,14 +1356,14 @@ impl SessionManager {
           None,
         )
         .await;
-        eprintln!("[smoke] xiaodou send_and_stream_reply => {:?}", reply);
+        crate::safe_runtime_eprintln!("[smoke] xiaodou send_and_stream_reply => {:?}", reply);
       } else if pid.is_dot() {
         let dot_pdir = {
           let locked = self.inner.lock().await;
           locked.app_data_dir.join("profiles").join(&uuid)
         };
         let sess = crate::protocol_dot::resolve_session_info(&dot_pdir, proxy.as_ref(), &cookie_header).await;
-        eprintln!("[smoke] dot resolve_session_info => {:?}", sess);
+        crate::safe_runtime_eprintln!("[smoke] dot resolve_session_info => {:?}", sess);
         let reply = crate::protocol_dot::send_and_stream_reply_with_profile(
           &dot_pdir,
           proxy.as_ref(),
@@ -1377,10 +1373,10 @@ impl SessionManager {
           None,
         )
         .await;
-        eprintln!("[smoke] dot send_and_stream_reply => {:?}", reply);
+        crate::safe_runtime_eprintln!("[smoke] dot send_and_stream_reply => {:?}", reply);
       } else {
         let auth = crate::protocol_muse::auth_check(proxy.as_ref(), &cookie_header).await;
-        eprintln!("[smoke] muse auth_check => {:?}", auth);
+        crate::safe_runtime_eprintln!("[smoke] muse auth_check => {:?}", auth);
         let reply = crate::protocol_muse::send_and_stream_reply(
           proxy.as_ref(),
           &cookie_header,
@@ -1389,10 +1385,10 @@ impl SessionManager {
           None,
         )
         .await;
-        eprintln!("[smoke] muse send_and_stream_reply => {:?}", reply);
+        crate::safe_runtime_eprintln!("[smoke] muse send_and_stream_reply => {:?}", reply);
       }
     }
-    eprintln!("[smoke] done, exiting");
+    crate::safe_runtime_eprintln!("[smoke] done, exiting");
     app.exit(0);
   }
 
@@ -2747,24 +2743,27 @@ impl SessionManager {
               })
               .unwrap_or_default();
             let base_key = base_account_key(member_key);
-            let proxy_url = {
+            let proxy_result = {
               let locked = self.inner.lock().await;
-              Self::find_group_member_account_locked(&locked, member_key)
-                .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+              Self::resolve_account_proxy_for_key(&locked.store, &base_key)
             };
-            let cookie_header = self
-              .read_protocol_cookie_header_for_key(app, &base_key)
-              .await
-              .unwrap_or_default();
-            let (clean_text, cached_media) = self
-              .process_reply_text_and_media(
-                final_text,
-                collected_media,
-                &base_key.provider_id,
-                proxy_url.as_ref(),
-                &cookie_header,
-              )
-              .await;
+            let (clean_text, cached_media) = match proxy_result {
+              Ok(proxy_url) => {
+                let cookie_header = self
+                  .read_protocol_cookie_header_for_key(app, &base_key)
+                  .await
+                  .unwrap_or_default();
+                self.process_reply_text_and_media(
+                  final_text, collected_media, &base_key.provider_id,
+                  proxy_url.as_ref(), &cookie_header,
+                ).await
+              }
+              Err(_) => {
+                let mut locked = self.inner.lock().await;
+                locked.notice = Some("帳號代理無法使用，已停止附件下載".to_string());
+                (final_text, Vec::new())
+              }
+            };
             if !cached_media.is_empty() {
               self
                 .update_group_message_media(app, group_id, msg_id, cached_media)
@@ -3765,24 +3764,27 @@ impl SessionManager {
             })
             .unwrap_or_default();
           let base_key = base_account_key(member_key);
-          let proxy_url = {
+          let proxy_result = {
             let locked = self.inner.lock().await;
-            Self::find_group_member_account_locked(&locked, member_key)
-              .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+            Self::resolve_account_proxy_for_key(&locked.store, &base_key)
           };
-          let cookie_header = self
-            .read_protocol_cookie_header_for_key(app, &base_key)
-            .await
-            .unwrap_or_default();
-          let (clean_text, cached_media) = self
-            .process_reply_text_and_media(
-              final_text,
-              collected_media,
-              &base_key.provider_id,
-              proxy_url.as_ref(),
-              &cookie_header,
-            )
-            .await;
+          let (clean_text, cached_media) = match proxy_result {
+            Ok(proxy_url) => {
+              let cookie_header = self
+                .read_protocol_cookie_header_for_key(app, &base_key)
+                .await
+                .unwrap_or_default();
+              self.process_reply_text_and_media(
+                final_text, collected_media, &base_key.provider_id,
+                proxy_url.as_ref(), &cookie_header,
+              ).await
+            }
+            Err(_) => {
+              let mut locked = self.inner.lock().await;
+              locked.notice = Some("帳號代理無法使用，已停止附件下載".to_string());
+              (final_text, Vec::new())
+            }
+          };
           if !cached_media.is_empty() {
             self
               .update_group_message_media(app, group_id, msg_id, cached_media)

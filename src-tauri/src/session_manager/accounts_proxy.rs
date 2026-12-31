@@ -250,7 +250,6 @@ impl SessionManager {
       && proxy_skip_system_proxy.unwrap_or(false);
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
     let group_name = raw_group_name.and_then(crate::storage::normalize_account_group_name);
-    let mut proxy_raw = proxy_url.clone().unwrap_or_default();
 
     let cookie_raw_opt = raw_cookies
       .map(|s| s.trim())
@@ -346,11 +345,6 @@ impl SessionManager {
         video_completed_timestamps_ms: Vec::new(),
         video_observed_daily_cap: None,
       };
-      if new_record.proxy_pool_id.is_some() {
-        if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
-          proxy_raw = eff.to_string();
-        }
-      }
       locked.store.accounts.push(new_record);
       if let Err(err) = locked.persist_metadata() {
         locked.store.accounts.pop();
@@ -365,33 +359,22 @@ impl SessionManager {
     let needs_singbox_sync = effective_via_relay || clean_pool_id.is_some();
     if needs_singbox_sync {
       let _ = self.sync_singbox_runtime(app).await;
-      if clean_pool_id.is_some() {
-        let locked = self.inner.lock().await;
-        if let Some(acc) = locked
-          .store
-          .accounts
-          .iter()
-          .find(|a| a.provider_id == created_key.provider_id && a.uuid == created_key.uuid)
-        {
-          if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, acc) {
-            proxy_raw = eff.to_string();
-          }
-        }
-      }
     }
 
     if let (Some(specs), Some(url)) = (parsed_cookie_specs.as_ref(), url_opt.as_ref()) {
-      let write_res = self
-        .write_imported_cookies_to_store(
-          app,
-          &created_key,
-          url,
-          &proxy_raw,
-          &profile_dir,
-          specs,
-          &cookie_hosts,
-        )
-        .await;
+      let proxy_result = {
+        let locked = self.inner.lock().await;
+        locked.store.accounts.iter()
+          .find(|a| a.provider_id == created_key.provider_id && a.uuid == created_key.uuid)
+          .ok_or_else(|| "找不到新帳號，已停止登入憑據匯入".to_string())
+          .and_then(|account| Self::resolve_account_webview_proxy_raw(&locked.store, account))
+      };
+      let write_res = match proxy_result {
+        Ok(proxy_raw) => self.write_imported_cookies_to_store(
+          app, &created_key, url, &proxy_raw, &profile_dir, specs, &cookie_hosts,
+        ).await,
+        Err(_) => Err("帳號代理無法使用，已停止登入憑據匯入".to_string()),
+      };
       let win_cold_summary = match write_res {
         Ok(summary) => summary,
         Err(err) => {
@@ -781,6 +764,11 @@ impl SessionManager {
     proxy_pool_node_id: Option<&str>,
   ) -> Result<platform::IpPurityReport, String> {
     if let Some(ip) = raw_ip.map(str::trim).filter(|s| !s.is_empty()) {
+      if account_uuid.is_some_and(|s| !s.trim().is_empty())
+        || proxy_pool_id.is_some_and(|s| !s.trim().is_empty())
+      {
+        return Err("請使用指定帳號或代理池的出口偵測，不得混用直接 IP 查詢".to_string());
+      }
       return platform::probe_ip_purity(ip)
         .await
         .ok_or_else(|| format!("未能获取到 {ip} 的纯净度情报，请稍后重试"));
@@ -847,6 +835,12 @@ impl SessionManager {
     let ip = res
       .exit_ip
       .ok_or_else(|| "节点已连通，但暂未获取到出口 IP".to_string())?;
+    if pool_id.is_some() || via_relay.unwrap_or(false) {
+      // The completed test already performed enrichment via its selected
+      // pool or relay. Its temporary route may now be gone. Never retry using
+      // the raw landing proxy (or None for a pool) in that case.
+      return Err("代理純淨度查詢未完成，已阻止繞過指定代理重試".to_string());
+    }
     let proxy_opt = if !resolved_proxy.trim().is_empty() {
       Some(resolved_proxy.as_str())
     } else {
@@ -1179,7 +1173,10 @@ impl SessionManager {
       .as_ref()
       .and_then(crate::proxy_bridge::detect_system_proxy_for_upstream);
 
-    if proxy_via_relay.unwrap_or(false) && !resolved.trim().is_empty() {
+    if proxy_via_relay.unwrap_or(false) {
+      if resolved.trim().is_empty() {
+        return Err("未設定落地代理，已阻止繞過中繼直接連線".to_string());
+      }
       let (bypass_tun, enable_ipv6, global_relay_spec) = {
         let locked = self.inner.lock().await;
         (
@@ -1264,9 +1261,7 @@ impl SessionManager {
         .await;
         return Ok(result);
       }
-      if !is_socks5_single || sys_pre_proxy.is_none() {
-        return Err("请填写账号前置线路代理或在「代理池」中启用全局前置线路代理（SOCKS5 模式未配置前置时可关闭此项以默认走系统代理）".to_string());
-      }
+      return Err("中繼鏈式代理未就緒，已阻止繞過中繼直接連線；請設定中繼代理或明確切換代理模式".to_string());
     }
 
     let skip_sys = !proxy_via_relay.unwrap_or(false) && proxy_skip_system_proxy.unwrap_or(false);
@@ -1406,6 +1401,43 @@ impl SessionManager {
     Ok(result)
   }
 
+  /// Dedicated persistence path for the alias-only UI command. Keep this
+  /// separate from proxy normalization/reconfiguration so renaming never
+  /// alters any routing, time zone, group, or auth state.
+  pub(super) fn persist_alias_only_locked(
+    locked: &mut InnerState,
+    index: usize,
+    raw_alias: &str,
+  ) -> Result<bool, String> {
+    let alias = raw_alias.trim();
+    if alias.is_empty() {
+      return Err("备注名称不能为空".to_string());
+    }
+    // Match the existing frontend maxlength/JavaScript String.length contract,
+    // including emoji and surrogate pairs.
+    if alias.encode_utf16().count() > 60 {
+      return Err("备注名称最多 60 个字符".to_string());
+    }
+    let current = &locked.store.accounts[index];
+    if current.alias == alias {
+      return Ok(false);
+    }
+    let mut updated = current.clone();
+    if updated.account_email.is_none() {
+      // Preserve older stores' inferred identity before replacing a display
+      // alias that happened to be an email.
+      updated.account_email = crate::storage::normalize_account_email(&updated.alias);
+    }
+    updated.alias = alias.to_string();
+    updated.auto_alias = false;
+    let previous = std::mem::replace(&mut locked.store.accounts[index], updated);
+    if let Err(err) = locked.persist_metadata() {
+      locked.store.accounts[index] = previous;
+      return Err(err);
+    }
+    Ok(true)
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub async fn update_account_settings(
     self: &Arc<Self>,
@@ -1425,7 +1457,15 @@ impl SessionManager {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let alias = raw_alias.trim();
-    if alias.is_empty()
+    let alias_only = raw_proxy_url.is_none()
+      && raw_timezone.is_none()
+      && raw_proxy_pool_id.is_none()
+      && raw_proxy_pool_node_id.is_none()
+      && proxy_via_relay.is_none()
+      && raw_proxy_relay_url.is_none()
+      && proxy_skip_system_proxy.is_none()
+      && raw_group_name.is_none();
+    if !alias_only && alias.is_empty()
       && raw_timezone.is_none()
       && raw_proxy_pool_id.is_none()
       && raw_group_name.is_none()
@@ -1445,30 +1485,52 @@ impl SessionManager {
       .iter()
       .position(|a| a.provider_id == provider_id && a.uuid == uuid)
       .ok_or_else(|| "未找到匹配的账号记录".to_string())?;
-    let mut updated = locked.store.accounts[index].clone();
-    if !alias.is_empty() {
-      if updated.account_email.is_none() {
-        updated.account_email = crate::storage::normalize_account_email(&updated.alias);
+    let (proxy_changed, timezone_changed) = if alias_only {
+      if !Self::persist_alias_only_locked(&mut locked, index, alias)? {
+        return Ok(Self::snapshot_from_locked(&locked));
       }
-      updated.alias = alias.to_string();
-      updated.auto_alias = false;
-    }
+      (false, false)
+    } else {
+      let mut updated = locked.store.accounts[index].clone();
+      if !alias.is_empty() {
+        if updated.account_email.is_none() {
+          updated.account_email = crate::storage::normalize_account_email(&updated.alias);
+        }
+        updated.alias = alias.to_string();
+        updated.auto_alias = false;
+      }
 
-    if let Some(raw_pid) = raw_proxy_pool_id {
-      let clean_pid = raw_pid.trim();
-      if clean_pid.is_empty() {
-        updated.proxy_pool_id = None;
-        updated.proxy_pool_node_id = None;
-        if let Some(proxy) = proxy_update {
-          updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
+      if let Some(raw_pid) = raw_proxy_pool_id {
+        let clean_pid = raw_pid.trim();
+        if clean_pid.is_empty() {
+          updated.proxy_pool_id = None;
+          updated.proxy_pool_node_id = None;
+          if let Some(proxy) = proxy_update {
+            updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
+          }
+        } else {
+          if !locked.store.proxy_pools.iter().any(|p| p.id == clean_pid) {
+            return Err("所选代理池不存在".to_string());
+          }
+          updated.proxy_pool_id = Some(clean_pid.to_string());
+          updated.proxy_url = None;
+          if let Some(raw_nid) = raw_proxy_pool_node_id {
+            let clean_nid = raw_nid.trim();
+            updated.proxy_pool_node_id = if clean_nid.is_empty() {
+              None
+            } else {
+              Some(clean_nid.to_string())
+            };
+          }
         }
-      } else {
-        if !locked.store.proxy_pools.iter().any(|p| p.id == clean_pid) {
-          return Err("所选代理池不存在".to_string());
+      } else if let Some(proxy) = proxy_update {
+        updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
+        if updated.proxy_url.is_some() {
+          updated.proxy_pool_id = None;
+          updated.proxy_pool_node_id = None;
         }
-        updated.proxy_pool_id = Some(clean_pid.to_string());
-        updated.proxy_url = None;
-        if let Some(raw_nid) = raw_proxy_pool_node_id {
+      } else if let Some(raw_nid) = raw_proxy_pool_node_id {
+        if updated.proxy_pool_id.is_some() {
           let clean_nid = raw_nid.trim();
           updated.proxy_pool_node_id = if clean_nid.is_empty() {
             None
@@ -1477,84 +1539,70 @@ impl SessionManager {
           };
         }
       }
-    } else if let Some(proxy) = proxy_update {
-      updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
-      if updated.proxy_url.is_some() {
-        updated.proxy_pool_id = None;
-        updated.proxy_pool_node_id = None;
+
+      if let Some(via) = proxy_via_relay {
+        updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
+      } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
+        updated.proxy_via_relay = false;
       }
-    } else if let Some(raw_nid) = raw_proxy_pool_node_id {
-      if updated.proxy_pool_id.is_some() {
-        let clean_nid = raw_nid.trim();
-        updated.proxy_pool_node_id = if clean_nid.is_empty() {
-          None
-        } else {
-          Some(clean_nid.to_string())
-        };
+
+      if updated.proxy_via_relay {
+        if let Some(raw_relay) = raw_proxy_relay_url {
+          let trimmed = raw_relay.trim();
+          updated.proxy_relay_url = if trimmed.is_empty() {
+            None
+          } else {
+            Some(crate::singbox_sidecar::normalize_manual_relay_input(trimmed)?)
+          };
+        }
+      } else {
+        updated.proxy_relay_url = None;
       }
-    }
 
-    if let Some(via) = proxy_via_relay {
-      updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
-    } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
-      updated.proxy_via_relay = false;
-    }
-
-    if updated.proxy_via_relay {
-      if let Some(raw_relay) = raw_proxy_relay_url {
-        let trimmed = raw_relay.trim();
-        updated.proxy_relay_url = if trimmed.is_empty() {
-          None
-        } else {
-          Some(crate::singbox_sidecar::normalize_manual_relay_input(trimmed)?)
-        };
+      if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() || updated.proxy_via_relay {
+        updated.proxy_skip_system_proxy = false;
+      } else if let Some(skip) = proxy_skip_system_proxy {
+        updated.proxy_skip_system_proxy = skip;
       }
-    } else {
-      updated.proxy_relay_url = None;
-    }
 
-    if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() || updated.proxy_via_relay {
-      updated.proxy_skip_system_proxy = false;
-    } else if let Some(skip) = proxy_skip_system_proxy {
-      updated.proxy_skip_system_proxy = skip;
-    }
-
-    if let Some(tz) = timezone_update {
-      updated.timezone = tz;
-    }
-    if let Some(raw_group) = raw_group_name {
-      updated.group_name = crate::storage::normalize_account_group_name(raw_group);
-    }
-    let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
-      || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
-      || updated.proxy_relay_url != locked.store.accounts[index].proxy_relay_url
-      || updated.proxy_skip_system_proxy != locked.store.accounts[index].proxy_skip_system_proxy
-      || updated.proxy_pool_id != locked.store.accounts[index].proxy_pool_id
-      || updated.proxy_pool_node_id != locked.store.accounts[index].proxy_pool_node_id;
-    let timezone_changed = updated.timezone != locked.store.accounts[index].timezone;
-    if (proxy_changed || timezone_changed) && !locked.conflicts.is_empty() {
-      return Err("请先处理 UUID 归属冲突后再修改代理或时区".to_string());
-    }
-    if proxy_changed && updated.video_quota_cooldown_kind.as_deref() == Some("region") {
-      updated.video_quota_cooldown_until_ms = None;
-      updated.video_quota_cooldown_kind = None;
-      updated.video_quota_cooldown_reason = None;
-      updated.video_quota_streak = 0;
-    }
-    if updated == locked.store.accounts[index] {
-      return Ok(Self::snapshot_from_locked(&locked));
-    }
-    let previous = std::mem::replace(&mut locked.store.accounts[index], updated);
-    if let Err(err) = locked.persist_metadata() {
-      locked.store.accounts[index] = previous;
-      return Err(err);
-    }
-    if locked.store.accounts[index].proxy_pool_id.is_some() {
-      crate::proxy_bridge::set_account_pool_skip_system_proxy(
-        &locked.store.accounts[index].uuid,
-        locked.store.accounts[index].proxy_skip_system_proxy,
-      );
-    }
+      if let Some(tz) = timezone_update {
+        updated.timezone = tz;
+      }
+      if let Some(raw_group) = raw_group_name {
+        updated.group_name = crate::storage::normalize_account_group_name(raw_group);
+      }
+      let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
+        || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
+        || updated.proxy_relay_url != locked.store.accounts[index].proxy_relay_url
+        || updated.proxy_skip_system_proxy != locked.store.accounts[index].proxy_skip_system_proxy
+        || updated.proxy_pool_id != locked.store.accounts[index].proxy_pool_id
+        || updated.proxy_pool_node_id != locked.store.accounts[index].proxy_pool_node_id;
+      let timezone_changed = updated.timezone != locked.store.accounts[index].timezone;
+      if (proxy_changed || timezone_changed) && !locked.conflicts.is_empty() {
+        return Err("请先处理 UUID 归属冲突后再修改代理或时区".to_string());
+      }
+      if proxy_changed && updated.video_quota_cooldown_kind.as_deref() == Some("region") {
+        updated.video_quota_cooldown_until_ms = None;
+        updated.video_quota_cooldown_kind = None;
+        updated.video_quota_cooldown_reason = None;
+        updated.video_quota_streak = 0;
+      }
+      if updated == locked.store.accounts[index] {
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+      let previous = std::mem::replace(&mut locked.store.accounts[index], updated);
+      if let Err(err) = locked.persist_metadata() {
+        locked.store.accounts[index] = previous;
+        return Err(err);
+      }
+      if locked.store.accounts[index].proxy_pool_id.is_some() {
+        crate::proxy_bridge::set_account_pool_skip_system_proxy(
+          &locked.store.accounts[index].uuid,
+          locked.store.accounts[index].proxy_skip_system_proxy,
+        );
+      }
+      (proxy_changed, timezone_changed)
+    };
 
     #[cfg(desktop)]
     if proxy_changed || timezone_changed {
@@ -2940,9 +2988,7 @@ impl SessionManager {
           .iter()
           .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
           .ok_or_else(|| "未找到可用的账号".to_string())?;
-        Self::resolve_account_effective_proxy(&locked.store, account)
-          .ok()
-          .flatten()
+        Self::resolve_account_effective_proxy(&locked.store, account)?
       };
       (p_dir, existing_wv, proxy_opt)
     };
@@ -2993,9 +3039,7 @@ impl SessionManager {
       .on_navigation(|url| url.as_str() == "about:blank")
       .focused(false);
       if let Some(ref upstream) = proxy {
-        if let Ok(local_http) = crate::proxy_bridge::resolve_local_http_proxy(upstream) {
-          builder = builder.proxy_url(local_http);
-        }
+        builder = builder.proxy_url(crate::proxy_bridge::resolve_local_http_proxy(upstream)?);
       }
       window
         .add_child(builder, position, size)
@@ -3129,7 +3173,7 @@ impl SessionManager {
     let parsed = match crate::storage::credential_protection::read_json::<DeferredWindowsCookieImport>(&path) {
       Ok(parsed) => parsed?,
       Err(error) => {
-        eprintln!("[sync] 無法讀取延遲 Cookie 快取：{error}");
+        crate::safe_runtime_eprintln!("[sync] 無法讀取延遲 Cookie 快取：{error}");
         return None;
       }
     };
@@ -3215,7 +3259,7 @@ impl SessionManager {
         }
       }
       Err(err) => {
-        eprintln!(
+        crate::safe_runtime_eprintln!(
           "[sync-deferred-cookie] flush failed {:?} {}: {}",
           key.provider_id, key.uuid, err
         );
@@ -3296,9 +3340,7 @@ impl SessionManager {
             let mut b = build();
             #[cfg(target_os = "linux")]
             if let Some(ref upstream) = proxy {
-              if let Ok(local_http) = crate::proxy_bridge::resolve_local_http_proxy(upstream) {
-                b = b.proxy_url(local_http);
-              }
+              b = b.proxy_url(crate::proxy_bridge::resolve_local_http_proxy(upstream)?);
             }
             #[cfg(not(target_os = "linux"))]
             let _ = &proxy;
@@ -3455,12 +3497,7 @@ impl SessionManager {
         .host_str()
         .ok_or_else(|| "服务入口域名无效".to_string())?
         .to_string();
-      let effective_proxy_raw = Self::resolve_account_effective_proxy(&locked.store, account)
-        .ok()
-        .flatten()
-        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
-        .map(|u| u.to_string())
-        .unwrap_or_default();
+      let effective_proxy_raw = Self::resolve_account_webview_proxy_raw(&locked.store, account)?;
       (
         spec,
         url,
@@ -3519,12 +3556,7 @@ impl SessionManager {
       let spec = resolve_provider(&key.provider_id)
         .ok_or_else(|| "未找到对应的服务配置".to_string())?;
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "服务入口地址无效".to_string())?;
-      let effective_proxy_raw = Self::resolve_account_effective_proxy(&locked.store, account)
-        .ok()
-        .flatten()
-        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
-        .map(|u| u.to_string())
-        .unwrap_or_default();
+      let effective_proxy_raw = Self::resolve_account_webview_proxy_raw(&locked.store, account)?;
       (
         url,
         effective_proxy_raw,
@@ -3593,12 +3625,7 @@ impl SessionManager {
         .host_str()
         .ok_or_else(|| "服务入口域名无效".to_string())?
         .to_string();
-      let effective_proxy_raw = Self::resolve_account_effective_proxy(&locked.store, account)
-        .ok()
-        .flatten()
-        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)))
-        .map(|u| u.to_string())
-        .unwrap_or_default();
+      let effective_proxy_raw = Self::resolve_account_webview_proxy_raw(&locked.store, account)?;
       (
         spec,
         url,
