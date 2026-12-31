@@ -1463,20 +1463,36 @@ async fn upload_hark_attachments(
   Ok(out)
 }
 
-async fn poll_hark_reply(
-  client: &mut reqwest::Client,
-  proxy_url: Option<&url::Url>,
-  cookie_header: &str,
-  cid: &str,
-  manager_id: &str,
-  before_ids: &HashSet<String>,
-  mut messages: HashMap<String, HarkMsgState>,
-  ignored_request_ids: &HashSet<String>,
+struct HarkPollContext<'a> {
+  proxy_url: Option<&'a url::Url>,
+  cookie_header: &'a str,
+  cid: &'a str,
+  manager_id: &'a str,
+  before_ids: &'a HashSet<String>,
+  ignored_request_ids: &'a HashSet<String>,
   pre_texts: Option<HashMap<String, String>>,
-  expected_response_id: Option<&str>,
+  expected_response_id: Option<&'a str>,
   pre_poll_ok: bool,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+}
+
+async fn poll_hark_reply(
+  client: &mut reqwest::Client,
+  mut messages: HashMap<String, HarkMsgState>,
+  context: HarkPollContext<'_>,
 ) -> ProtocolOutcome<ProtocolReply> {
+  let HarkPollContext {
+    proxy_url,
+    cookie_header,
+    cid,
+    manager_id,
+    before_ids,
+    ignored_request_ids,
+    pre_texts,
+    expected_response_id,
+    pre_poll_ok,
+    progress_tx,
+  } = context;
   let mut last_emitted = String::new();
   let mut saw_change = pre_texts.is_none();
   let started_at = Instant::now();
@@ -1518,16 +1534,18 @@ async fn poll_hark_reply(
       &progress_tx,
       &mut idle_deadline,
       hard_deadline,
-      guard,
-      expected_response_id,
-      pre_poll_ok,
+      HarkPollSelection {
+        resume_guard: guard,
+        expected_response_id,
+        pre_poll_ok,
+      },
     ) {
       match outcome {
         HarkPollDecision::NeedsApproval(partial_text, approval) => {
           return ProtocolOutcome::NeedsApproval {
             partial_text,
             thread_url: Some(format!("https://app.hark.com/chat/{cid}")),
-            approval,
+            approval: *approval,
           };
         }
         HarkPollDecision::Error(msg) => return ProtocolOutcome::FallbackWebView(msg),
@@ -1566,6 +1584,9 @@ async fn poll_hark_reply(
   ProtocolOutcome::FallbackWebView("Hark 协议拉取回复超时，切换 WebView 兜底".to_string())
 }
 
+// Preserve the existing public protocol API used by three direct-chat paths;
+// private polling inputs are grouped below without changing caller semantics.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_poll_reply(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
@@ -1789,17 +1810,19 @@ pub async fn send_and_poll_reply(
 
   poll_hark_reply(
     &mut client,
-    proxy_url,
-    cookie_header,
-    &cid,
-    &manager_id,
-    &before_ids,
     messages,
-    &ignored_ids,
-    None,
-    Some(response_message_id.as_str()),
-    pre_poll_ok,
-    progress_tx,
+    HarkPollContext {
+      proxy_url,
+      cookie_header,
+      cid: &cid,
+      manager_id: &manager_id,
+      before_ids: &before_ids,
+      ignored_request_ids: &ignored_ids,
+      pre_texts: None,
+      expected_response_id: Some(response_message_id.as_str()),
+      pre_poll_ok,
+      progress_tx,
+    },
   )
   .await
 }
@@ -2036,23 +2059,25 @@ pub async fn resolve_approval_and_resume_with_ignored(
 
   poll_hark_reply(
     &mut client,
-    proxy_url,
-    cookie_header,
-    cid,
-    &manager_id,
-    &before_ids,
     messages,
-    &ignored_ids,
-    Some(pre_texts),
-    None,
-    true,
-    progress_tx,
+    HarkPollContext {
+      proxy_url,
+      cookie_header,
+      cid,
+      manager_id: &manager_id,
+      before_ids: &before_ids,
+      ignored_request_ids: &ignored_ids,
+      pre_texts: Some(pre_texts),
+      expected_response_id: None,
+      pre_poll_ok: true,
+      progress_tx,
+    },
   )
   .await
 }
 
 enum HarkPollDecision {
-  NeedsApproval(String, DirectApprovalRequest),
+  NeedsApproval(String, Box<DirectApprovalRequest>),
   Error(String),
   Complete(String, Vec<Value>),
 }
@@ -2073,10 +2098,18 @@ fn evaluate_hark_poll_state(
     progress_tx,
     idle_deadline,
     hard_deadline,
-    None,
-    None,
-    true,
+    HarkPollSelection {
+      resume_guard: None,
+      expected_response_id: None,
+      pre_poll_ok: true,
+    },
   )
+}
+
+struct HarkPollSelection<'a> {
+  resume_guard: Option<(&'a HashMap<String, String>, &'a mut bool, bool)>,
+  expected_response_id: Option<&'a str>,
+  pre_poll_ok: bool,
 }
 
 fn evaluate_hark_poll_state_inner(
@@ -2086,10 +2119,13 @@ fn evaluate_hark_poll_state_inner(
   progress_tx: &Option<tokio::sync::mpsc::UnboundedSender<String>>,
   idle_deadline: &mut Instant,
   hard_deadline: Instant,
-  resume_guard: Option<(&HashMap<String, String>, &mut bool, bool)>,
-  expected_response_id: Option<&str>,
-  pre_poll_ok: bool,
+  selection: HarkPollSelection<'_>,
 ) -> Option<HarkPollDecision> {
+  let HarkPollSelection {
+    resume_guard,
+    expected_response_id,
+    pre_poll_ok,
+  } = selection;
   let exp_order = if !pre_poll_ok {
     expected_response_id
       .and_then(|exp| messages.get(exp))
@@ -2140,7 +2176,7 @@ fn evaluate_hark_poll_state_inner(
     let mut parts: Vec<&str> = Vec::new();
     for m in &new_assistant {
       let t = m.content.trim();
-      if !t.is_empty() && !parts.iter().any(|existing| *existing == t) {
+      if !t.is_empty() && !parts.contains(&t) {
         parts.push(t);
       }
     }
@@ -2183,7 +2219,10 @@ fn evaluate_hark_poll_state_inner(
       } else {
         best_payload.map(|b| b.content.clone()).unwrap_or_default()
       };
-      return Some(HarkPollDecision::NeedsApproval(partial, req.clone()));
+      return Some(HarkPollDecision::NeedsApproval(
+        partial,
+        Box::new(req.clone()),
+      ));
     }
     let low = m.job_status.to_ascii_lowercase();
     if matches!(
@@ -2749,6 +2788,56 @@ mod tests {
     assert!(matches!(res, Some(HarkPollDecision::Error(ref msg)) if msg.contains("网页端")));
   }
 
+  #[test]
+  fn hark_poll_preserves_structured_approval_payload() {
+    let request = DirectApprovalRequest {
+      provider: "hark".into(),
+      approval_id: "synthetic-approval".into(),
+      conversation_id: Some("synthetic-conversation".into()),
+      dispatch_id: Some("synthetic-dispatch".into()),
+      display_hint: Some("Synthetic approval".into()),
+      message_revision: Some(1),
+      allow_always_scope: None,
+      input_mode: None,
+      input_placeholder: None,
+      summary: "Synthetic test request".into(),
+      options: vec![DirectApprovalOption {
+        label: "Reject".into(),
+        decision: "reject".into(),
+        destructive: false,
+      }],
+    };
+    let messages = HashMap::from([(
+      "synthetic-message".to_string(),
+      HarkMsgState {
+        id: "synthetic-message".into(),
+        role: "assistant".into(),
+        content: "synthetic partial reply".into(),
+        pending_approval: Some(request.clone()),
+        first_seen_order: 1,
+        ..Default::default()
+      },
+    )]);
+    let mut last_emitted = String::new();
+    let hard_deadline = Instant::now() + Duration::from_secs(60);
+    let mut idle_deadline = hard_deadline;
+    let result = evaluate_hark_poll_state(
+      &messages,
+      &HashSet::new(),
+      &mut last_emitted,
+      &None,
+      &mut idle_deadline,
+      hard_deadline,
+    );
+    match result {
+      Some(HarkPollDecision::NeedsApproval(partial, actual)) => {
+        assert_eq!(partial, "synthetic partial reply");
+        assert_eq!(*actual, request);
+      }
+      _ => panic!("structured approval must be returned unchanged"),
+    }
+  }
+
   #[cfg(any(desktop, test))]
   #[test]
   fn hark_desktop_oauth_pkce_and_cookie_serialization() {
@@ -2938,9 +3027,11 @@ mod tests {
       &None,
       &mut idle,
       hard,
-      None,
-      Some("resp-new-1"),
-      false,
+      HarkPollSelection {
+        resume_guard: None,
+        expected_response_id: Some("resp-new-1"),
+        pre_poll_ok: false,
+      },
     );
     assert!(res_ignore_old.is_none());
 
@@ -2966,9 +3057,11 @@ mod tests {
       &None,
       &mut idle,
       hard,
-      None,
-      Some("resp-new-1"),
-      false,
+      HarkPollSelection {
+        resume_guard: None,
+        expected_response_id: Some("resp-new-1"),
+        pre_poll_ok: false,
+      },
     );
     assert!(
       matches!(res_match_exp, Some(HarkPollDecision::Complete(ref t, _)) if t == "本轮准确回复")
@@ -2996,9 +3089,11 @@ mod tests {
       &None,
       &mut idle,
       hard,
-      None,
-      Some("resp-new-1"),
-      false,
+      HarkPollSelection {
+        resume_guard: None,
+        expected_response_id: Some("resp-new-1"),
+        pre_poll_ok: false,
+      },
     );
     assert!(
       matches!(res_multi, Some(HarkPollDecision::Complete(ref t, _)) if t == "本轮准确回复\n\n第二段工具结论")

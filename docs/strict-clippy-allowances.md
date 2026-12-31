@@ -1,6 +1,6 @@
 # Clippy localized allowances review
 
-CI verified the integrated C4 source on Windows Server 2025 in [run #21](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52992612507), 2026-12-31 (Taiwan time). Strict Clippy is still RED only for the six unchanged Hark locations below. No global allow, gate flag or lint level changed. 18 conditional dead-code allowances (B) and 38 net item-local Clippy allowances (C3 plus C4), total 56. C4 replaces two originally proposed allows with typed private context refactors. Six test/mobile-only items were actually cfg-gated; 21 complex sites refactored with aliases and 14 private argument sites grouped (nine C2, three C2b, two C4). Hark is unchanged; an arithmetic suggestion is pending explicit approval because it changes behavior for extreme u64 Retry-After values.
+CI verified the integrated C4 source on Windows Server 2025 in [run #21](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52992612507), 2026-12-31 (Taiwan time); the docs-only [run #22](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52994875359) confirmed six residual Hark sites. Alan approved the Hark overflow behavior fix on 2027-01-01. The two subsequent Hark batches are documented below; refer to [draft PR #4](https://github.com/alan0830/multi-agent-account-manager/pull/4) for their actual CI outcomes. No global allow, gate flag or lint level changed. Total newly added localized allowances: 57 (18 conditional dead-code and 39 item-local Clippy). Six test/mobile-only items were cfg-gated; 21 complex sites refactored with aliases and 16 private argument sites grouped (nine C2, three C2b, two C4, two Hark).
 
 ## B — dead-code allowances
 
@@ -69,7 +69,15 @@ CI verified the integrated C4 source on Windows Server 2025 in [run #21](https:/
 | `src-tauri/src/singbox_sidecar.rs` | `pub async fn test_chained_proxies_temp_with_diag(` | `#[allow(clippy::too_many_arguments)]` | Preserve existing cross-platform probe API and explicit bypass/IPv6/target/progress inputs; private routines now group network options. |
 
 
-Hark source is unchanged: 3 `too_many_arguments` (lines 1466, 1569, 2082), 1 `large_enum_variant` (2054), 1 `manual_contains` (2143), and 1 `manual_div_ceil` (2381). The latter calculates a rounded-up minute hint as `(s + 59) / 60`; `s` is a parsed u64 HTTP Retry-After header. `s.div_ceil(60)` would preserve ordinary values but avoid overflow/panic/wrap for extreme inputs. Stop here for Alan's explicit approval of that behavior change; do not waive or weaken the gate. Other Hark lint repairs must be separately reviewed.
+## Hark — final scoped allowance and safety repair
+
+| Location | Item | Attribute | Exact source reason |
+|---|---|---|---|
+| `src-tauri/src/protocol_hark.rs` | `pub async fn send_and_poll_reply(` | `#[allow(clippy::too_many_arguments)]` | Preserve the existing public protocol API used by three direct-chat paths; private polling inputs are grouped below without changing caller semantics. |
+
+After Alan's explicit approval, the Hark arithmetic fix uses `s.div_ceil(60)` in the actual HTTP 429 retry hint for remote `Retry-After` parsed as u64. The synthetic `hark_retry_after_hint_rounds_up_without_overflow` checks absent header, 0/1/59 seconds, exact and rounded minutes, the overflow boundary and `u64::MAX`. Ordinary hints remain identical; overflow/panic/wrap is eliminated. [Safety commit 5639860](https://github.com/alan0830/multi-agent-account-manager/commit/5639860f7a381ac5f086a900e23947cbddb27452), [CI #23](https://github.com/alan0830/multi-agent-account-manager/actions/runs/53008887273). Windows validation now also runs the existing and new `protocol_hark::tests` module; all original 18 filters are retained.
+
+The remaining five sites: group two private polling parameter groups in `HarkPollContext` and `HarkPollSelection` with unchanged field values; keep the public entry signature with the single reasoned allowance above; box only the private large approval variant and move the unchanged request back out into `ProtocolOutcome`, covered by `hark_poll_preserves_structured_approval_payload`; use slice `contains` for identical string deduplication. No public protocol API, timeout, filtering or retry behavior changed in this batch. No other Hark allowance added. The final strict gate result is recorded on PR #4 after CI, not inferred from the patch.
 
 ## CI evidence through C4
 
