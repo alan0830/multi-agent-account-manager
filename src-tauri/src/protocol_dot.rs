@@ -4608,6 +4608,8 @@ pub async fn send_and_stream_reply_with_meta(
   .await
 }
 
+// Studio is extension-facing; standalone Community has no public caller for this wrapper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub async fn send_and_stream_reply_for_studio(
   profile_dir: &Path,
   proxy_url: Option<&Url>,

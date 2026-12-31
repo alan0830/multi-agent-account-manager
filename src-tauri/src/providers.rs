@@ -27,6 +27,8 @@ impl ProviderId {
     Self("dot".to_string())
   }
 
+  // The backend compatibility test constructs this provider; keep it available to optional integrations.
+  #[cfg(any(test, has_local_extensions))]
   pub fn gemini() -> Self {
     Self("gemini".to_string())
   }
@@ -95,10 +97,14 @@ impl ProviderId {
     self.0.starts_with("plugin.") && self.0.len() > "plugin.".len()
   }
 
+  // Retain the plugin identifier accessor for extension compatibility; no public default caller.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub fn plugin_id(&self) -> Option<&str> {
     self.0.strip_prefix("plugin.")
   }
 
+  // The backend compatibility test exercises the plugin constructor; preserve extension compatibility.
+  #[cfg(any(test, has_local_extensions))]
   pub fn from_plugin_id(plugin_id: &str) -> Option<Self> {
     let clean = plugin_id.trim().to_ascii_lowercase();
     if is_valid_plugin_id(&clean) {

@@ -140,6 +140,8 @@ impl SessionManager {
   }
 
   #[allow(clippy::too_many_arguments)]
+  // No public default caller; preserve existing relay-account construction for extension/upstream compatibility.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub(crate) async fn add_account_inner_with_relay(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -3638,6 +3640,8 @@ impl SessionManager {
     }
   }
 
+  // No public default caller; retain the existing integration API without changing cookie storage.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub async fn persist_account_cookies_quiet(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -4699,6 +4703,8 @@ impl SessionManager {
     Ok(Self::snapshot_from_locked(&locked))
   }
 
+  // The public runtime uses the reason-aware variant; retain this extension-facing wrapper.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub async fn mark_muse_video_quota_cooldown(&self, app: &AppHandle, uuid: &str) -> u64 {
     self
       .mark_muse_video_quota_cooldown_with_reason(app, uuid, None)
@@ -5015,7 +5021,11 @@ pub(crate) struct MuseVideoQuotaEval {
   pub cooling: bool,
   pub cooldown_kind: Option<&'static str>,
   pub count_24h: usize,
+  // Public callers use the computed availability; retain this detail for optional quota integration.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub observed_cap: Option<u16>,
+  // Public callers use the computed availability; retain this detail for optional quota integration.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub remaining_est: Option<usize>,
   pub cap_exhausted: bool,
   pub plan_depleted: bool,

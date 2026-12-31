@@ -1089,6 +1089,8 @@ impl ImChannelRuntime {
     }
   }
 
+  // No public caller; preserve the channel integration surface for extension/upstream compatibility.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub async fn push_to_bound_group_channels(
     &self,
     configs: &[ImChannelConfig],

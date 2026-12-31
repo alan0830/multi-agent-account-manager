@@ -37,6 +37,8 @@ pub struct BackendQuotaStatus {
   pub remaining_percent: Option<u8>,
 }
 
+// The optional extension backend consumes all four context fields; public built-ins do not.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct BackendAuthContext<'a> {
   pub app_data_dir: &'a Path,
   pub account_uuid: &'a str,

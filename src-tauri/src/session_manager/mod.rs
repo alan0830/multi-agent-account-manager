@@ -5250,6 +5250,8 @@ impl SessionManager {
     }
   }
 
+  // Public default has no caller; preserve the account-record accessor for extension/upstream compatibility.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub async fn get_account_record(
     &self,
     provider_id: &ProviderId,

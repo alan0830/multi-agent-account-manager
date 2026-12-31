@@ -1822,6 +1822,8 @@ fn is_non_physical_iface(name: &str) -> bool {
 }
 
 #[cfg(any(desktop, test))]
+// Used by the Windows bypass parser covered in tests; keep helper available to that parser.
+#[cfg(any(test, has_local_extensions))]
 fn is_virtual_tun_iface(name: &str) -> bool {
   is_tun_vpn_iface(name)
 }
@@ -2131,6 +2133,8 @@ fn process_has_cap_net_raw() -> bool {
 }
 
 #[cfg(any(all(desktop, target_os = "windows"), test))]
+// Windows bypass parser is used by regression tests; retain it for optional extensions.
+#[cfg(any(test, has_local_extensions))]
 pub fn parse_windows_bypass_interface(json_output: &str) -> Option<String> {
   let trimmed = json_output.trim();
   if trimmed.is_empty() {
@@ -3195,6 +3199,8 @@ pub fn build_singbox_config_ext(
 }
 
 #[cfg(any(desktop, test))]
+// The regression fixtures call this simpler config wrapper; retain it for optional extensions.
+#[cfg(any(test, has_local_extensions))]
 pub fn build_singbox_test_config(
   nodes: &[&SubscriptionNode],
   clash_api_port: u16,

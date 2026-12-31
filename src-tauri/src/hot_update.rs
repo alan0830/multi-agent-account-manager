@@ -59,6 +59,8 @@ struct HotDistState {
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct FrontendHotUpdateCheck {
   pub available: bool,
   pub bundle_version: Option<String>,
@@ -257,6 +259,8 @@ pub fn mark_hot_bundle_boot_ok(app_data_dir: &Path) {
   }
 }
 
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub fn active_hot_bundle_version(app: &AppHandle) -> Option<String> {
   let dir = app.path().app_data_dir().ok()?;
   let st = load_hot_state(&dir);
@@ -469,6 +473,8 @@ fn has_valid_local_blob(blobs_dir: &Path, sha: &str, expected_size: u64) -> bool
   }
 }
 
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpdateCheck> {
   let server_base = server_base_url()?;
   parse_verifying_key()?;

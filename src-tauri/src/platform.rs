@@ -7127,6 +7127,8 @@ pub async fn test_proxy_node_latency(raw_proxy: &str) -> Result<ProxyTestResult,
   test_proxy_node_latency_with_options(raw_proxy, true).await
 }
 
+// The mobile sing-box runtime calls this wrapper; retain it for optional extensions.
+#[cfg(any(mobile, has_local_extensions))]
 pub async fn test_proxy_node_for_target(
   raw_proxy: &str,
   target_url: Option<&str>,
