@@ -21,7 +21,7 @@ concurrency:
 jobs:
   windows:
     if: github.repository == 'alan0830/multi-agent-account-manager'
-    name: Build Windows x64 EXE
+    name: ${{ github.ref_name == 'alan/security-validation' && 'Validate Windows x64 (no installer)' || 'Build Windows x64 EXE' }}
     runs-on: windows-2025
     timeout-minutes: 80
     outputs:
@@ -111,8 +111,10 @@ jobs:
           }
           ./scripts/test-webview-acl.ps1
       - name: Build pure open-source NSIS package
+        if: github.ref_name != 'alan/security-validation'
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
       - name: Prepare installer and digest (test branch has no update manifest)
+        if: github.ref_name != 'alan/security-validation'
         id: package
         shell: pwsh
         env:
@@ -150,6 +152,7 @@ jobs:
           "installer_name=$installerName" >> $env:GITHUB_OUTPUT
           "hash_name=$hashName" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref_name != 'alan/security-validation'
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: release-assets/
@@ -212,7 +215,7 @@ jobs:
 
   smoke:
     # Clean hosted runner per install scope; not a Windows 11 interactive VM.
-    if: github.repository == 'alan0830/multi-agent-account-manager'
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.ref_name != 'alan/security-validation'
     needs: windows
     name: NSIS smoke (${{ matrix.install_scope }}, Windows Server 2025)
     runs-on: windows-2025
@@ -326,6 +329,32 @@ jobs:
           else:
               print("RustSec result not available; audit gate remains authoritative.")
           PY
+      - name: Audit sync-server lockfile (known vulnerabilities fail)
+        id: sync_audit
+        continue-on-error: true
+        if: github.ref_name == 'alan/security-validation' && steps.audit_install.outcome == 'success'
+        run: cargo audit --file sync-server/Cargo.lock --json > supply-chain-evidence/sync-cargo-audit.json
+      - name: Record sync-server advisories
+        if: always() && github.ref_name == 'alan/security-validation'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("supply-chain-evidence/sync-cargo-audit.json")
+          if p.exists():
+              items = json.loads(p.read_text())["vulnerabilities"]["list"]
+              print("sync-server RustSec advisory instances:", len(items))
+              for item in items:
+                  print(item["advisory"]["id"], item["package"]["name"], item["package"]["version"])
+          else:
+              print("sync-server RustSec report unavailable; audit gate remains authoritative.")
+          PY
+      - name: Test sync-server against bundled SQLite
+        id: sync_test
+        continue-on-error: true
+        if: github.ref_name == 'alan/security-validation'
+        run: cargo test --locked --manifest-path sync-server/Cargo.toml
       - name: Install exact CycloneDX Rust SBOM revision
         id: cyclonedx_install
         continue-on-error: true
@@ -359,9 +388,17 @@ jobs:
           NPM_SBOM: ${{ steps.npm_sbom.outcome }}
           CARGO_AUDIT: ${{ steps.cargo_audit.outcome }}
           CARGO_SBOM: ${{ steps.cargo_sbom.outcome }}
+          SYNC_AUDIT: ${{ steps.sync_audit.outcome }}
+          SYNC_TEST: ${{ steps.sync_test.outcome }}
         run: |
           printf 'npm audit=%s npm SBOM=%s cargo audit=%s cargo SBOM=%s\n' "$NPM_AUDIT" "$NPM_SBOM" "$CARGO_AUDIT" "$CARGO_SBOM"
-          test "$NPM_AUDIT" = success && test "$NPM_SBOM" = success && test "$CARGO_AUDIT" = success && test "$CARGO_SBOM" = success
+          if [ "$GITHUB_REF_NAME" = alan/security-validation ]; then
+            printf 'sync-server audit=%s test=%s\n' "$SYNC_AUDIT" "$SYNC_TEST"
+          fi
+          test "$NPM_AUDIT" = success && test "$NPM_SBOM" = success && test "$CARGO_AUDIT" = success && test "$CARGO_SBOM" = success || exit 1
+          if [ "$GITHUB_REF_NAME" = alan/security-validation ]; then
+            test "$SYNC_AUDIT" = success && test "$SYNC_TEST" = success
+          fi
 
   rust-quality:
     # Separate gate: format/lint debt may fail, but should not prevent test artifact
@@ -415,16 +452,11 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --all-targets -- -D warnings *> quality-evidence/clippy.txt
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --all-targets --message-format=json -- -D warnings *> quality-evidence/clippy.jsonl
           $clippyExitCode = $LASTEXITCODE
-          if ($clippyExitCode -ne 0) {
-            $diagnostics = @(Select-String -Path quality-evidence/clippy.txt -Pattern '^error(?:\[[A-Z0-9]+\])?:', '^warning:')
-            Write-Host "Clippy diagnostic headings (includes compiler summaries): $($diagnostics.Count)"
-            # Include diagnostic headings and source locations, not full source
-            # bodies, build environment, credentials, or arbitrary tool logs.
-            Select-String -Path quality-evidence/clippy.txt -Pattern '^error(?:\[[A-Z0-9]+\])?:', '^warning:', '^\s*--> .+?:[0-9]+:[0-9]+$' |
-              Select-Object -First 250 | ForEach-Object { Write-Host $_.Line }
-          }
+          python scripts/summarize-clippy.py quality-evidence/clippy.jsonl quality-evidence/clippy-summary.json
+          $summaryExitCode = $LASTEXITCODE
+          if ($clippyExitCode -eq 0 -and $summaryExitCode -ne 0) { exit $summaryExitCode }
           exit $clippyExitCode
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -502,3 +534,46 @@ jobs:
           path: smoke-evidence/
           if-no-files-found: warn
           retention-days: 30
+
+  validation-summary:
+    # Reporting only. All strict audit/Clippy gates and stable publishing remain
+    # unchanged; this job never publishes or claims Windows 11 verification.
+    if: always() && github.repository == 'alan0830/multi-agent-account-manager' && github.ref_name == 'alan/security-validation'
+    needs: [windows, smoke, dependency-audit, rust-quality, released-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Write validation status
+        shell: bash
+        env:
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+          QUALITY_RESULT: ${{ needs.rust-quality.result }}
+          RELEASED_SMOKE_RESULT: ${{ needs.released-smoke.result }}
+        run: |
+          set -euo pipefail
+          status() {
+            case "$1" in
+              success) printf '通過' ;;
+              failure) printf '失敗' ;;
+              cancelled) printf '取消' ;;
+              skipped) printf '未執行' ;;
+              *) printf '無結果' ;;
+            esac
+          }
+          {
+            echo '## MAAM Taiwan 安全驗證'
+            echo "Commit: $GITHUB_SHA"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '| 項目 | 結果 |'
+            echo '| --- | --- |'
+            echo "| Windows 前端／Rust／ACL 測試 | $(status "$WINDOWS_RESULT") |"
+            echo "| 完整依賴稽核／SBOM／sync-server 測試 | $(status "$AUDIT_RESULT") |"
+            echo "| Rustfmt／Clippy 嚴格品質檢查 | $(status "$QUALITY_RESULT") |"
+            echo "| 正式版 Windows Server clean／upgrade smoke（整組） | $(status "$RELEASED_SMOKE_RESULT") |"
+            echo "| 候選版 Windows NSIS smoke | $(status "$SMOKE_RESULT") |"
+            echo
+            echo '本分支不建置或發布新安裝包；保留既有 TEST-ONLY 測試版。'
+            echo 'Windows 11 實機、真實 OAuth／Cue callback、完整資料遷移仍未驗證。不得視為正式發布。'
+          } >> "$GITHUB_STEP_SUMMARY"

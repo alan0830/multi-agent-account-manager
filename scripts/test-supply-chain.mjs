@@ -76,6 +76,20 @@ test("validation branch cannot publish; stable publication requires audit, quali
   assert.match(publish, /github\.ref_name != 'alan\/security-validation'/);
   assert.match(publish, /needs: \[windows, smoke, dependency-audit, rust-quality\]/);
   assert.match(workflow, /scripts\/prepare-validation-artifact\.mjs/);
+  const installerGuard = /if: github\.ref_name != 'alan\/security-validation'/;
+  for (const marker of ["Build pure open-source NSIS package", "Prepare installer and digest (test branch has no update manifest)"]) {
+    const step = workflow.split(`- name: ${marker}\n`)[1]?.split(/\n      - (?:name|uses):/)[0];
+    assert.ok(step, marker);
+    assert.match(step, installerGuard, marker);
+  }
+  const upload = workflow.match(/uses: actions\/upload-artifact@[^\n]+\n([^\n]+)\n\s+with:\n\s+name: \$\{\{ steps\.package\.outputs\.artifact_name \}\}/);
+  assert.ok(upload, "candidate installer upload");
+  assert.match(upload[1], installerGuard);
+  const smoke = workflow.match(/\n  smoke:\n([\s\S]*?)(?:\n  [a-z-]+:\n)/)?.[1];
+  assert.ok(smoke);
+  assert.match(smoke, /if: github\.repository == 'alan0830\/multi-agent-account-manager' && github\.ref_name != 'alan\/security-validation'/);
+  assert.match(workflow, /cargo clippy --locked .* -- -D warnings/);
+  assert.match(workflow, /cargo audit --file src-tauri\/Cargo.lock --json/);
 });
 
 test("each known sing-box target requires both archive and cached binary SHA-256", () => {
