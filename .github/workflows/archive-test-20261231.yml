@@ -1,0 +1,110 @@
+name: Archive verified TEST-ONLY candidate (2026-12-31)
+on:
+  push:
+    branches: ["alan/publish-test-20261231-a4fcf0c"]
+    paths: [".github/workflows/archive-test-20261231.yml"]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: maam-test-20261231-a4fcf0c
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.repository == 'alan0830/multi-agent-account-manager' && github.ref == 'refs/heads/alan/publish-test-20261231-a4fcf0c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: alan0830/multi-agent-account-manager
+      TESTED_SHA: a4fcf0cb68e65090e3f13f0c92bcf45b0fef4a55
+      TEST_TAG: test-20261231-a4fcf0c
+      RUN_ID: "52940316338"
+      ARTIFACT_ID: "18319179246"
+      ARCHIVE_SHA: f934684e6ffcdb2ac77ff683c5fa602c04aa346afcfc79746b3477ca939bef42
+      EXE_SHA: 46d7374b18e76baec92f5881a1cdfd3d0cad98643d86999e9791e747a179a0fa
+      EXE_NAME: maam-taiwan-TEST-ONLY-windows-x64-1.1.1-a4fcf0cb68e6-setup.exe
+    steps:
+      - name: Verify the immutable candidate and its successful build and smoke jobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          for job in 163904613396 163904613744 163904613791 163910704443 163910704467 163910704563; do
+            gh api "repos/$GH_REPO/actions/jobs/$job" > "job-$job.json"
+          done
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          sha=os.environ["TESTED_SHA"]
+          run=int(os.environ["RUN_ID"])
+          r=json.loads(Path("run.json").read_text())
+          assert r["id"] == run and r["head_sha"] == sha and r["status"] == "completed"
+          assert r["head_branch"] == "alan/security-validation"
+          a=json.loads(Path("artifact.json").read_text())
+          assert a["id"] == int(os.environ["ARTIFACT_ID"]) and not a["expired"]
+          assert a["digest"] == "sha256:" + os.environ["ARCHIVE_SHA"]
+          assert a["size_in_bytes"] == 25904504
+          assert a["name"] == "maam-taiwan-TEST-ONLY-windows-x64-1.1.1-a4fcf0cb68e6"
+          assert a["workflow_run"]["id"] == run and a["workflow_run"]["head_sha"] == sha
+          for p in Path(".").glob("job-*.json"):
+              j=json.loads(p.read_text())
+              assert j["run_id"] == run and j["conclusion"] == "success", p.name
+          assert len(list(Path(".").glob("job-*.json"))) == 6
+          PY
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > candidate.zip
+          printf '%s  candidate.zip\n' "$ARCHIVE_SHA" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, os, zipfile
+          from pathlib import Path
+          exe=os.environ["EXE_NAME"]
+          expected={exe,"SHA256SUMS-validation.txt","TEST-ONLY.txt","LICENSE-Apache-2.0.txt","RELEASE-AND-LICENSE-NOTES.md","LICENSE-sing-box-GPL-3.0.txt"}
+          with zipfile.ZipFile("candidate.zip") as z:
+              assert set(z.namelist()) == expected and len(z.namelist()) == len(expected)
+              assert all(not i.is_dir() and i.file_size <= 80_000_000 for i in z.infolist())
+              p=Path("release-assets")
+              p.mkdir()
+              for name in expected:
+                  (p/name).write_bytes(z.read(name))
+          assert (p/"SHA256SUMS-validation.txt").read_text().strip() == os.environ["EXE_SHA"] + "  " + exe
+          assert hashlib.file_digest((p/exe).open("rb"), "sha256").hexdigest() == os.environ["EXE_SHA"]
+          marker=(p/"TEST-ONLY.txt").read_text()
+          assert "Commit="+os.environ["TESTED_SHA"] in marker and "Run="+os.environ["RUN_ID"] in marker
+          PY
+      - name: Publish a separate prerelease, never a stable or updater asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          # MAAM Taiwan 安全驗證測試版（TEST-ONLY）
+          
+          此預發行版僅保存 CI #9 已驗證的原始候選安裝包，內部版本欄位仍是 1.1.1；不是 1.2.0 正式版，不是自動更新來源。正式 v1.1.1-community 不變。
+          
+          **警告：** 未簽章，會遷移資料庫至 schema 3，不能降版。只可於隔離 Windows 測試帳號或 VM 使用；勿覆蓋日常使用的正式版本或使用真實憑據。
+          
+          - [來源 commit a4fcf0c](https://github.com/alan0830/multi-agent-account-manager/commit/a4fcf0cb68e65090e3f13f0c92bcf45b0fef4a55)
+          - [CI #9 完整證據](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52940316338)：前端 31/31、Rust 123 次、Windows Server 2025 x64 三種安裝 smoke、既有正式版升級 smoke 通過。
+          - Clippy 與完整 Cargo audit 仍未通過（剩 3 個選用 Pro 路徑 advisory）；保留發布門檻。Windows 11 GUI、實際 OAuth／Cue callback、完整資料遷移等尚未驗證。
+          - [PR #4 與安全修正、驗證清單](https://github.com/alan0830/multi-agent-account-manager/pull/4)
+          - EXE SHA-256: `46d7374b18e76baec92f5881a1cdfd3d0cad98643d86999e9791e747a179a0fa`
+          - sing-box v1.12.24 source: https://github.com/SagerNet/sing-box/tree/v1.12.24
+          NOTES
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TEST_TAG" -f sha="$TESTED_SHA" >/dev/null
+          gh release create "$TEST_TAG" release-assets/* --verify-tag --prerelease --latest=false --title "MAAM Taiwan 安全驗證測試版 (TEST-ONLY, a4fcf0c)" --notes-file notes.md
+          gh release view "$TEST_TAG" --json isPrerelease,isDraft,tagName,url,assets > published.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          r=json.loads(Path("published.json").read_text())
+          assert r["isPrerelease"] and not r["isDraft"] and r["tagName"] == os.environ["TEST_TAG"]
+          assert {a["name"] for a in r["assets"]} == {p.name for p in Path("release-assets").iterdir()}
+          print(r["url"])
+          PY
+          {
+            echo '## 安全驗證測試預發行版'
+            echo 'Windows Server 2025 build / smoke：通過。Clippy / Cargo audit：未通過。'
+            echo 'Windows 11 / Cue 真實環境：未驗證。正式發布門檻維持不變。'
+            echo "EXE SHA-256: $EXE_SHA"
+            echo "https://github.com/$GH_REPO/releases/tag/$TEST_TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
