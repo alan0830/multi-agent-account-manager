@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const ast = (file) => ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
-const modules = ["src/main.ts", "src/proxy_geo.ts", "src/liquid_glass.ts", "src/features/groupChat/streamMarkdown.ts", "src/extensions/index.ts"];
+const modules = ["src/main.ts", "src/account-alias.ts", "src/proxy_geo.ts", "src/liquid_glass.ts", "src/features/groupChat/streamMarkdown.ts", "src/extensions/index.ts"];
 
 function loadLocale(systemLanguage, savedLanguage) {
   const store = new Map();
@@ -168,4 +168,51 @@ test("browser companion ships the same key set in zh-TW, zh-CN and English", () 
   assert.deepEqual(Object.keys(values["zh-TW"]).sort(), Object.keys(values.zh).sort());
   assert.deepEqual(Object.keys(values["zh-TW"]).sort(), Object.keys(values.en).sort());
   assert.ok(read("src-tauri/src/browser_bridge.rs").includes('_locales/zh_TW/messages.json'));
+});
+
+test("account display name editor is translated, safely escaped and keeps originals unchanged", () => {
+  const editor = tw.load("src/account-alias.ts");
+  const account = {
+    providerId: "muse",
+    uuid: '00000000-0000-4000-8000-000000000001',
+    alias: "舊備註",
+    authState: "authenticated",
+    proxyUrl: "sensitive proxy configuration",
+    cookieDraft: "sensitive test value",
+    timezone: "Asia/Taipei",
+  };
+  const normalized = (value) => JSON.parse(JSON.stringify(value));
+  const old = structuredClone(account);
+  const button = editor.renderAccountAliasEditButton(account, '<svg aria-hidden="true"></svg>', true);
+  assert.match(button, /data-rename-alias="1"/);
+  assert.match(button, /data-provider-id="muse"/);
+  assert.match(button, /data-rename-uuid="00000000-0000-4000-8000-000000000001"/);
+  assert.match(button, /aria-label="修改備註名稱"/);
+  assert.match(button, /<span>修改備註名稱<\/span>/);
+  const popup = editor.renderAccountAliasEditor("inline-modal", '舊備註"<test>', false);
+  assert.match(popup, /id="modal-alias-input"/);
+  assert.match(popup, /value="舊備註&quot;&lt;test&gt;"/);
+  assert.match(popup, /不影響登入狀態、Cookie 或代理設定/);
+  assert.doesNotMatch(popup, /modal-proxy-input|modal-cookie-input|modal-timezone-input/);
+  assert.deepEqual(normalized(editor.prepareAccountAliasRename(account, " 新備註 ", account.alias)), {
+    kind: "rename",
+    args: { providerId: account.providerId, uuid: account.uuid, alias: "新備註" },
+  });
+  assert.deepEqual(normalized(editor.prepareAccountAliasRename(account, " 舊備註 ", account.alias)), { kind: "unchanged" });
+  assert.deepEqual(normalized(editor.prepareAccountAliasRename(account, "已登入帳號", "已登入帳號")), { kind: "unchanged" });
+  assert.deepEqual(normalized(editor.prepareAccountAliasRename(account, " ", account.alias)), { kind: "invalid", error: "備註名稱不能為空白" });
+  assert.equal(editor.prepareAccountAliasRename(account, "字".repeat(61), account.alias).kind, "invalid");
+  assert.equal(editor.prepareAccountAliasRename(account, "字".repeat(60), account.alias).kind, "rename");
+  assert.deepEqual(account, old);
+});
+
+test("alias-only shortcuts are wired into the account rows, active header and isolated rename command", () => {
+  const main = read("src/main.ts");
+  assert.equal((main.match(/renderAccountAliasEditButton\(acc, ICON_EDIT\)/g) ?? []).length, 5);
+  assert.match(main, /renderAccountAliasEditButton\(activeAcc, ICON_EDIT, true\)/);
+  assert.match(main, /const aliasOnly = btn\.hasAttribute\("data-rename-alias"\)/);
+  assert.match(main, /draft: aliasOnly \? originalAliasDisplay : acc\.autoAlias \? "" : acc\.alias/);
+  assert.match(main, /modal\.kind === "rename" && modal\.aliasOnly/);
+  assert.match(main, /callCommand\("rename_account", update\.args\)/);
+  assert.match(main, /if \(!aliasOnly && pluginsBridge/);
 });

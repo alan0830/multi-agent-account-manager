@@ -21025,3 +21025,32 @@ html[data-theme="dark"] .pool-warn-hint {
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.2);
 }
+
+/* Always-visible shortcut; independent from hover-only account settings. */
+.account-alias-edit-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wx-text-sub, inherit);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.account-alias-edit-btn:hover,
+.account-alias-edit-btn:focus-visible {
+  background: var(--wx-card-bg, rgba(100, 116, 139, 0.12));
+  color: var(--wx-accent, #2563eb);
+  border-color: var(--wx-accent, #2563eb);
+}
+.account-alias-editor {
+  max-width: 380px;
+}

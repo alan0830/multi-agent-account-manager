@@ -2,7 +2,7 @@ name: MAAM Taiwan Windows Community
 
 on:
   push:
-    branches: ["alan/community-v1", "alan/community-v1.1.0"]
+    branches: ["alan/community-v1", "alan/community-v1.1.0", "alan/community-v1.1.1"]
   workflow_dispatch:
     inputs:
       publish_release:

@@ -1,14 +1,14 @@
 # MAAM Taiwan 個人社群版（Windows x64）
 
-本分支從已驗證的 **MAAM Taiwan 1.0.0（上游 v0.9.19）** 整合至 **1.1.0（上游 v0.10.0）**，使用相同 App ID、安裝目錄、資料目錄和自主更新來源。原始 1.0.0 分支保留不變。不是上游官方版或私有 Pro 版本；原作者、授權與參考資料保留在儲存庫內。此分支目前只建立 Windows x64 安裝程式，尚未驗證 Android、iOS 或 macOS 發行。
+本分支從已驗證的 **MAAM Taiwan 1.0.0（上游 v0.9.19）** 整合至 **1.1.0（上游 v0.10.0）**，1.1.1 修正備註名稱入口不明顯的問題：帳號列、會話標題與詳細資料均提供獨立改名按鈕。使用相同 App ID、安裝目錄、資料目錄和自主更新來源。原始 1.0.0 分支保留不變。不是上游官方版或私有 Pro 版本；原作者、授權與參考資料保留在儲存庫內。此分支目前只建立 Windows x64 安裝程式，尚未驗證 Android、iOS 或 macOS 發行。
 
 ## GitHub Actions：一鍵建置 EXE
 
 1. 在 [自己的 GitHub 儲存庫](https://github.com/alan0830/multi-agent-account-manager) 啟用 Actions（fork 的 Actions 可能預設停用）。
-2. 新增的 **MAAM Taiwan Windows Community** 工作流程會在推送到 `alan/community-v1.1.0` 時自動執行一次建置；合併至預設分支後，可在 **Actions → MAAM Taiwan Windows Community → Run workflow** 選擇分支，手動建置。
-3. 預設 `publish_release=false`，只產生 Actions artifact（不建立 Release、不推送 tag）。成功後在該執行的 Artifacts 下載 `maam-taiwan-windows-x64-1.1.0`，解壓縮可取得 `maam-taiwan-community-windows-x64-setup.exe`、SHA-256 校驗檔及元件授權。
-4. 確認乾淨 Windows VM 的安裝、啟動、解除安裝、帳號及更新功能後，才在**預設分支**手動勾選 `publish_release`。此動作才會建立 `v1.1.0-community` 及公開 GitHub Release（若同版 tag 或 Release 已存在，工作流程會拒絕覆寫；若刻意發布但中途上傳失敗，需先確認已建立的 tag／Release 狀態再處理，不會自動刪除）。未合併的測試分支不能發布。
-5. 升級請先設定新版本（例 `npm run version:fork -- 1.1.1`）；程式會同步更新 package.json、package-lock.json、Cargo.toml、Cargo.lock、Tauri 設定中的版本。 `npm run version:check` 會檢查全部六個版本欄位；版本採獨立三段數字，不沿用上游標籤。建立新 commit 並推送後，再執行預設分支的發布流程。
+2. 新增的 **MAAM Taiwan Windows Community** 工作流程會在推送到 `alan/community-v1.1.0` 或 `alan/community-v1.1.1` 時自動執行一次建置；合併至預設分支後，可在 **Actions → MAAM Taiwan Windows Community → Run workflow** 選擇分支，手動建置。
+3. 預設 `publish_release=false`，只產生 Actions artifact（不建立 Release、不推送 tag）。成功後在該執行的 Artifacts 下載 `maam-taiwan-windows-x64-1.1.1`，解壓縮可取得 `maam-taiwan-community-windows-x64-setup.exe`、SHA-256 校驗檔及元件授權。
+4. 確認乾淨 Windows VM 的安裝、啟動、解除安裝、帳號及更新功能後，才在**預設分支**手動勾選 `publish_release`。此動作才會建立 `v1.1.1-community` 及公開 GitHub Release（若同版 tag 或 Release 已存在，工作流程會拒絕覆寫；若刻意發布但中途上傳失敗，需先確認已建立的 tag／Release 狀態再處理，不會自動刪除）。未合併的測試分支不能發布。
+5. 升級請先設定新版本（例 `npm run version:fork -- 1.1.2`）；程式會同步更新 package.json、package-lock.json、Cargo.toml、Cargo.lock、Tauri 設定中的版本。 `npm run version:check` 會檢查全部六個版本欄位；版本採獨立三段數字，不沿用上游標籤。建立新 commit 並推送後，再執行預設分支的發布流程。
 
 原作者的多平台／官方版發行、Docker 和贊助商 README 同步工作流程仍保留供參考，但執行工作已限制只能在原作者的儲存庫執行，避免誤觸發。本工作流程只用開源社群版、鎖定依賴及經 SHA-256 驗證的 Windows sing-box sidecar，沒有載入私有 Pro 元件或官方服務設定。未配置 Windows 簽章憑證，EXE 未簽章；不要忽略來源和 SHA-256 驗證。
 

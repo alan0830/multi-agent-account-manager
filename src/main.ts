@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 import { renderStreamingMarkdownBlocks } from "./features/groupChat/streamMarkdown";
+import { prepareAccountAliasRename, renderAccountAliasEditButton, renderAccountAliasEditor } from "./account-alias";
 import {
   formatIpPurityTierLabel,
   parseProxyGeo,
@@ -643,7 +644,7 @@ const museNetDraftState: {
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
-  | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
+  | ({ kind: "rename"; account: AccountRecord; aliasOnly?: boolean; originalAliasDisplay?: string } & AccountDraft)
   | {
       kind: "account-groups";
       providerFilter: string;
@@ -8537,6 +8538,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              ${renderAccountAliasEditButton(acc, ICON_EDIT)}
               ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
@@ -8764,6 +8766,7 @@ function renderDesktopContactsTab(
             <div class="wx-contact-meta">
               <div class="wx-contact-name-row">
                 <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                ${renderAccountAliasEditButton(acc, ICON_EDIT)}
               </div>
               <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
               ${renderSidebarQuotaStrip(acc, sidebarQuota)}
@@ -9456,6 +9459,7 @@ function renderDesktopDetailDrawer(
         <div class="wx-drawer-card">
           <div class="wx-drawer-title-row">
             <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${renderAccountAliasEditButton(acc, ICON_EDIT)}
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
           ${accountEmail ? `<div class="wx-drawer-kv"><span>${tHtml("账号邮箱")}</span><strong title="${escapeHtml(accountEmail)}">${escapeHtml(accountEmail)}</strong></div>` : ""}
@@ -9666,6 +9670,7 @@ function renderDesktopStageArea(
             ${renderDesktopPaneToggleGroup()}
             <span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>
             <span class="wx-stage-title">${escapeHtml(localizeAccountAlias(activeAcc.alias))}</span>
+            ${renderAccountAliasEditButton(activeAcc, ICON_EDIT, true)}
             <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
             ${modeHtml}
             ${
@@ -14658,6 +14663,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "rename" && modal.aliasOnly) {
+    return renderAccountAliasEditor(modalOverlayClass(), modal.draft, Boolean(modal.saving), modal.error ? tBackend(modal.error) : undefined);
+  }
   if (modal.kind === "add" || modal.kind === "rename") {
     const creating = modal.kind === "add";
     const saving = Boolean(modal.saving);
@@ -14752,7 +14760,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
             </div>
           ` : ""}
-          ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
+          ${!isBatch ? `<label class="modal-desc" for="modal-alias-input">${tHtml("备注名称")}</label><input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
           <label class="modal-desc" for="modal-group-input">${isBatch ? tHtml("批量默认分组（可选）") : tHtml("账号分组（可选，留空为未分组）")}</label>
           <input id="modal-group-input" class="modal-input" maxlength="32" list="modal-group-datalist" placeholder="${tHtml("例如：主力号、工作、客户 A")}" value="${escapeHtml(modal.groupDraft ?? "")}" autocomplete="off" ${saving ? "disabled" : ""} />
           <datalist id="modal-group-datalist">${collectAllAccountGroupNames(state).map((g) => `<option value="${escapeHtml(g)}"></option>`).join("")}</datalist>
@@ -17941,6 +17949,7 @@ function renderAccountRowHtml(
         <div class="account-meta">
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${renderAccountAliasEditButton(acc, ICON_EDIT)}
             ${proxyBadgeHtml}
             ${!isMobile ? `${lightweightBadgeHtml}${shortcutHint}${timezoneBadgeHtml}${ipRiskBadgeHtml}${alertBadgeHtml}` : ""}
           </div>
@@ -18201,6 +18210,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              ${renderAccountAliasEditButton(acc, ICON_EDIT)}
               ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
@@ -31649,10 +31659,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const targetPid = resolveElementProviderId(btn, provider.id);
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
       if (acc) {
+        const aliasOnly = btn.hasAttribute("data-rename-alias");
+        const originalAliasDisplay = localizeAccountAlias(acc.alias);
         await setModal({
           kind: "rename",
           account: acc,
-          draft: acc.autoAlias ? "" : acc.alias,
+          aliasOnly,
+          originalAliasDisplay,
+          draft: aliasOnly ? originalAliasDisplay : acc.autoAlias ? "" : acc.alias,
           proxyDraft: acc.proxyUrl ?? "",
           proxyRelayModeDraft: acc.proxyViaRelay ? "relay" : acc.proxySkipSystemProxy ? "none" : "system",
           proxyRelayUrlDraft: acc.proxyRelayUrl ?? "",
@@ -31665,9 +31679,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           pluginSettingsDraft: {},
           pluginSecretConfigured: [],
           pluginClearSecrets: [],
-          pluginSettingsLoading: Boolean(pluginsBridge && state.providers.find((p) => p.id === acc.providerId)?.pluginSettingsSchema?.length),
+          pluginSettingsLoading: Boolean(!aliasOnly && pluginsBridge && state.providers.find((p) => p.id === acc.providerId)?.pluginSettingsSchema?.length),
         });
-        if (pluginsBridge && state.providers.find((p) => p.id === acc.providerId)?.pluginSettingsSchema?.length) {
+        if (!aliasOnly && pluginsBridge && state.providers.find((p) => p.id === acc.providerId)?.pluginSettingsSchema?.length) {
           const targetAcc = acc;
           void pluginsBridge.loadPluginAccountSettings(targetAcc.providerId, targetAcc.uuid).then((cfg) => {
             if (modal.kind === "rename" && modal.account.providerId === targetAcc.providerId && modal.account.uuid === targetAcc.uuid) {
@@ -31904,7 +31918,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     row.addEventListener("click", async (ev) => {
       if (
-        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id], .wx-row-select-check") ||
+        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id], .wx-row-select-check, [data-rename-alias]") ||
         Date.now() < suppressMobileRowClickUntilMs
       ) {
         return;
@@ -35119,6 +35133,33 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const currentModal = modal;
     if (currentModal.kind === "add" || currentModal.kind === "rename") {
       if (currentModal.saving) return;
+      if (currentModal.kind === "rename" && currentModal.aliasOnly) {
+        const update = prepareAccountAliasRename(currentModal.account, currentModal.draft, currentModal.originalAliasDisplay ?? currentModal.account.alias);
+        if (update.kind === "invalid") {
+          currentModal.error = update.error;
+          render();
+          document.querySelector<HTMLInputElement>("#modal-alias-input")?.focus();
+          return;
+        }
+        if (update.kind === "unchanged") {
+          await setModal({ kind: "none" });
+          return;
+        }
+        currentModal.error = undefined;
+        currentModal.saving = true;
+        render();
+        const saved = await callCommand("rename_account", update.args);
+        currentModal.saving = false;
+        if (modal !== currentModal) return;
+        if (saved) {
+          await setModal({ kind: "none" });
+        } else {
+          currentModal.error ??= t("保存失败，请重试");
+          render();
+          document.querySelector<HTMLInputElement>("#modal-alias-input")?.focus();
+        }
+        return;
+      }
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
       const proxyPoolId = supportsProxy ? currentModal.proxyPoolIdDraft.trim() : undefined;
