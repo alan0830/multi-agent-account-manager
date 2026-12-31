@@ -1,3 +1,9 @@
+// The public Community fork deliberately excludes the private Pro dependency graph.
+#[cfg(feature = "pro-plugins")]
+compile_error!(
+  "MAAM Taiwan Community does not support pro-plugins; use the upstream Pro overlay build."
+);
+
 const APP_COMMANDS: &[&str] = &[
   "get_manager_state",
   "mark_manager_ui_painted",
