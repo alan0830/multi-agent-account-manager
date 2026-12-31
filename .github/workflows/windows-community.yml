@@ -142,6 +142,10 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/SagerNet/sing-box/v1.12.24/LICENSE" -OutFile release-assets/LICENSE-sing-box-GPL-3.0.txt
           $licenseHash = (Get-FileHash release-assets/LICENSE-sing-box-GPL-3.0.txt -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($licenseHash -ne '650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c') { throw "sing-box license checksum mismatch" }
+          # Publish the installer hash as public build evidence, distinct from
+          # the GitHub artifact ZIP digest. Smoke still verifies the manifest.
+          $installerDigest = (Get-FileHash -LiteralPath "release-assets/$installerName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Installer SHA-256: $installerDigest ($installerName)"
           "artifact_name=$artifactName" >> $env:GITHUB_OUTPUT
           "installer_name=$installerName" >> $env:GITHUB_OUTPUT
           "hash_name=$hashName" >> $env:GITHUB_OUTPUT
@@ -295,6 +299,32 @@ jobs:
         continue-on-error: true
         if: steps.audit_install.outcome == 'success'
         run: cargo audit --file src-tauri/Cargo.lock --json > supply-chain-evidence/cargo-audit.json
+      - name: Summarize advisory IDs and counts (no credentials)
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          npm = Path("supply-chain-evidence/npm-audit.json")
+          cargo = Path("supply-chain-evidence/cargo-audit.json")
+          if npm.exists():
+              report = json.loads(npm.read_text())
+              print("npm audit counts:", json.dumps(report.get("metadata", {}).get("vulnerabilities", {}), sort_keys=True))
+          if cargo.exists():
+              report = json.loads(cargo.read_text())
+              vulns = report.get("vulnerabilities")
+              if not isinstance(vulns, dict) or not isinstance(vulns.get("list"), list):
+                  raise ValueError("RustSec result is unavailable or malformed")
+              items = vulns["list"]
+              print("RustSec advisory instances:", len(items))
+              for item in items:
+                  advisory = item["advisory"]
+                  package = item["package"]
+                  print(advisory["id"], package["name"], package["version"])
+          else:
+              print("RustSec result not available; audit gate remains authoritative.")
+          PY
       - name: Install exact CycloneDX Rust SBOM revision
         id: cyclonedx_install
         continue-on-error: true
@@ -387,6 +417,8 @@ jobs:
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --all-targets -- -D warnings *> quality-evidence/clippy.txt
           $clippyExitCode = $LASTEXITCODE
           if ($clippyExitCode -ne 0) {
+            $diagnostics = @(Select-String -Path quality-evidence/clippy.txt -Pattern '^error(?:\[[A-Z0-9]+\])?:', '^warning:')
+            Write-Host "Clippy diagnostic headings (includes compiler summaries): $($diagnostics.Count)"
             # Include diagnostic headings and source locations, not full source
             # bodies, build environment, credentials, or arbitrary tool logs.
             Select-String -Path quality-evidence/clippy.txt -Pattern '^error(?:\[[A-Z0-9]+\])?:', '^warning:', '^\s*--> .+?:[0-9]+:[0-9]+$' |
