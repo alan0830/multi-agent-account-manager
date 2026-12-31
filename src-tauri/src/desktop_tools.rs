@@ -17,12 +17,8 @@ pub struct DesktopQueueStatus {
 
 pub fn needs_global_queue(tool_name: &str, settings: &ComputerUseSettings) -> bool {
   match tool_name {
-    "desktop_mouse"
-    | "desktop_keyboard"
-    | "desktop_screenshot"
-    | "desktop_ui_tree"
-    | "desktop_clipboard"
-    | "desktop_open" => true,
+    "desktop_mouse" | "desktop_keyboard" | "desktop_screenshot" | "desktop_ui_tree"
+    | "desktop_clipboard" | "desktop_open" => true,
     "desktop_shell" | "desktop_file" => settings.serialize_shell_and_file,
     _ => false,
   }
@@ -213,11 +209,9 @@ pub fn build_desktop_control_prompt_with_hosts(
   local_os: Option<&str>,
   remote_hosts: &[(String, String, String)],
 ) -> String {
-  let host_os_label = local_os.or_else(|| {
-    remote_hosts
-      .first()
-      .map(|(_, _, p)| p.as_str())
-  }).unwrap_or("macOS / Windows");
+  let host_os_label = local_os
+    .or_else(|| remote_hosts.first().map(|(_, _, p)| p.as_str()))
+    .unwrap_or("macOS / Windows");
   let mut host_lines: Vec<String> = Vec::new();
   if let Some(os) = local_os {
     host_lines.push(format!("- 本机（{os}）：默认不传 target 即控制本机"));
@@ -1262,7 +1256,10 @@ pub fn classify_tool_risk(name: &str, args: &Value) -> DesktopToolRisk {
     "desktop_browser" => DesktopToolRisk::ReadOnly,
     "desktop_send_file" => DesktopToolRisk::HighRisk,
     "desktop_clipboard" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("read");
       if matches!(action, "write" | "write_image") {
         DesktopToolRisk::Gui
       } else {
@@ -1290,7 +1287,9 @@ pub(crate) fn requires_native_desktop_approval(
 ) -> bool {
   use crate::storage::ComputerUseApprovalMode::*;
   match (mode, risk) {
-    (_, DesktopToolRisk::ReadOnly) | (AutoAll, _) | (AutoGuiAskShell, DesktopToolRisk::Gui) => false,
+    (_, DesktopToolRisk::ReadOnly) | (AutoAll, _) | (AutoGuiAskShell, DesktopToolRisk::Gui) => {
+      false
+    }
     _ => true,
   }
 }
@@ -1299,13 +1298,19 @@ pub(crate) fn requires_native_desktop_approval(
 pub fn summarize_tool_call(name: &str, args: &Value) -> String {
   match name {
     "desktop_mouse" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("click");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("click");
       let x = args.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
       let y = args.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
       format!("鼠标操作 {action} ({x:.0}, {y:.0})")
     }
     "desktop_keyboard" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("type");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("type");
       if action == "hotkey" {
         let keys: Vec<&str> = args
           .get("keys")
@@ -1325,7 +1330,10 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
       }
     }
     "desktop_clipboard" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("read");
       if action == "write_image" {
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
         format!("写入图片到剪贴板：{path}")
@@ -1347,12 +1355,18 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
       format!("打开应用/链接：{target}")
     }
     "desktop_file" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("read");
       let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
       format!("文件操作 {action}：{path}")
     }
     "desktop_browser" => {
-      let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("fetch");
+      let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("fetch");
       let detail = if action == "search" {
         args.get("query").and_then(|v| v.as_str()).unwrap_or("")
       } else {
@@ -1664,9 +1678,8 @@ mod desktop_impl {
         let k_true = unsafe { kCFBooleanTrue };
         if !k_true.is_null() {
           let true_obj = k_true as *const AnyObject;
-          let dict: Option<Retained<AnyObject>> = unsafe {
-            msg_send![dict_cls, dictionaryWithObject: true_obj, forKey: &*key]
-          };
+          let dict: Option<Retained<AnyObject>> =
+            unsafe { msg_send![dict_cls, dictionaryWithObject: true_obj, forKey: &*key] };
           if let Some(d) = dict {
             let _ = unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&d).cast::<c_void>()) };
             return;
@@ -1695,7 +1708,8 @@ mod desktop_impl {
       let ws_cls = AnyClass::get(c"NSWorkspace")?;
       let ws: Option<Retained<AnyObject>> = unsafe { msg_send![ws_cls, sharedWorkspace] };
       let ws = ws?;
-      let responds: bool = unsafe { msg_send![&*ws, respondsToSelector: sel!(frontmostApplication)] };
+      let responds: bool =
+        unsafe { msg_send![&*ws, respondsToSelector: sel!(frontmostApplication)] };
       if !responds {
         return None;
       }
@@ -1810,7 +1824,9 @@ mod desktop_impl {
       let (app_name, bundle_id, pid) = match get_frontmost_app() {
         Some(info) => info,
         None => {
-          return Ok(json!({ "error": "no frontmost app", "coordScale": 1000, "elements": [] }).to_string());
+          return Ok(
+            json!({ "error": "no frontmost app", "coordScale": 1000, "elements": [] }).to_string(),
+          );
         }
       };
       let app_el = unsafe { AXUIElementCreateApplication(pid) };
@@ -1821,7 +1837,10 @@ mod desktop_impl {
 
       let win_owned = match ax_copy_attr(app_el, "AXFocusedWindow") {
         Ok(w) => Some(w),
-        Err(code) if code == K_AX_ERROR_API_DISABLED || (!trusted && code == K_AX_ERROR_CANNOT_COMPLETE) => {
+        Err(code)
+          if code == K_AX_ERROR_API_DISABLED
+            || (!trusted && code == K_AX_ERROR_CANNOT_COMPLETE) =>
+        {
           return Err(format!(
             "读取控件树失败（辅助功能未生效，错误码 {code}）：请在系统设置 → 隐私与安全性 → 辅助功能中，先用「-」移除旧的「叠号」条目再重新添加并重启应用"
           ));
@@ -2180,10 +2199,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
   ) -> Result<DesktopToolOutput, String> {
     match name {
       "desktop_ui_tree" => {
-        let max_nodes = args
-          .get("max_nodes")
-          .and_then(|v| v.as_u64())
-          .unwrap_or(60) as usize;
+        let max_nodes = args.get("max_nodes").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
         let tree_json = capture_ui_tree(max_nodes)?;
         Ok(DesktopToolOutput {
           text: tree_json,
@@ -2204,7 +2220,9 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
         let orig_h = rgba.height();
         let dyn_img = DynamicImage::ImageRgba8(rgba);
         let resized = if orig_w > 1280 {
-          let new_h = ((orig_h as f64) * (1280.0 / orig_w as f64)).round().max(1.0) as u32;
+          let new_h = ((orig_h as f64) * (1280.0 / orig_w as f64))
+            .round()
+            .max(1.0) as u32;
           dyn_img.resize_exact(1280, new_h, FilterType::Triangle)
         } else {
           dyn_img
@@ -2328,14 +2346,18 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
           .to_string();
         match action.as_str() {
           "type" => {
-            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let text = args
+              .get("text")
+              .and_then(|v| v.as_str())
+              .unwrap_or("")
+              .to_string();
             if text.is_empty() {
               return Err("输入文本不能为空".to_string());
             }
             let char_count = text.chars().count();
             run_on_macos_main_thread(move || -> Result<DesktopToolOutput, String> {
-              let mut enigo =
-                Enigo::new(&Settings::default()).map_err(|e| format!("初始化键鼠控制器失败: {e}"))?;
+              let mut enigo = Enigo::new(&Settings::default())
+                .map_err(|e| format!("初始化键鼠控制器失败: {e}"))?;
               enigo
                 .text(&text)
                 .map_err(|e| format!("键盘输入文本失败: {e}"))?;
@@ -2365,8 +2387,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
               parsed.push(parse_key(rk)?);
             }
             run_on_macos_main_thread(move || -> Result<DesktopToolOutput, String> {
-              let mut enigo =
-                Enigo::new(&Settings::default()).map_err(|e| format!("初始化键鼠控制器失败: {e}"))?;
+              let mut enigo = Enigo::new(&Settings::default())
+                .map_err(|e| format!("初始化键鼠控制器失败: {e}"))?;
               if parsed.len() == 1 {
                 enigo
                   .key(parsed[0], Direction::Click)
@@ -2421,7 +2443,11 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
             })
           })?,
           "write" => {
-            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let text = args
+              .get("text")
+              .and_then(|v| v.as_str())
+              .unwrap_or("")
+              .to_string();
             let char_count = text.chars().count();
             run_on_macos_main_thread(move || -> Result<DesktopToolOutput, String> {
               let mut cb =
@@ -2443,8 +2469,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
               .filter(|s| !s.is_empty())
               .ok_or_else(|| "write_image 需要提供本地图片路径 path".to_string())?;
             let path = expand_user_path(raw_path);
-            let dyn_img = image::open(&path)
-              .map_err(|e| format!("读取图片 {} 失败: {e}", path.display()))?;
+            let dyn_img =
+              image::open(&path).map_err(|e| format!("读取图片 {} 失败: {e}", path.display()))?;
             let rgba = dyn_img.to_rgba8();
             let (width, height) = (rgba.width() as usize, rgba.height() as usize);
             let raw_bytes = rgba.into_raw();
@@ -2459,7 +2485,10 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
               })
               .map_err(|e| format!("写入图片到剪贴板失败: {e}"))?;
               Ok(DesktopToolOutput {
-                text: format!("ok: copied image {}x{} ({}) to clipboard", width, height, path_display),
+                text: format!(
+                  "ok: copied image {}x{} ({}) to clipboard",
+                  width, height, path_display
+                ),
                 screenshot_jpeg_b64: None,
                 outbound_file: None,
               })
@@ -2551,8 +2580,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
             })
           }
           "read" => {
-            let bytes = std::fs::read(&path)
-              .map_err(|e| format!("读取文件 {} 失败: {e}", path.display()))?;
+            let bytes =
+              std::fs::read(&path).map_err(|e| format!("读取文件 {} 失败: {e}", path.display()))?;
             let slice = &bytes[..bytes.len().min(32 * 1024)];
             let mut content = String::from_utf8_lossy(slice).to_string();
             if bytes.len() > 32 * 1024 {
@@ -2589,8 +2618,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
           .filter(|s| !s.is_empty())
           .ok_or_else(|| "desktop_send_file 需要提供文件路径 path".to_string())?;
         let path = expand_user_path(raw_path);
-        let meta = std::fs::metadata(&path)
-          .map_err(|e| format!("无法访问文件 {}: {e}", path.display()))?;
+        let meta =
+          std::fs::metadata(&path).map_err(|e| format!("无法访问文件 {}: {e}", path.display()))?;
         if !meta.is_file() {
           return Err(format!("目标不是普通文件：{}", path.display()));
         }
@@ -2636,7 +2665,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
           "size_bytes": size,
         });
         if size > 14 * 1024 * 1024 {
-          payload["remote_sync_warning"] = json!("文件超过 14MB 手机远程加密同步上限，仅桌面端本地对话可直接查看");
+          payload["remote_sync_warning"] =
+            json!("文件超过 14MB 手机远程加密同步上限，仅桌面端本地对话可直接查看");
         }
         Ok(DesktopToolOutput {
           text: payload.to_string(),
@@ -2687,9 +2717,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let mut child = cmd
-      .spawn()
-      .map_err(|e| format!("启动终端命令失败: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("启动终端命令失败: {e}"))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let stdout_thread = std::thread::spawn(move || {
@@ -2802,7 +2830,9 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     Ok(parsed)
   }
 
-  async fn resolve_and_verify_public_addrs(url: &url::Url) -> Result<Vec<std::net::SocketAddr>, String> {
+  async fn resolve_and_verify_public_addrs(
+    url: &url::Url,
+  ) -> Result<Vec<std::net::SocketAddr>, String> {
     let host = url
       .host_str()
       .ok_or_else(|| "链接缺少主机名".to_string())?
@@ -3085,7 +3115,10 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
           .filter(|s| !s.is_empty())
           .ok_or_else(|| "fetch 需要提供 url".to_string())?;
         let mut current_url = validate_public_http_url(raw_url)?;
-        let render_js = args.get("render_js").and_then(|v| v.as_bool()).unwrap_or(false);
+        let render_js = args
+          .get("render_js")
+          .and_then(|v| v.as_bool())
+          .unwrap_or(false);
         if render_js {
           let _ = resolve_and_verify_public_addrs(&current_url).await?;
           let url_str = current_url.to_string();
@@ -3126,7 +3159,11 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
             .await
             .map_err(|e| format!("后台访问网页失败: {e}"))?;
           if r.status().is_redirection() {
-            let Some(loc) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
+            let Some(loc) = r
+              .headers()
+              .get(reqwest::header::LOCATION)
+              .and_then(|v| v.to_str().ok())
+            else {
               resp_opt = Some(r);
               break;
             };
@@ -3174,8 +3211,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
           .map(str::trim)
           .filter(|s| !s.is_empty())
           .ok_or_else(|| "search 需要提供 query".to_string())?;
-        let mut search_url = url::Url::parse("https://html.duckduckgo.com/html/")
-          .map_err(|e| e.to_string())?;
+        let mut search_url =
+          url::Url::parse("https://html.duckduckgo.com/html/").map_err(|e| e.to_string())?;
         search_url.query_pairs_mut().append_pair("q", query);
         let resp = client
           .get(search_url)
@@ -3259,11 +3296,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
   pub fn get_desktop_queue_status() -> DesktopQueueStatus {
     let q = global_queue();
     let waiting_count = q.waiting.load(Ordering::SeqCst);
-    let active = q
-      .active
-      .lock()
-      .ok()
-      .and_then(|g| g.clone());
+    let active = q.active.lock().ok().and_then(|g| g.clone());
     match active {
       Some((tool, caller)) => DesktopQueueStatus {
         busy: true,
@@ -3354,8 +3387,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
 
 #[cfg(desktop)]
 pub use desktop_impl::{
-  check_permissions, execute_desktop_tool_with_caller,
-  get_desktop_queue_status, open_permission_settings,
+  check_permissions, execute_desktop_tool_with_caller, get_desktop_queue_status,
+  open_permission_settings,
 };
 
 #[cfg(all(desktop, has_local_extensions))]
@@ -3418,7 +3451,10 @@ mod tests {
   #[test]
   fn classify_risk_matches_safety_policy() {
     assert_eq!(
-      classify_tool_risk("desktop_browser", &json!({"action": "fetch", "url": "https://example.com"})),
+      classify_tool_risk(
+        "desktop_browser",
+        &json!({"action": "fetch", "url": "https://example.com"})
+      ),
       DesktopToolRisk::ReadOnly
     );
     assert_eq!(
@@ -3442,7 +3478,10 @@ mod tests {
       DesktopToolRisk::Gui
     );
     assert_eq!(
-      classify_tool_risk("desktop_mouse", &json!({"action": "click", "x": 100, "y": 200})),
+      classify_tool_risk(
+        "desktop_mouse",
+        &json!({"action": "click", "x": 100, "y": 200})
+      ),
       DesktopToolRisk::Gui
     );
     assert_eq!(
@@ -3450,7 +3489,10 @@ mod tests {
       DesktopToolRisk::SensitiveRead
     );
     assert_eq!(
-      classify_tool_risk("desktop_file", &json!({"action": "write", "path": "/tmp/a"})),
+      classify_tool_risk(
+        "desktop_file",
+        &json!({"action": "write", "path": "/tmp/a"})
+      ),
       DesktopToolRisk::HighRisk
     );
     assert_eq!(

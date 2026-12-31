@@ -401,7 +401,10 @@ impl MyWinsPayload {
   }
 }
 
-fn collect_extra_fields(val: &Value, known_keys: &[&str]) -> std::collections::HashMap<String, Value> {
+fn collect_extra_fields(
+  val: &Value,
+  known_keys: &[&str],
+) -> std::collections::HashMap<String, Value> {
   let mut extra = std::collections::HashMap::new();
   if let Some(obj) = val.as_object() {
     for (k, v) in obj {
@@ -487,7 +490,8 @@ fn now_ms_i64() -> i64 {
 fn parse_welfare_http_url(raw: &str) -> Option<Url> {
   let clean = raw.trim();
   let lower = clean.to_ascii_lowercase();
-  if raw.chars().any(char::is_control) || clean.contains('\\')
+  if raw.chars().any(char::is_control)
+    || clean.contains('\\')
     || !(lower.starts_with("https://") || lower.starts_with("http://"))
   {
     return None;
@@ -517,12 +521,19 @@ fn is_safe_data_image_url(raw: &str) -> bool {
   if clean.len() > 720 * 1024 || raw.chars().any(char::is_control) {
     return false;
   }
-  let Some((mime, bytes)) = clean.split_once(',') else { return false; };
+  let Some((mime, bytes)) = clean.split_once(',') else {
+    return false;
+  };
   matches!(
     mime.to_ascii_lowercase().as_str(),
-    "data:image/png;base64" | "data:image/jpeg;base64" | "data:image/jpg;base64"
-      | "data:image/webp;base64" | "data:image/gif;base64"
-  ) && STANDARD.decode(bytes).is_ok_and(|decoded| !decoded.is_empty())
+    "data:image/png;base64"
+      | "data:image/jpeg;base64"
+      | "data:image/jpg;base64"
+      | "data:image/webp;base64"
+      | "data:image/gif;base64"
+  ) && STANDARD
+    .decode(bytes)
+    .is_ok_and(|decoded| !decoded.is_empty())
 }
 
 fn is_allowed_server_base(raw: &str) -> Option<String> {
@@ -533,8 +544,7 @@ fn is_allowed_server_base(raw: &str) -> Option<String> {
   let allowed = parsed.scheme() == "https"
     || (parsed.scheme() == "http"
       && parsed.host_str().is_some_and(|h| {
-        h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost")
-          || h == "[::1]"
+        h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost") || h == "[::1]"
       }));
   allowed.then(|| parsed.as_str().trim_end_matches('/').to_string())
 }
@@ -562,7 +572,9 @@ fn resolve_same_origin_token<'a>(
   token: Option<&'a str>,
   target_base: &str,
 ) -> Option<&'a str> {
-  let clean_tok = token.map(str::trim).filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))?;
+  let clean_tok = token
+    .map(str::trim)
+    .filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))?;
   let (origin_url, _) = resolve_welfare_base_url(configured_url)?;
   let (target_url, _) = resolve_welfare_base_url(Some(target_base))?;
   if crate::self_hosted_sync::same_server_origin(&origin_url, &target_url) {
@@ -616,7 +628,11 @@ fn shared_http_client() -> Result<&'static reqwest::Client, String> {
   res.as_ref().map_err(Clone::clone)
 }
 
-async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize, configured_base: &str) -> String {
+async fn inline_sponsor_image_if_remote(
+  raw_url: &str,
+  max_bytes: usize,
+  configured_base: &str,
+) -> String {
   let clean = raw_url.trim();
   if clean.is_empty() {
     return String::new();
@@ -658,7 +674,10 @@ async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize, configu
     "image/gif" => "image/gif",
     _ => return String::new(),
   };
-  if resp.content_length().is_some_and(|len| len > max_bytes as u64) {
+  if resp
+    .content_length()
+    .is_some_and(|len| len > max_bytes as u64)
+  {
     return String::new();
   }
   let mut bytes = Vec::new();
@@ -739,8 +758,14 @@ fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
   let base = clean.split('-').next().unwrap_or(clean);
   let mut parts = base.split('.');
   let maj = parts.next()?.parse::<u64>().ok()?;
-  let min = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-  let pat = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+  let min = parts
+    .next()
+    .and_then(|s| s.parse::<u64>().ok())
+    .unwrap_or(0);
+  let pat = parts
+    .next()
+    .and_then(|s| s.parse::<u64>().ok())
+    .unwrap_or(0);
   Some((maj, min, pat))
 }
 
@@ -769,7 +794,12 @@ fn sponsor_matches_client(it: &SponsorItem) -> bool {
   true
 }
 
-fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64, configured_base: &str) -> SponsorsPayload {
+fn sanitize_sponsors(
+  val: &Value,
+  version: i64,
+  updated_at_ms: i64,
+  configured_base: &str,
+) -> SponsorsPayload {
   let enabled = val
     .get("enabled")
     .and_then(|v| v.as_bool())
@@ -832,7 +862,10 @@ fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64, configured_b
             &mut it.desktop_banner_url,
             &mut it.desktop_banner_en_url,
           ] {
-            if !u.is_empty() && !is_safe_data_image_url(u) && !is_safe_sponsor_image_url(u, configured_base) {
+            if !u.is_empty()
+              && !is_safe_data_image_url(u)
+              && !is_safe_sponsor_image_url(u, configured_base)
+            {
               u.clear();
             }
           }
@@ -870,7 +903,11 @@ fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64, configured_b
     .unwrap_or(6);
 
   if carousel_order != "manual" {
-    items.sort_by(|a, b| b.featured.cmp(&a.featured).then_with(|| b.weight.cmp(&a.weight)));
+    items.sort_by(|a, b| {
+      b.featured
+        .cmp(&a.featured)
+        .then_with(|| b.weight.cmp(&a.weight))
+    });
   }
 
   let visibility = val
@@ -1031,8 +1068,14 @@ pub async fn fetch_sponsors(
   };
 
   let version = body.get("version").and_then(|v| v.as_i64()).unwrap_or(0);
-  let updated_at_ms = body.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
-  let raw_payload = body.get("rawPayload").and_then(|v| v.as_str()).unwrap_or("");
+  let updated_at_ms = body
+    .get("updatedAtMs")
+    .and_then(|v| v.as_i64())
+    .unwrap_or(0);
+  let raw_payload = body
+    .get("rawPayload")
+    .and_then(|v| v.as_str())
+    .unwrap_or("");
   let signature = body.get("signature").and_then(|v| v.as_str()).unwrap_or("");
 
   let require_sig = is_official && !PRO_PUBLIC_KEY_B64.trim().is_empty();
@@ -1196,7 +1239,8 @@ struct AnnouncementsCacheEntry {
   payload: AnnouncementsPayload,
 }
 
-static ANNOUNCEMENTS_CACHE: OnceCell<Mutex<Option<AnnouncementsCacheEntry>>> = OnceCell::const_new();
+static ANNOUNCEMENTS_CACHE: OnceCell<Mutex<Option<AnnouncementsCacheEntry>>> =
+  OnceCell::const_new();
 
 pub async fn fetch_announcements(
   fallback_url: Option<&str>,
@@ -1246,7 +1290,10 @@ pub async fn fetch_announcements(
   }
   let payload = AnnouncementsPayload {
     version: body.get("version").and_then(|v| v.as_i64()).unwrap_or(0),
-    updated_at_ms: body.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0),
+    updated_at_ms: body
+      .get("updatedAtMs")
+      .and_then(|v| v.as_i64())
+      .unwrap_or(0),
     items,
     extra: collect_extra_fields(&body, &["ok", "version", "updatedAtMs", "items"]),
   };
@@ -1361,12 +1408,7 @@ pub async fn fetch_current_lottery(
   let unclaimed_count = body
     .get("unclaimedCount")
     .and_then(|v| v.as_i64())
-    .unwrap_or_else(|| {
-      my_wins
-        .iter()
-        .filter(|w| w.status == "issued")
-        .count() as i64
-    });
+    .unwrap_or_else(|| my_wins.iter().filter(|w| w.status == "issued").count() as i64);
 
   let mut rounds: Vec<LotteryRoundEntry> = body
     .get("rounds")
@@ -1393,8 +1435,14 @@ pub async fn fetch_current_lottery(
     .get("needEmailBind")
     .and_then(|v| v.as_bool())
     .unwrap_or(false);
-  let joined = body.get("joined").and_then(|v| v.as_bool()).unwrap_or(false);
-  let eligible = body.get("eligible").and_then(|v| v.as_bool()).unwrap_or(false);
+  let joined = body
+    .get("joined")
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+  let eligible = body
+    .get("eligible")
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
   let ineligible_reason = body
     .get("ineligibleReason")
     .and_then(|v| v.as_str())
@@ -1464,10 +1512,7 @@ pub async fn fetch_current_lottery(
   payload
 }
 
-pub async fn fetch_my_wins(
-  fallback_url: Option<&str>,
-  token: Option<&str>,
-) -> MyWinsPayload {
+pub async fn fetch_my_wins(fallback_url: Option<&str>, token: Option<&str>) -> MyWinsPayload {
   let Some((base_url, _)) = resolve_welfare_base_url(fallback_url) else {
     return MyWinsPayload::empty();
   };
@@ -1521,8 +1566,8 @@ pub async fn claim_lottery_win(
   token: &str,
   win_id: &str,
 ) -> Result<LotteryWinItem, String> {
-  let (clean_base, _) = resolve_welfare_base_url(Some(base_url))
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_id = win_id.trim();
   if clean_id.is_empty()
     || clean_id.len() > 128
@@ -1547,15 +1592,14 @@ pub async fn claim_lottery_win(
   if !status.is_success() {
     return Err(extract_api_error(status, &text));
   }
-  let val: Value = serde_json::from_str(&text)
-    .map_err(|_| "领奖响应解析失败".to_string())?;
+  let val: Value = serde_json::from_str(&text).map_err(|_| "领奖响应解析失败".to_string())?;
   invalidate_lottery_cache().await;
   let win_val = val
     .get("win")
     .cloned()
     .ok_or_else(|| "领奖响应缺少奖品信息".to_string())?;
-  let mut win: LotteryWinItem = serde_json::from_value(win_val)
-    .map_err(|_| "奖品数据解析失败".to_string())?;
+  let mut win: LotteryWinItem =
+    serde_json::from_value(win_val).map_err(|_| "奖品数据解析失败".to_string())?;
   if !win.link_url.is_empty() && !is_safe_external_link_url(&win.link_url) {
     win.link_url.clear();
   }
@@ -1571,8 +1615,8 @@ pub async fn join_lottery(
   token: &str,
   round_id: Option<String>,
 ) -> Result<LotteryJoinResult, String> {
-  let (clean_base, _) = resolve_welfare_base_url(Some(base_url))
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let client = shared_http_client()?;
   let url = format!("{clean_base}/v1/lottery/join");
   let resp = client
@@ -1589,8 +1633,7 @@ pub async fn join_lottery(
   if !status.is_success() {
     return Err(extract_api_error(status, &text));
   }
-  let val: Value = serde_json::from_str(&text)
-    .map_err(|_| "报名响应解析失败".to_string())?;
+  let val: Value = serde_json::from_str(&text).map_err(|_| "报名响应解析失败".to_string())?;
   invalidate_lottery_cache().await;
   Ok(LotteryJoinResult {
     round_id: val
@@ -1618,9 +1661,11 @@ pub struct TurnstilePublicConfig {
   pub widget_base_url: String,
 }
 
-pub async fn fetch_server_turnstile_config(base_url: &str) -> Result<TurnstilePublicConfig, String> {
-  let (clean_base, _) = resolve_welfare_base_url(Some(base_url))
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+pub async fn fetch_server_turnstile_config(
+  base_url: &str,
+) -> Result<TurnstilePublicConfig, String> {
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let parsed = Url::parse(&clean_base).map_err(|_| "服务端地址无效".to_string())?;
   let server_origin = parsed.origin().ascii_serialization();
   let widget_base_url = format!("{clean_base}/v1/auth/turnstile");
@@ -1678,19 +1723,21 @@ pub async fn send_account_email_code(
   email: &str,
   turnstile_token: Option<&str>,
 ) -> Result<String, String> {
-  static LOCAL_EMAIL_COOLDOWN: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-    OnceLock::new();
+  static LOCAL_EMAIL_COOLDOWN: OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+  > = OnceLock::new();
   const COOLDOWN_WINDOW: Duration = Duration::from_secs(60);
 
-  let (clean_base, _) = resolve_welfare_base_url(Some(base_url))
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();
   if clean_email.is_empty() {
     return Err("请输入邮箱地址".to_string());
   }
   let cd_key = clean_email.to_ascii_lowercase();
   {
-    let map = LOCAL_EMAIL_COOLDOWN.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let map =
+      LOCAL_EMAIL_COOLDOWN.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(mut guard) = map.lock() {
       guard.retain(|_, ts| ts.elapsed() < COOLDOWN_WINDOW);
       if let Some(last) = guard.get(&cd_key) {
@@ -1737,8 +1784,8 @@ pub async fn bind_account_email(
   email: &str,
   code: &str,
 ) -> Result<String, String> {
-  let (clean_base, _) = resolve_welfare_base_url(Some(base_url))
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();
   let clean_code = code.trim();
   if clean_email.is_empty() || clean_code.is_empty() {
@@ -1829,7 +1876,11 @@ mod tests {
     assert!(hit.enabled);
     assert_eq!(hit.items.len(), 1);
 
-    assert!(!fallback_cached_sponsors(&lock, "https://api.diehao.top|tok1|zh-CN", 0).await.enabled);
+    assert!(
+      !fallback_cached_sponsors(&lock, "https://api.diehao.top|tok1|zh-CN", 0)
+        .await
+        .enabled
+    );
 
     let expired_payload = sample_payload(now_ms_i64() - 1000);
     lock.lock().await.as_mut().unwrap().payload = expired_payload;
@@ -1873,42 +1924,102 @@ mod tests {
   #[test]
   fn welfare_context_requires_explicit_self_hosted_config() {
     let none = (None, None);
-    assert_eq!(configured_welfare_context(false, "https://self.example", "synthetic-sync", "https://other.example", "synthetic-acct"), none);
-    assert_eq!(configured_welfare_context(true, "", "", "https://other.example", "synthetic-acct"), none);
+    assert_eq!(
+      configured_welfare_context(
+        false,
+        "https://self.example",
+        "synthetic-sync",
+        "https://other.example",
+        "synthetic-acct"
+      ),
+      none
+    );
+    assert_eq!(
+      configured_welfare_context(true, "", "", "https://other.example", "synthetic-acct"),
+      none
+    );
     for bad in [
-      "http://public.example", "https://api.diehao.top", "https://api.diehao.top.",
-      "https://diehao.top", "https://ldjx7.dpdns.org", "https://x.example/?test=1",
-      "https://x.example/#", "https://test:x@x.example/", "javascript:alert(1)",
-      "https://x.example/\n", "https://x.example\\bad",
+      "http://public.example",
+      "https://api.diehao.top",
+      "https://api.diehao.top.",
+      "https://diehao.top",
+      "https://ldjx7.dpdns.org",
+      "https://x.example/?test=1",
+      "https://x.example/#",
+      "https://test:x@x.example/",
+      "javascript:alert(1)",
+      "https://x.example/\n",
+      "https://x.example\\bad",
     ] {
-      assert!(resolve_welfare_base_url(Some(bad)).is_none(), "rejected URL: {bad:?}");
+      assert!(
+        resolve_welfare_base_url(Some(bad)).is_none(),
+        "rejected URL: {bad:?}"
+      );
     }
     assert!(resolve_welfare_base_url(None).is_none());
     assert!(resolve_welfare_base_url(Some("http://127.0.0.1:1234/")).is_some());
     assert_eq!(
-      configured_welfare_context(true, "https://self.example/api/", "", "https://self.example:443/other", "synthetic-acct"),
-      (Some("https://self.example/api".into()), Some("synthetic-acct".into()))
+      configured_welfare_context(
+        true,
+        "https://self.example/api/",
+        "",
+        "https://self.example:443/other",
+        "synthetic-acct"
+      ),
+      (
+        Some("https://self.example/api".into()),
+        Some("synthetic-acct".into())
+      )
     );
   }
 
   #[test]
   fn welfare_bearer_never_crosses_scheme_host_or_port() {
-    for other in ["https://other.example", "https://self.example:444", "http://self.example", "https://self.example.other"] {
-      let (base, token) = configured_welfare_context(true, "https://self.example", "", other, "synthetic-other");
+    for other in [
+      "https://other.example",
+      "https://self.example:444",
+      "http://self.example",
+      "https://self.example.other",
+    ] {
+      let (base, token) =
+        configured_welfare_context(true, "https://self.example", "", other, "synthetic-other");
       assert_eq!(base.as_deref(), Some("https://self.example"));
       assert!(token.is_none());
-      let (_, token) = configured_welfare_context(true, "https://self.example", "synthetic-sync", other, "synthetic-other");
+      let (_, token) = configured_welfare_context(
+        true,
+        "https://self.example",
+        "synthetic-sync",
+        other,
+        "synthetic-other",
+      );
       assert_eq!(token.as_deref(), Some("synthetic-sync"));
     }
-    assert!(resolve_same_origin_token(Some("https://self.example"), Some("synthetic"), "https://other.example").is_none());
-    assert!(resolve_same_origin_token(Some("https://self.example"), Some("synthetic\ninvalid"), "https://self.example").is_none());
+    assert!(resolve_same_origin_token(
+      Some("https://self.example"),
+      Some("synthetic"),
+      "https://other.example"
+    )
+    .is_none());
+    assert!(resolve_same_origin_token(
+      Some("https://self.example"),
+      Some("synthetic\ninvalid"),
+      "https://self.example"
+    )
+    .is_none());
   }
 
   #[tokio::test]
   async fn welfare_unconfigured_reads_return_empty_without_credentials() {
     assert!(!fetch_sponsors(None, Some("synthetic"), true).await.enabled);
-    assert!(fetch_announcements(None, "test", true).await.items.is_empty());
-    assert!(!fetch_current_lottery(None, Some("synthetic"), true).await.logged_in);
+    assert!(fetch_announcements(None, "test", true)
+      .await
+      .items
+      .is_empty());
+    assert!(
+      !fetch_current_lottery(None, Some("synthetic"), true)
+        .await
+        .logged_in
+    );
     assert!(!fetch_my_wins(None, Some("synthetic")).await.logged_in);
   }
 
@@ -1926,21 +2037,34 @@ mod tests {
       let mut chunk = [0u8; 1024];
       while !bytes.windows(4).any(|w| w == b"\r\n\r\n") && bytes.len() < 16_384 {
         let n = stream.read(&mut chunk).await.unwrap();
-        if n == 0 { break; }
+        if n == 0 {
+          break;
+        }
         bytes.extend_from_slice(&chunk[..n]);
       }
       let headers = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-      assert!(headers.starts_with("post /v1/lottery/join "), "expected join POST");
-      assert!(headers.contains("authorization: bearer synthetic-only-test"), "expected local test bearer");
+      assert!(
+        headers.starts_with("post /v1/lottery/join "),
+        "expected join POST"
+      );
+      assert!(
+        headers.contains("authorization: bearer synthetic-only-test"),
+        "expected local test bearer"
+      );
       stream.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
     });
     let second_contact = tokio::spawn(async move {
-      tokio::time::timeout(Duration::from_secs(2), second.accept()).await.is_ok()
+      tokio::time::timeout(Duration::from_secs(2), second.accept())
+        .await
+        .is_ok()
     });
     let result = join_lottery(&source_base, "synthetic-only-test", None).await;
     assert!(matches!(result, Err(ref message) if message.contains("307")));
     server.await.unwrap();
-    assert!(!second_contact.await.unwrap(), "redirected endpoint must not be contacted at all");
+    assert!(
+      !second_contact.await.unwrap(),
+      "redirected endpoint must not be contacted at all"
+    );
   }
 
   #[tokio::test]
@@ -1959,14 +2083,17 @@ mod tests {
           "logoUrl": format!("http://{}/tracking.png", second.local_addr().unwrap())
         }]
       }
-    }).to_string();
+    })
+    .to_string();
     let server = tokio::spawn(async move {
       let (mut stream, _) = listener.accept().await.unwrap();
       let mut bytes = Vec::new();
       let mut chunk = [0u8; 1024];
       while !bytes.windows(4).any(|w| w == b"\r\n\r\n") && bytes.len() < 16_384 {
         let n = stream.read(&mut chunk).await.unwrap();
-        if n == 0 { break; }
+        if n == 0 {
+          break;
+        }
         bytes.extend_from_slice(&chunk[..n]);
       }
       assert!(String::from_utf8_lossy(&bytes).starts_with("GET /v1/sponsors/latest "));
@@ -1974,18 +2101,26 @@ mod tests {
       stream.write_all(response.as_bytes()).await.unwrap();
     });
     let second_contact = tokio::spawn(async move {
-      tokio::time::timeout(Duration::from_secs(2), second.accept()).await.is_ok()
+      tokio::time::timeout(Duration::from_secs(2), second.accept())
+        .await
+        .is_ok()
     });
     let result = fetch_sponsors(Some(&source_base), Some("synthetic-only-test"), true).await;
     assert_eq!(result.items.len(), 1);
     assert!(result.items[0].logo_url.is_empty());
     server.await.unwrap();
-    assert!(!second_contact.await.unwrap(), "cross-origin artwork must not be fetched");
+    assert!(
+      !second_contact.await.unwrap(),
+      "cross-origin artwork must not be fetched"
+    );
   }
 
   #[test]
   fn welfare_server_error_does_not_echo_sensitive_content() {
-    let message = extract_api_error(reqwest::StatusCode::BAD_REQUEST, r#"{"message":"synthetic-secret-do-not-echo"}"#);
+    let message = extract_api_error(
+      reqwest::StatusCode::BAD_REQUEST,
+      r#"{"message":"synthetic-secret-do-not-echo"}"#,
+    );
     assert!(message.contains("400"));
     assert!(!message.contains("synthetic-secret"));
   }
@@ -1993,12 +2128,33 @@ mod tests {
   #[test]
   fn sponsor_images_and_announcement_links_are_restricted() {
     let base = "https://self.example";
-    assert!(is_safe_sponsor_image_url("https://self.example:443/p.png", base));
-    for bad in ["https://tracker.example/a.png", "https://self.example:444/a.png", "http://self.example/a.png", "https://me@self.example/a.png", "data:image/svg+xml,<svg/>"] {
+    assert!(is_safe_sponsor_image_url(
+      "https://self.example:443/p.png",
+      base
+    ));
+    for bad in [
+      "https://tracker.example/a.png",
+      "https://self.example:444/a.png",
+      "http://self.example/a.png",
+      "https://me@self.example/a.png",
+      "data:image/svg+xml,<svg/>",
+    ] {
       assert!(!is_safe_sponsor_image_url(bad, base));
     }
-    for bad in ["javascript:alert(1)", "data:text/html,malicious", "http://other.example", "//other.example", "https://fake:secret@host.example", "https://host.example/\n"] {
-      let mut item = AnnouncementItem { title: "<img onerror=alert(1)>".into(), body: "<script>alert(1)</script>".into(), action_url: bad.into(), ..Default::default() };
+    for bad in [
+      "javascript:alert(1)",
+      "data:text/html,malicious",
+      "http://other.example",
+      "//other.example",
+      "https://fake:secret@host.example",
+      "https://host.example/\n",
+    ] {
+      let mut item = AnnouncementItem {
+        title: "<img onerror=alert(1)>".into(),
+        body: "<script>alert(1)</script>".into(),
+        action_url: bad.into(),
+        ..Default::default()
+      };
       sanitize_announcement_link(&mut item);
       assert!(item.action_url.is_empty());
       // Text remains literal for escaped rendering, not interpreted as HTML.
@@ -2009,11 +2165,42 @@ mod tests {
 
   #[test]
   fn chinese_locale_tag_matches_simplified_and_traditional_only() {
-    for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-SG", "zh-Hans", "zh-TW", "zh_TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "ZH-hk"] {
-      assert!(is_chinese_locale_tag(tag), "expected Chinese locale for {tag}");
+    for tag in [
+      "zh",
+      "zh-CN",
+      "zh_CN.UTF-8",
+      "zh-SG",
+      "zh-Hans",
+      "zh-TW",
+      "zh_TW",
+      "zh-HK",
+      "zh-MO",
+      "zh-Hant",
+      "zh-Hant-TW",
+      "ZH-hk",
+    ] {
+      assert!(
+        is_chinese_locale_tag(tag),
+        "expected Chinese locale for {tag}"
+      );
     }
-    for tag in ["", "   ", "en", "en-US", "ja-JP", "ko-KR", "fr-FR", "de_DE.UTF-8", "C", "POSIX", "zhx"] {
-      assert!(!is_chinese_locale_tag(tag), "expected English fallback for {tag}");
+    for tag in [
+      "",
+      "   ",
+      "en",
+      "en-US",
+      "ja-JP",
+      "ko-KR",
+      "fr-FR",
+      "de_DE.UTF-8",
+      "C",
+      "POSIX",
+      "zhx",
+    ] {
+      assert!(
+        !is_chinese_locale_tag(tag),
+        "expected English fallback for {tag}"
+      );
     }
   }
 }

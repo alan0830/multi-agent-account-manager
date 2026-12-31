@@ -16,11 +16,26 @@ const PROTECTED_SCHEMA: i64 = 3;
 const CLEANUP_PENDING_SCHEMA: i64 = 103;
 #[cfg(windows)]
 const CREDENTIAL_TABLES: &[&str] = &[
-  "state", "accounts", "external_agents", "proxy_pools", "proxy_nodes", "custom_providers",
+  "state",
+  "accounts",
+  "external_agents",
+  "proxy_pools",
+  "proxy_nodes",
+  "custom_providers",
 ];
 const TABLES: &[&str] = &[
-  "state", "accounts", "groups", "group_members", "conversations", "topics", "proxy_pools",
-  "proxy_nodes", "external_agents", "custom_providers", "prompt_templates", "notes",
+  "state",
+  "accounts",
+  "groups",
+  "group_members",
+  "conversations",
+  "topics",
+  "proxy_pools",
+  "proxy_nodes",
+  "external_agents",
+  "custom_providers",
+  "prompt_templates",
+  "notes",
 ];
 const GROUP_WINDOW: usize = 120;
 const DIRECT_WINDOW: usize = 80;
@@ -58,7 +73,10 @@ fn account_id(provider: &ProviderId, uuid: &str) -> String {
 }
 
 fn chat_id(chat: &CueDirectChatRecord) -> String {
-  account_id(chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()), &chat.account_uuid)
+  account_id(
+    chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()),
+    &chat.account_uuid,
+  )
 }
 
 fn direct_owner(id: &str, topic: Option<&str>) -> String {
@@ -88,7 +106,7 @@ fn create_schema(connection: &Connection) -> DbResult<()> {
        owner TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
        PRIMARY KEY(owner, id),
        FOREIGN KEY(owner, id) REFERENCES messages(owner, id) ON DELETE CASCADE
-     ) WITHOUT ROWID;"
+     ) WITHOUT ROWID;",
   )?;
   connection.pragma_update(None, "user_version", SCHEMA)?;
   Ok(())
@@ -97,14 +115,18 @@ fn create_schema(connection: &Connection) -> DbResult<()> {
 fn encode_payload(plaintext: String) -> DbResult<String> {
   // Every JSON-bearing table uses the same envelope on Windows; the
   // protection helper intentionally preserves the non-Windows format.
-  Ok(String::from_utf8(credential_protection::protect_for_disk(plaintext.as_bytes())?)?)
+  Ok(String::from_utf8(credential_protection::protect_for_disk(
+    plaintext.as_bytes(),
+  )?)?)
 }
 
 fn decode_payload(table: &str, stored: String) -> DbResult<String> {
   if credential_protection::needs_migration(stored.as_bytes()) {
     return Err(format!("{table} 本機資料未受 Windows DPAPI 保護，已停止讀取").into());
   }
-  Ok(String::from_utf8(credential_protection::unprotect_from_disk(stored.as_bytes())?)?)
+  Ok(String::from_utf8(
+    credential_protection::unprotect_from_disk(stored.as_bytes())?,
+  )?)
 }
 
 fn parse_payload<T: DeserializeOwned>(table: &str, plaintext: &str) -> DbResult<T> {
@@ -124,7 +146,11 @@ fn migrate_payload_rows(connection: &Connection, from_schema: i64) -> DbResult<(
       let rows = {
         // Keyset pagination can use the primary key instead of re-scanning
         // the entire table on each page.
-        let where_clause = if last_key.is_some() { "WHERE (owner,id) > (?1,?2)" } else { "" };
+        let where_clause = if last_key.is_some() {
+          "WHERE (owner,id) > (?1,?2)"
+        } else {
+          ""
+        };
         let mut statement = connection.prepare(&format!(
           "SELECT owner,id,payload FROM {table} {where_clause} ORDER BY owner,id LIMIT 16"
         ))?;
@@ -134,19 +160,30 @@ fn migrate_payload_rows(connection: &Connection, from_schema: i64) -> DbResult<(
         };
         let mut page = Vec::new();
         while let Some(row) = rows.next()? {
-          page.push((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?));
+          page.push((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+          ));
         }
         page
       };
-      if rows.is_empty() { break; }
+      if rows.is_empty() {
+        break;
+      }
       for (owner, id, payload) in rows {
         let needs_migration = credential_protection::needs_migration(payload.as_bytes());
-        if needs_migration && (from_schema == CLEANUP_PENDING_SCHEMA
-          || (from_schema == CREDENTIAL_SCHEMA && CREDENTIAL_TABLES.contains(&table)))
+        if needs_migration
+          && (from_schema == CLEANUP_PENDING_SCHEMA
+            || (from_schema == CREDENTIAL_SCHEMA && CREDENTIAL_TABLES.contains(&table)))
         {
           return Err(format!("{table} 已標記加密的本機資料缺少 DPAPI 封套，已停止遷移").into());
         }
-        let plaintext = if needs_migration { payload.clone() } else { decode_payload(table, payload.clone())? };
+        let plaintext = if needs_migration {
+          payload.clone()
+        } else {
+          decode_payload(table, payload.clone())?
+        };
         // Validate old history as well as the live window. Generic metadata
         // JSON is also validated by Reader::load before committing.
         match table {
@@ -156,8 +193,12 @@ fn migrate_payload_rows(connection: &Connection, from_schema: i64) -> DbResult<(
               return Err("歷史消息標識不匹配，已停止遷移".into());
             }
           }
-          "tasks" => { let _: GroupReplyTask = parse_payload(table, &plaintext)?; }
-          _ => { let _: Value = parse_payload(table, &plaintext)?; }
+          "tasks" => {
+            let _: GroupReplyTask = parse_payload(table, &plaintext)?;
+          }
+          _ => {
+            let _: Value = parse_payload(table, &plaintext)?;
+          }
         }
         if needs_migration {
           let encrypted = encode_payload(plaintext.clone())?;
@@ -183,10 +224,14 @@ fn migrate_payload_rows(connection: &Connection, from_schema: i64) -> DbResult<(
           OR MAX(m.position)<>COUNT(m.id)-1
           OR COUNT(DISTINCT m.position)<>COUNT(m.id)
           OR t.first_live<0 OR t.first_live>=COUNT(m.id)
-     )", [], |row| row.get(0),
+     )",
+    [],
+    |row| row.get(0),
   )?;
   let bad_fk: bool = connection.query_row(
-    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)", [], |row| row.get(0),
+    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+    [],
+    |row| row.get(0),
   )?;
   if bad_order || bad_fk {
     return Err("歷史消息完整性校驗失敗，已停止遷移".into());
@@ -214,13 +259,31 @@ fn cache_start(messages: &[GroupChatMessage], limit: usize) -> usize {
     return 0;
   }
   for (position, message) in messages.iter().enumerate() {
-    if matches!(message.status, GroupReplyStatus::Queued | GroupReplyStatus::Sending
-      | GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling | GroupReplyStatus::WaitingApproval)
-      || message.task.as_ref().is_some_and(|task| task.submission_unconfirmed)
+    if matches!(
+      message.status,
+      GroupReplyStatus::Queued
+        | GroupReplyStatus::Sending
+        | GroupReplyStatus::Streaming
+        | GroupReplyStatus::Reconciling
+        | GroupReplyStatus::WaitingApproval
+    ) || message
+      .task
+      .as_ref()
+      .is_some_and(|task| task.submission_unconfirmed)
     {
-      let parent = message.task.as_ref().and_then(|task| {
-        messages[..position].iter().position(|item| item.id == task.user_msg_id)
-      }).or_else(|| messages[..position].iter().rposition(|item| item.role == "user"));
+      let parent = message
+        .task
+        .as_ref()
+        .and_then(|task| {
+          messages[..position]
+            .iter()
+            .position(|item| item.id == task.user_msg_id)
+        })
+        .or_else(|| {
+          messages[..position]
+            .iter()
+            .rposition(|item| item.role == "user")
+        });
       start = start.min(parent.unwrap_or(position));
     }
   }
@@ -236,7 +299,12 @@ struct Writer<'a> {
 
 impl Writer<'_> {
   fn put(
-    &mut self, table: &'static str, owner: &str, id: &str, position: usize, record: &impl Serialize,
+    &mut self,
+    table: &'static str,
+    owner: &str,
+    id: &str,
+    position: usize,
+    record: &impl Serialize,
   ) -> DbResult<()> {
     let payload = serde_json::to_string(record)?;
     let key = (table, owner.to_owned(), id.to_owned());
@@ -244,15 +312,21 @@ impl Writer<'_> {
     if self.old.rows.get(&key) != Some(&stamp) {
       let payload = encode_payload(payload)?;
       if table == "tasks" {
-        self.connection.prepare_cached(
-          "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
-           ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload"
-        )?.execute(params![owner, id, payload])?;
+        self
+          .connection
+          .prepare_cached(
+            "INSERT INTO tasks(owner,id,payload) VALUES(?1,?2,?3)
+           ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload",
+          )?
+          .execute(params![owner, id, payload])?;
       } else {
-        self.connection.prepare_cached(&format!(
-          "INSERT INTO {table}(owner,id,position,payload) VALUES(?1,?2,?3,?4)
+        self
+          .connection
+          .prepare_cached(&format!(
+            "INSERT INTO {table}(owner,id,position,payload) VALUES(?1,?2,?3,?4)
            ON CONFLICT(owner,id) DO UPDATE SET position=excluded.position,payload=excluded.payload"
-        ))?.execute(params![owner, id, position, payload])?;
+          ))?
+          .execute(params![owner, id, position, payload])?;
       }
     }
     if self.next.rows.insert(key, stamp).is_some() {
@@ -262,7 +336,11 @@ impl Writer<'_> {
   }
 
   fn collection<T: Serialize>(
-    &mut self, table: &'static str, owner: &str, items: &[T], id: impl Fn(&T) -> String,
+    &mut self,
+    table: &'static str,
+    owner: &str,
+    items: &[T],
+    id: impl Fn(&T) -> String,
   ) -> DbResult<()> {
     for (position, item) in items.iter().enumerate() {
       self.put(table, owner, &id(item), position, item)?;
@@ -270,7 +348,12 @@ impl Writer<'_> {
     Ok(())
   }
 
-  fn messages(&mut self, owner: String, messages: &[GroupChatMessage], limit: usize) -> DbResult<()> {
+  fn messages(
+    &mut self,
+    owner: String,
+    messages: &[GroupChatMessage],
+    limit: usize,
+  ) -> DbResult<()> {
     if messages.is_empty() {
       return Ok(());
     }
@@ -280,10 +363,13 @@ impl Writer<'_> {
       return Err("会话标识重复，已取消保存".into());
     }
     if self.old.starts.get(&owner) != Some(&start) {
-      self.connection.prepare_cached(
-        "INSERT INTO threads(owner,first_live) VALUES(?1,?2)
-         ON CONFLICT(owner) DO UPDATE SET first_live=excluded.first_live"
-      )?.execute(params![owner, start])?;
+      self
+        .connection
+        .prepare_cached(
+          "INSERT INTO threads(owner,first_live) VALUES(?1,?2)
+         ON CONFLICT(owner) DO UPDATE SET first_live=excluded.first_live",
+        )?
+        .execute(params![owner, start])?;
     }
     for (offset, message) in messages.iter().enumerate() {
       let position = base + offset;
@@ -319,67 +405,118 @@ impl Writer<'_> {
 
   fn write(mut self, store: &AccountsStoreFile) -> DbResult<Index> {
     self.put("state", "", "settings", 0, &store.settings)?;
-    self.put("state", "", "session", 1, &(store.version, &store.last_committed, &store.pending_cleanup))?;
+    self.put(
+      "state",
+      "",
+      "session",
+      1,
+      &(store.version, &store.last_committed, &store.pending_cleanup),
+    )?;
     self.put("state", "", "cloud_account", 2, &store.cloud_account)?;
-    self.collection("accounts", "", &store.accounts, |account| account_id(&account.provider_id, &account.uuid))?;
-    self.collection("external_agents", "", &store.external_agents, |agent| agent.id.clone())?;
-    self.collection("custom_providers", "", &store.custom_providers, |provider| provider.id.clone())?;
-    self.collection("prompt_templates", "", &store.prompt_templates, |template| template.id.clone())?;
+    self.collection("accounts", "", &store.accounts, |account| {
+      account_id(&account.provider_id, &account.uuid)
+    })?;
+    self.collection("external_agents", "", &store.external_agents, |agent| {
+      agent.id.clone()
+    })?;
+    self.collection(
+      "custom_providers",
+      "",
+      &store.custom_providers,
+      |provider| provider.id.clone(),
+    )?;
+    self.collection(
+      "prompt_templates",
+      "",
+      &store.prompt_templates,
+      |template| template.id.clone(),
+    )?;
     self.collection("notes", "", &store.notes, |note| note.id.clone())?;
     for (position, pool) in store.proxy_pools.iter().enumerate() {
       let mut head = pool.clone();
       head.subscription_nodes.clear();
       self.put("proxy_pools", "", &pool.id, position, &head)?;
-      self.collection("proxy_nodes", &pool.id, &pool.subscription_nodes, |node| node.id.clone())?;
+      self.collection("proxy_nodes", &pool.id, &pool.subscription_nodes, |node| {
+        node.id.clone()
+      })?;
     }
     for (position, group) in store.group_chats.iter().enumerate() {
       let head = GroupChatRecord {
-        id: group.id.clone(), name: group.name.clone(), created_at_ms: group.created_at_ms,
-        shared_context: group.shared_context.clone(), shared_skills: group.shared_skills.clone(),
-        member_roles: group.member_roles.clone(), workflow_mode: group.workflow_mode,
-        max_relay_hops: group.max_relay_hops, commander: group.commander.clone(),
-        thread_bindings: group.thread_bindings.clone(), cross_member_context: group.cross_member_context,
+        id: group.id.clone(),
+        name: group.name.clone(),
+        created_at_ms: group.created_at_ms,
+        shared_context: group.shared_context.clone(),
+        shared_skills: group.shared_skills.clone(),
+        member_roles: group.member_roles.clone(),
+        workflow_mode: group.workflow_mode,
+        max_relay_hops: group.max_relay_hops,
+        commander: group.commander.clone(),
+        thread_bindings: group.thread_bindings.clone(),
+        cross_member_context: group.cross_member_context,
         allow_relay_return: group.allow_relay_return,
         max_revisits_per_member: group.max_revisits_per_member,
         task_cards: group.task_cards.clone(),
         relay_templates: group.relay_templates.clone(),
         automation: group.automation.clone(),
         muse_session_mode: group.muse_session_mode.clone(),
-        members: Vec::new(), messages: Vec::new(),
+        members: Vec::new(),
+        messages: Vec::new(),
       };
       self.put("groups", "", &group.id, position, &head)?;
-      self.collection("group_members", &group.id, &group.members, |member| account_id(&member.provider_id, &member.uuid))?;
+      self.collection("group_members", &group.id, &group.members, |member| {
+        account_id(&member.provider_id, &member.uuid)
+      })?;
       self.messages(format!("group:{}", group.id), &group.messages, GROUP_WINDOW)?;
     }
     for (position, chat) in store.cue_direct_chats.iter().enumerate() {
       let id = chat_id(chat);
       let head = CueDirectChatRecord {
-        provider_id: chat.provider_id.clone(), account_uuid: chat.account_uuid.clone(),
-        thread_url: chat.thread_url.clone(), last_remote_event_id: chat.last_remote_event_id.clone(),
-        active_topic_id: chat.active_topic_id.clone(), active_topic_title: chat.active_topic_title.clone(),
-        archived_topics: Vec::new(), messages: Vec::new(),
+        provider_id: chat.provider_id.clone(),
+        account_uuid: chat.account_uuid.clone(),
+        thread_url: chat.thread_url.clone(),
+        last_remote_event_id: chat.last_remote_event_id.clone(),
+        active_topic_id: chat.active_topic_id.clone(),
+        active_topic_title: chat.active_topic_title.clone(),
+        archived_topics: Vec::new(),
+        messages: Vec::new(),
       };
       self.put("conversations", "", &id, position, &head)?;
-      self.messages(direct_owner(&id, chat.active_topic_id.as_deref()), &chat.messages, DIRECT_WINDOW)?;
+      self.messages(
+        direct_owner(&id, chat.active_topic_id.as_deref()),
+        &chat.messages,
+        DIRECT_WINDOW,
+      )?;
       for (topic_position, topic) in chat.archived_topics.iter().enumerate() {
         let head = DirectChatTopic {
-          id: topic.id.clone(), title: topic.title.clone(), thread_url: topic.thread_url.clone(),
-          last_remote_event_id: topic.last_remote_event_id.clone(), updated_at_ms: topic.updated_at_ms,
+          id: topic.id.clone(),
+          title: topic.title.clone(),
+          thread_url: topic.thread_url.clone(),
+          last_remote_event_id: topic.last_remote_event_id.clone(),
+          updated_at_ms: topic.updated_at_ms,
           messages: Vec::new(),
         };
         self.put("topics", &id, &topic.id, topic_position, &head)?;
-        self.messages(direct_owner(&id, Some(&topic.id)), &topic.messages, DIRECT_WINDOW)?;
+        self.messages(
+          direct_owner(&id, Some(&topic.id)),
+          &topic.messages,
+          DIRECT_WINDOW,
+        )?;
       }
     }
 
     for owner in self.old.starts.keys() {
       if !self.next.starts.contains_key(owner) {
-        self.connection.prepare_cached("DELETE FROM threads WHERE owner=?1")?.execute([owner])?;
+        self
+          .connection
+          .prepare_cached("DELETE FROM threads WHERE owner=?1")?
+          .execute([owner])?;
       }
     }
     for key @ (table, owner, id) in self.old.rows.keys() {
       if !self.next.rows.contains_key(key) {
-        self.connection.prepare_cached(&format!("DELETE FROM {table} WHERE owner=?1 AND id=?2"))?
+        self
+          .connection
+          .prepare_cached(&format!("DELETE FROM {table} WHERE owner=?1 AND id=?2"))?
           .execute(params![owner, id])?;
       }
     }
@@ -397,7 +534,11 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-  fn collection<T: DeserializeOwned>(&mut self, table: &'static str, owner: &str) -> DbResult<Vec<T>> {
+  fn collection<T: DeserializeOwned>(
+    &mut self,
+    table: &'static str,
+    owner: &str,
+  ) -> DbResult<Vec<T>> {
     let mut statement = self.connection.prepare_cached(&format!(
       "SELECT id,position,payload FROM {table} WHERE owner=?1 ORDER BY position"
     ))?;
@@ -407,7 +548,10 @@ impl Reader<'_> {
       let id = row.get(0)?;
       let position = row.get(1)?;
       let payload = decode_payload(table, row.get(2)?)?;
-      self.index.rows.insert((table, owner.to_owned(), id), (position, Sha256::digest(payload.as_bytes()).into()));
+      self.index.rows.insert(
+        (table, owner.to_owned(), id),
+        (position, Sha256::digest(payload.as_bytes()).into()),
+      );
       items.push(parse_payload(table, &payload)?);
     }
     Ok(items)
@@ -420,7 +564,7 @@ impl Reader<'_> {
     let mut statement = self.connection.prepare_cached(
       "SELECT m.id,m.position,m.payload,t.payload FROM messages m
        LEFT JOIN tasks t ON m.owner=t.owner AND m.id=t.id
-       WHERE m.owner=?1 AND m.position>=?2 ORDER BY m.position"
+       WHERE m.owner=?1 AND m.position>=?2 ORDER BY m.position",
     )?;
     let first = if self.full { 0 } else { start };
     let mut rows = statement.query(params![&owner, first])?;
@@ -434,13 +578,19 @@ impl Reader<'_> {
         return Err("消息标识或顺序不匹配".into());
       }
       if position >= start {
-        self.index.rows.insert(("messages", owner.clone(), id.clone()), (position, Sha256::digest(payload.as_bytes()).into()));
+        self.index.rows.insert(
+          ("messages", owner.clone(), id.clone()),
+          (position, Sha256::digest(payload.as_bytes()).into()),
+        );
       }
       if let Some(stored_task) = row.get::<_, Option<String>>(3)? {
         let task = decode_payload("tasks", stored_task)?;
         message.task = Some(parse_payload("tasks", &task)?);
         if position >= start {
-          self.index.rows.insert(("tasks", owner.clone(), id), (position, Sha256::digest(task.as_bytes()).into()));
+          self.index.rows.insert(
+            ("tasks", owner.clone(), id),
+            (position, Sha256::digest(task.as_bytes()).into()),
+          );
         }
       }
       messages.push(message);
@@ -452,9 +602,14 @@ impl Reader<'_> {
   }
 
   fn load(connection: &Connection, full: bool) -> DbResult<(AccountsStoreFile, Index)> {
-    let mut reader = Reader { connection, full, index: Index::default() };
+    let mut reader = Reader {
+      connection,
+      full,
+      index: Index::default(),
+    };
     let mut statement = connection.prepare("SELECT owner,first_live FROM threads")?;
-    reader.index.starts = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    reader.index.starts = statement
+      .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
       .collect::<rusqlite::Result<_>>()?;
     let mut state: Vec<Value> = reader.collection("state", "")?;
     if state.len() < 2 || state.len() > 3 {
@@ -465,12 +620,16 @@ impl Reader<'_> {
     } else {
       CloudAccountSession::default()
     };
-    let (version, last_committed, pending_cleanup) = serde_json::from_value(state.remove(1)).map_err(|_| "本機工作階段資料格式無效")?;
+    let (version, last_committed, pending_cleanup) =
+      serde_json::from_value(state.remove(1)).map_err(|_| "本機工作階段資料格式無效")?;
     if version != STORE_VERSION {
       return Err("不支持此账号数据版本".into());
     }
     let mut store = AccountsStoreFile {
-      version, last_committed, pending_cleanup, settings: serde_json::from_value(state.remove(0)).map_err(|_| "本機設定資料格式無效")?,
+      version,
+      last_committed,
+      pending_cleanup,
+      settings: serde_json::from_value(state.remove(0)).map_err(|_| "本機設定資料格式無效")?,
       accounts: reader.collection("accounts", "")?,
       group_chats: reader.collection("groups", "")?,
       cue_direct_chats: reader.collection("conversations", "")?,
@@ -505,15 +664,24 @@ fn conversations<'a>(
   chats: &'a mut [CueDirectChatRecord],
 ) -> impl Iterator<Item = (String, &'a mut Vec<GroupChatMessage>, usize)> {
   let groups = groups.iter_mut().map(|group| {
-    (format!("group:{}", group.id), &mut group.messages, GROUP_WINDOW)
+    (
+      format!("group:{}", group.id),
+      &mut group.messages,
+      GROUP_WINDOW,
+    )
   });
   let direct = chats.iter_mut().flat_map(|chat| {
     let id = chat_id(chat);
     let active = direct_owner(&id, chat.active_topic_id.as_deref());
-    std::iter::once((active, &mut chat.messages, DIRECT_WINDOW))
-      .chain(chat.archived_topics.iter_mut().map(move |topic| {
-        (direct_owner(&id, Some(&topic.id)), &mut topic.messages, DIRECT_WINDOW)
-      }))
+    std::iter::once((active, &mut chat.messages, DIRECT_WINDOW)).chain(
+      chat.archived_topics.iter_mut().map(move |topic| {
+        (
+          direct_owner(&id, Some(&topic.id)),
+          &mut topic.messages,
+          DIRECT_WINDOW,
+        )
+      }),
+    )
   });
   groups.chain(direct)
 }
@@ -535,26 +703,47 @@ fn prepare_topics(store: &mut AccountsStoreFile) {
 
 fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
   let mut changed = false;
-  let groups = store.group_chats.iter_mut().flat_map(|group| &mut group.messages);
+  let groups = store
+    .group_chats
+    .iter_mut()
+    .flat_map(|group| &mut group.messages);
   let direct = store.cue_direct_chats.iter_mut().flat_map(|chat| {
-    chat.messages.iter_mut().chain(chat.archived_topics.iter_mut().flat_map(|topic| &mut topic.messages))
+    chat.messages.iter_mut().chain(
+      chat
+        .archived_topics
+        .iter_mut()
+        .flat_map(|topic| &mut topic.messages),
+    )
   });
   for message in groups.chain(direct) {
-    if matches!(message.status, GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling) {
+    if matches!(
+      message.status,
+      GroupReplyStatus::Queued
+        | GroupReplyStatus::Sending
+        | GroupReplyStatus::Streaming
+        | GroupReplyStatus::Reconciling
+    ) {
       changed = true;
       if let Some(task) = &mut message.task {
-        task.submission_unconfirmed |=
-          matches!(message.status, GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling);
+        task.submission_unconfirmed |= matches!(
+          message.status,
+          GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling
+        );
       }
       if message.task.is_some() || message.content.trim().is_empty() {
         message.status = GroupReplyStatus::Error;
-        message.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+        message
+          .error
+          .get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
       } else {
         message.status = GroupReplyStatus::Done;
       }
     } else if message.status == GroupReplyStatus::WaitingApproval {
       let in_mem_only = message.pending_approval.as_ref().is_none_or(|ap| {
-        matches!(ap.provider.as_str(), "desktop" | "webview_input" | "webview_click")
+        matches!(
+          ap.provider.as_str(),
+          "desktop" | "webview_input" | "webview_click"
+        )
       });
       if in_mem_only {
         changed = true;
@@ -576,7 +765,7 @@ fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
 impl Database {
   fn filter_history(&self, store: &mut AccountsStoreFile) -> DbResult<()> {
     let mut query = self.connection.prepare_cached(
-      "SELECT EXISTS(SELECT 1 FROM messages WHERE owner=?1 AND id=?2 AND position<?3)"
+      "SELECT EXISTS(SELECT 1 FROM messages WHERE owner=?1 AND id=?2 AND position<?3)",
     )?;
     for (owner, messages, _) in conversations(&mut store.group_chats, &mut store.cue_direct_chats) {
       let Some(&start) = self.index.starts.get(&owner).filter(|start| **start > 0) else {
@@ -584,8 +773,13 @@ impl Database {
       };
       let mut duplicates = HashSet::new();
       for message in messages.iter() {
-        if !self.index.rows.contains_key(&("messages", owner.clone(), message.id.clone()))
-          && query.query_row(params![owner, &message.id, start], |row| row.get::<_, bool>(0))?
+        if !self
+          .index
+          .rows
+          .contains_key(&("messages", owner.clone(), message.id.clone()))
+          && query.query_row(params![owner, &message.id, start], |row| {
+            row.get::<_, bool>(0)
+          })?
         {
           duplicates.insert(message.id.clone());
         }
@@ -613,16 +807,27 @@ impl Database {
     let (mut store, index) = match version {
       0 => {
         let nonempty: bool = transaction.query_row(
-          "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |row| row.get(0)
+          "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",
+          [],
+          |row| row.get(0),
         )?;
         if nonempty || backup.try_exists()? {
           return Err("账号数据库未初始化且存在旧数据，已停止写入".into());
         }
         migrated = legacy.try_exists()?;
-        let mut source = if migrated { read_legacy(&legacy)? } else { AccountsStoreFile::default() };
+        let mut source = if migrated {
+          read_legacy(&legacy)?
+        } else {
+          AccountsStoreFile::default()
+        };
         prepare_topics(&mut source);
         create_schema(&transaction)?;
-        let writer = Writer { connection: &transaction, old: &Index::default(), next: Index::default(), messages: MessageWrites::All };
+        let writer = Writer {
+          connection: &transaction,
+          old: &Index::default(),
+          next: Index::default(),
+          messages: MessageWrites::All,
+        };
         writer.write(&source)?;
         let (copy, index) = Reader::load(&transaction, true)?;
         if copy != source {
@@ -641,7 +846,11 @@ impl Database {
       }
       SCHEMA => Reader::load(&transaction, false)?,
       PROTECTED_SCHEMA if cfg!(windows) => Reader::load(&transaction, false)?,
-      CREDENTIAL_SCHEMA | PROTECTED_SCHEMA | CLEANUP_PENDING_SCHEMA => return Err("此資料庫受 Windows DPAPI 保護，請在原 Windows 使用者下讀取或使用加密同步".into()),
+      CREDENTIAL_SCHEMA | PROTECTED_SCHEMA | CLEANUP_PENDING_SCHEMA => {
+        return Err(
+          "此資料庫受 Windows DPAPI 保護，請在原 Windows 使用者下讀取或使用加密同步".into(),
+        )
+      }
       _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
     };
     #[cfg(windows)]
@@ -685,7 +894,11 @@ impl Database {
     let mut found: Option<(String, usize, &GroupChatMessage)> = None;
     for group in &store.group_chats {
       if let Some(offset) = group.messages.iter().position(|m| m.id == target_id) {
-        found = Some((format!("group:{}", group.id), offset, &group.messages[offset]));
+        found = Some((
+          format!("group:{}", group.id),
+          offset,
+          &group.messages[offset],
+        ));
         break;
       }
     }
@@ -751,7 +964,9 @@ impl Database {
       return Ok(true);
     }
 
-    let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = self
+      .connection
+      .transaction_with_behavior(TransactionBehavior::Immediate)?;
     if msg_changed {
       let protected = encode_payload(msg_payload)?;
       transaction
@@ -801,8 +1016,15 @@ impl Database {
     if matches!(messages, MessageWrites::All) {
       self.filter_history(store)?;
     }
-    let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let writer = Writer { connection: &transaction, old: &self.index, next: Index::default(), messages };
+    let transaction = self
+      .connection
+      .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let writer = Writer {
+      connection: &transaction,
+      old: &self.index,
+      next: Index::default(),
+      messages,
+    };
     let next = writer.write(store)?;
     transaction.commit()?;
     self.index = next;
@@ -816,7 +1038,13 @@ impl AccountStorage {
     let directory = legacy.parent().unwrap_or_else(|| Path::new("."));
     match Database::open(directory) {
       Ok((database, store)) => (
-        Self { database: Some(Mutex::new(database)), legacy: None, error: None }, store, None
+        Self {
+          database: Some(Mutex::new(database)),
+          legacy: None,
+          error: None,
+        },
+        store,
+        None,
       ),
       Err(error) => {
         let database = directory.join("accounts.db");
@@ -831,19 +1059,34 @@ impl AccountStorage {
         };
         // Never fall back to unprotected legacy storage after a Windows
         // cryptographic or migration error; keep original files and stop writes.
-        if !cfg!(windows) && uninitialized && matches!(directory.join("accounts.json.bak").try_exists(), Ok(false)) {
+        if !cfg!(windows)
+          && uninitialized
+          && matches!(directory.join("accounts.json.bak").try_exists(), Ok(false))
+        {
           if let Ok(mut store) = read_legacy(legacy) {
             recover_interrupted(&mut store);
             return (
-              Self { database: None, legacy: Some(legacy.to_path_buf()), error: None }, store,
-              Some(format!("数据迁移未完成，暂用原存储，下次启动自动重试：{error}")),
+              Self {
+                database: None,
+                legacy: Some(legacy.to_path_buf()),
+                error: None,
+              },
+              store,
+              Some(format!(
+                "数据迁移未完成，暂用原存储，下次启动自动重试：{error}"
+              )),
             );
           }
         }
         let notice = format!("无法加载本地账号数据，已停止写入并保留原文件：{error}");
         (
-          Self { database: None, legacy: None, error: Some(notice.clone()) },
-          AccountsStoreFile::default(), Some(notice),
+          Self {
+            database: None,
+            legacy: None,
+            error: Some(notice.clone()),
+          },
+          AccountsStoreFile::default(),
+          Some(notice),
         )
       }
     }
@@ -854,23 +1097,41 @@ impl AccountStorage {
   }
 
   pub fn history_starts(&self) -> HashMap<String, usize> {
-    let Some(database) = self.database.as_ref().and_then(|database| database.lock().ok()) else {
+    let Some(database) = self
+      .database
+      .as_ref()
+      .and_then(|database| database.lock().ok())
+    else {
       return HashMap::new();
     };
-    database.index.starts.iter().filter(|(_, start)| **start > 0)
-      .map(|(key, start)| (key.clone(), *start)).collect()
+    database
+      .index
+      .starts
+      .iter()
+      .filter(|(_, start)| **start > 0)
+      .map(|(key, start)| (key.clone(), *start))
+      .collect()
   }
 
   pub fn include_history(
-    &self, groups: &mut [GroupChatRecord], chats: &mut [CueDirectChatRecord],
+    &self,
+    groups: &mut [GroupChatRecord],
+    chats: &mut [CueDirectChatRecord],
   ) -> Result<(), String> {
-    if let Some(error) = &self.error { return Err(error.clone()); }
+    if let Some(error) = &self.error {
+      return Err(error.clone());
+    }
     let Some(database) = &self.database else {
       return Ok(());
     };
     let database = database.lock().map_err(|_| "数据库状态异常")?;
     for (owner, messages, _) in conversations(groups, chats) {
-      let start = database.index.starts.get(&owner).copied().unwrap_or_default();
+      let start = database
+        .index
+        .starts
+        .get(&owner)
+        .copied()
+        .unwrap_or_default();
       if start == 0 {
         continue;
       }
@@ -887,7 +1148,9 @@ impl AccountStorage {
     query: &str,
     limit: usize,
   ) -> Result<Vec<GroupChatMessage>, String> {
-    if let Some(error) = &self.error { return Err(error.clone()); }
+    if let Some(error) = &self.error {
+      return Err(error.clone());
+    }
     let q = query.trim().to_lowercase();
     if q.is_empty() || limit == 0 {
       return Ok(Vec::new());
@@ -906,8 +1169,8 @@ impl AccountStorage {
       .map_err(|e| format!("读取群聊历史失败: {e}"))?;
     let mut hits = Vec::new();
     for raw in rows {
-      let payload = decode_payload("messages", raw.map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+      let payload =
+        decode_payload("messages", raw.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
       let msg: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
       if msg.content.to_lowercase().contains(&q) || msg.sender_name.to_lowercase().contains(&q) {
         hits.push(msg);
@@ -920,19 +1183,26 @@ impl AccountStorage {
   }
 
   pub fn find_sync_blob_sha256(&self, safe_name: &str) -> Result<Option<String>, String> {
-    if let Some(error) = &self.error { return Err(error.clone()); }
-    let Some(database) = &self.database else { return Ok(None); };
+    if let Some(error) = &self.error {
+      return Err(error.clone());
+    }
+    let Some(database) = &self.database else {
+      return Ok(None);
+    };
     let database = database.lock().map_err(|_| "資料庫狀態異常".to_string())?;
     // DPAPI ciphertext cannot use SQLite instr(payload, ...). Scan and decode
     // one row at a time. This cold-history path is called only if in-memory
     // media lookup fails, not for every message render.
-    let mut statement = database.connection.prepare_cached("SELECT payload FROM messages")
+    let mut statement = database
+      .connection
+      .prepare_cached("SELECT payload FROM messages")
       .map_err(|e| e.to_string())?;
     let mut rows = statement.query([]).map_err(|e| e.to_string())?;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
       let stored: String = row.get(0).map_err(|e| e.to_string())?;
       let payload = decode_payload("messages", stored).map_err(|e| e.to_string())?;
-      let message: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
+      let message: GroupChatMessage =
+        parse_payload("messages", &payload).map_err(|e| e.to_string())?;
       if let Some(sha) = message.media.into_iter().find_map(|m| {
         if m.local_path.as_deref().map(str::trim) == Some(safe_name) {
           m.sync_blob_sha256
@@ -946,23 +1216,40 @@ impl AccountStorage {
     Ok(None)
   }
 
-  pub fn history(directory: &Path, owner: &str, before: usize) -> Result<Vec<GroupChatMessage>, String> {
+  pub fn history(
+    directory: &Path,
+    owner: &str,
+    before: usize,
+  ) -> Result<Vec<GroupChatMessage>, String> {
     let mut connection = Connection::open_with_flags(
-      directory.join("accounts.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-    ).map_err(|error| error.to_string())?;
+      directory.join("accounts.db"),
+      rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|error| error.to_string())?;
     connection
       .busy_timeout(std::time::Duration::from_secs(5))
       .map_err(|error| error.to_string())?;
-    let transaction = connection.transaction().map_err(|error| error.to_string())?;
-    let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))
+    let transaction = connection
+      .transaction()
       .map_err(|error| error.to_string())?;
-    let expected = if cfg!(windows) { PROTECTED_SCHEMA } else { SCHEMA };
+    let version: i64 = transaction
+      .query_row("PRAGMA user_version", [], |row| row.get(0))
+      .map_err(|error| error.to_string())?;
+    let expected = if cfg!(windows) {
+      PROTECTED_SCHEMA
+    } else {
+      SCHEMA
+    };
     if version != expected {
       return Err("本機資料庫尚未完成遷移或版本不相容，已停止讀取歷史消息".to_string());
     }
-    let start: usize = transaction.query_row(
-      "SELECT COALESCE((SELECT first_live FROM threads WHERE owner=?1), 0)", [owner], |row| row.get(0)
-    ).map_err(|error| error.to_string())?;
+    let start: usize = transaction
+      .query_row(
+        "SELECT COALESCE((SELECT first_live FROM threads WHERE owner=?1), 0)",
+        [owner],
+        |row| row.get(0),
+      )
+      .map_err(|error| error.to_string())?;
     if before == 0 || before > start {
       return Err("当前会话已变更，请重新加载".into());
     }
@@ -970,22 +1257,29 @@ impl AccountStorage {
   }
 
   fn read_history(
-    connection: &Connection, owner: &str, before: usize, limit: usize,
+    connection: &Connection,
+    owner: &str,
+    before: usize,
+    limit: usize,
   ) -> Result<Vec<GroupChatMessage>, String> {
-    let mut statement = connection.prepare_cached(
-      "SELECT m.payload,t.payload FROM messages m
+    let mut statement = connection
+      .prepare_cached(
+        "SELECT m.payload,t.payload FROM messages m
        LEFT JOIN tasks t ON m.owner=t.owner AND m.id=t.id
-       WHERE m.owner=?1 AND m.position<?2 ORDER BY m.position DESC LIMIT ?3"
-    ).map_err(|error| error.to_string())?;
-    let rows = statement.query_map(params![owner, before, limit], |row| {
-      Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-    })
+       WHERE m.owner=?1 AND m.position<?2 ORDER BY m.position DESC LIMIT ?3",
+      )
+      .map_err(|error| error.to_string())?;
+    let rows = statement
+      .query_map(params![owner, before, limit], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+      })
       .map_err(|error| error.to_string())?;
     let mut messages = Vec::new();
     for row in rows {
       let (stored, task) = row.map_err(|error| error.to_string())?;
       let payload = decode_payload("messages", stored).map_err(|e| e.to_string())?;
-      let mut message: GroupChatMessage = parse_payload("messages", &payload).map_err(|e| e.to_string())?;
+      let mut message: GroupChatMessage =
+        parse_payload("messages", &payload).map_err(|e| e.to_string())?;
       message.task = match task {
         Some(stored) => {
           let task = decode_payload("tasks", stored).map_err(|e| e.to_string())?;
@@ -1002,15 +1296,27 @@ impl AccountStorage {
     Ok(messages)
   }
 
-  pub fn save(&mut self, store: &mut AccountsStoreFile, messages: MessageWrites<'_>) -> Result<(), String> {
+  pub fn save(
+    &mut self,
+    store: &mut AccountsStoreFile,
+    messages: MessageWrites<'_>,
+  ) -> Result<(), String> {
     if let Some(database) = &mut self.database {
-      return database.get_mut().map_err(|_| "数据库状态异常".to_string())?
-        .save(store, messages).map_err(|error| format!("保存本地数据失败：{error}"));
+      return database
+        .get_mut()
+        .map_err(|_| "数据库状态异常".to_string())?
+        .save(store, messages)
+        .map_err(|error| format!("保存本地数据失败：{error}"));
     }
     if let Some(legacy) = &self.legacy {
       return save_store_atomic(legacy, store);
     }
-    Err(self.error.clone().unwrap_or_else(|| "本地存储不可用".to_string()))
+    Err(
+      self
+        .error
+        .clone()
+        .unwrap_or_else(|| "本地存储不可用".to_string()),
+    )
   }
 }
 
@@ -1022,7 +1328,8 @@ mod tests {
 
   impl TempDir {
     fn new(prefix: &str) -> Self {
-      let path = std::env::temp_dir().join(format!("diehao-db-{prefix}-{}", Uuid::new_v4().simple()));
+      let path =
+        std::env::temp_dir().join(format!("diehao-db-{prefix}-{}", Uuid::new_v4().simple()));
       fs::create_dir_all(&path).unwrap();
       Self(path)
     }
@@ -1039,7 +1346,11 @@ mod tests {
       id: id.to_string(),
       role: role.to_string(),
       sender: None,
-      sender_name: if role == "user" { "我".to_string() } else { "AI".to_string() },
+      sender_name: if role == "user" {
+        "我".to_string()
+      } else {
+        "AI".to_string()
+      },
       content: content.to_string(),
       created_at_ms: 1_700_000_000_000,
       status,
@@ -1125,12 +1436,22 @@ mod tests {
     initial.settings.browser_bridge.token = "fictional-browser-bridge-token-77".into();
     initial.cloud_account.access_token = "test-oauth-token-33".into();
     initial.external_agents.push(ExternalAgentRecord {
-      id: Uuid::new_v4().to_string(), kind: ExternalAgentKind::OpenaiApi,
-      name: "test".into(), base_url: "https://example.invalid".into(),
-      api_key: "test-provider-key-44".into(), model: "test-model".into(),
-      command: String::new(), args: Vec::new(), workdir: None, created_at_ms: 1,
-      provider_preset: String::new(), supports_vision: false, enable_computer_use: false,
-      host_device_id: None, host_device_name: None, avatar_url: None,
+      id: Uuid::new_v4().to_string(),
+      kind: ExternalAgentKind::OpenaiApi,
+      name: "test".into(),
+      base_url: "https://example.invalid".into(),
+      api_key: "test-provider-key-44".into(),
+      model: "test-model".into(),
+      command: String::new(),
+      args: Vec::new(),
+      workdir: None,
+      created_at_ms: 1,
+      provider_preset: String::new(),
+      supports_vision: false,
+      enable_computer_use: false,
+      host_device_id: None,
+      host_device_name: None,
+      avatar_url: None,
     });
     // Build the actual v1 schema and emulate the original plaintext row format
     // (not the current Writer's DPAPI format). Include a historic backup.
@@ -1138,21 +1459,42 @@ mod tests {
       let connection = Connection::open(&db_path).unwrap();
       create_schema(&connection).unwrap();
       let writer = Writer {
-        connection: &connection, old: &Index::default(), next: Index::default(),
+        connection: &connection,
+        old: &Index::default(),
+        next: Index::default(),
         messages: MessageWrites::All,
       };
       writer.write(&initial).unwrap();
-      connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=OFF;").unwrap();
+      connection
+        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=OFF;")
+        .unwrap();
       for &table in CREDENTIAL_TABLES {
-        let mut stmt = connection.prepare(&format!("SELECT owner,id,payload FROM {table}")).unwrap();
-        let rows = stmt.query_map([], |row| Ok((
-          row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-        ))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let mut stmt = connection
+          .prepare(&format!("SELECT owner,id,payload FROM {table}"))
+          .unwrap();
+        let rows = stmt
+          .query_map([], |row| {
+            Ok((
+              row.get::<_, String>(0)?,
+              row.get::<_, String>(1)?,
+              row.get::<_, String>(2)?,
+            ))
+          })
+          .unwrap()
+          .collect::<rusqlite::Result<Vec<_>>>()
+          .unwrap();
         drop(stmt);
         for (owner, id, protected) in rows {
-          let plaintext = String::from_utf8(credential_protection::unprotect_from_disk(protected.as_bytes()).unwrap()).unwrap();
-          connection.execute(&format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
-            params![plaintext, owner, id]).unwrap();
+          let plaintext = String::from_utf8(
+            credential_protection::unprotect_from_disk(protected.as_bytes()).unwrap(),
+          )
+          .unwrap();
+          connection
+            .execute(
+              &format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+              params![plaintext, owner, id],
+            )
+            .unwrap();
         }
       }
     }
@@ -1164,24 +1506,46 @@ mod tests {
     assert_eq!(initial, loaded);
     {
       let conn = Connection::open(&db_path).unwrap();
-      let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
       assert_eq!(version, PROTECTED_SCHEMA);
-      let payload: String = conn.query_row("SELECT payload FROM external_agents", [], |r| r.get(0)).unwrap();
+      let payload: String = conn
+        .query_row("SELECT payload FROM external_agents", [], |r| r.get(0))
+        .unwrap();
       assert!(credential_protection::is_protected(payload.as_bytes()));
     }
-    assert!(credential_protection::is_protected(&fs::read(&backup).unwrap()));
+    assert!(credential_protection::is_protected(
+      &fs::read(&backup).unwrap()
+    ));
     assert_eq!(read_legacy(&backup).unwrap(), initial);
     loaded.external_agents[0].api_key = "test-provider-key-55".into();
     storage.save(&mut loaded, MessageWrites::All).unwrap();
     drop(storage);
 
-    for path in [&db_path, &db_path.with_file_name("accounts.db-wal"), &backup] {
-      let Ok(disk) = fs::read(path) else { continue; };
+    for path in [
+      &db_path,
+      &db_path.with_file_name("accounts.db-wal"),
+      &backup,
+    ] {
+      let Ok(disk) = fs::read(path) else {
+        continue;
+      };
       for secret in [
-        "test-gateway-key-11", "test-sync-secret-22", "test-oauth-token-33",
-        "test-provider-key-44", "test-provider-key-55", "fictional-mcp-token-66", "fictional-browser-bridge-token-77",
+        "test-gateway-key-11",
+        "test-sync-secret-22",
+        "test-oauth-token-33",
+        "test-provider-key-44",
+        "test-provider-key-55",
+        "fictional-mcp-token-66",
+        "fictional-browser-bridge-token-77",
       ] {
-        assert!(!disk.windows(secret.len()).any(|part| part == secret.as_bytes()), "plaintext secret remained on disk");
+        assert!(
+          !disk
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes()),
+          "plaintext secret remained on disk"
+        );
       }
     }
 
@@ -1193,7 +1557,12 @@ mod tests {
     // Corrupt ciphertext must cause a storage error, not restore a default
     // configuration or write a replacement plaintext file.
     let conn = Connection::open(&db_path).unwrap();
-    conn.execute("UPDATE external_agents SET payload=?1", ["MAAM-DPAPI-V1:!broken"]).unwrap();
+    conn
+      .execute(
+        "UPDATE external_agents SET payload=?1",
+        ["MAAM-DPAPI-V1:!broken"],
+      )
+      .unwrap();
     drop(conn);
     let (mut blocked, mut store, notice) = AccountStorage::open(&legacy);
     assert!(notice.is_some());
@@ -1211,17 +1580,36 @@ mod tests {
     {
       let conn = Connection::open(&db_path).unwrap();
       create_schema(&conn).unwrap();
-      Writer { connection: &conn, old: &Index::default(), next: Index::default(),
-        messages: MessageWrites::All }.write(&AccountsStoreFile::default()).unwrap();
-      conn.execute("INSERT INTO external_agents(owner,id,position,payload) VALUES('', 'bad', 0, ?1)", [invalid]).unwrap();
+      Writer {
+        connection: &conn,
+        old: &Index::default(),
+        next: Index::default(),
+        messages: MessageWrites::All,
+      }
+      .write(&AccountsStoreFile::default())
+      .unwrap();
+      conn
+        .execute(
+          "INSERT INTO external_agents(owner,id,position,payload) VALUES('', 'bad', 0, ?1)",
+          [invalid],
+        )
+        .unwrap();
     }
     let (storage, _, notice) = AccountStorage::open(&legacy);
     assert!(notice.is_some());
     assert!(storage.error().is_some());
     let conn = Connection::open(&db_path).unwrap();
-    let payload: String = conn.query_row("SELECT payload FROM external_agents WHERE id='bad'", [], |r| r.get(0)).unwrap();
+    let payload: String = conn
+      .query_row(
+        "SELECT payload FROM external_agents WHERE id='bad'",
+        [],
+        |r| r.get(0),
+      )
+      .unwrap();
     assert_eq!(payload, invalid);
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let version: i64 = conn
+      .query_row("PRAGMA user_version", [], |r| r.get(0))
+      .unwrap();
     assert_eq!(version, SCHEMA);
   }
 
@@ -1230,27 +1618,50 @@ mod tests {
     let connection = Connection::open(directory.join("accounts.db")).unwrap();
     create_schema(&connection).unwrap();
     Writer {
-      connection: &connection, old: &Index::default(), next: Index::default(),
+      connection: &connection,
+      old: &Index::default(),
+      next: Index::default(),
       messages: MessageWrites::All,
-    }.write(initial).unwrap();
+    }
+    .write(initial)
+    .unwrap();
     // Schema 2 had DPAPI credentials but plaintext content. Reproduce its
     // precise on-disk shape, not the new Writer format.
     for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
-      if CREDENTIAL_TABLES.contains(&table) { continue; }
+      if CREDENTIAL_TABLES.contains(&table) {
+        continue;
+      }
       let rows = {
-        let mut stmt = connection.prepare(&format!("SELECT owner,id,payload FROM {table}")).unwrap();
-        let rows = stmt.query_map([], |r| Ok((
-          r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
-        ))).unwrap();
+        let mut stmt = connection
+          .prepare(&format!("SELECT owner,id,payload FROM {table}"))
+          .unwrap();
+        let rows = stmt
+          .query_map([], |r| {
+            Ok((
+              r.get::<_, String>(0)?,
+              r.get::<_, String>(1)?,
+              r.get::<_, String>(2)?,
+            ))
+          })
+          .unwrap();
         rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
       };
       for (owner, id, encrypted) in rows {
-        let plaintext = String::from_utf8(credential_protection::unprotect_from_disk(encrypted.as_bytes()).unwrap()).unwrap();
-        connection.execute(&format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
-          params![plaintext, owner, id]).unwrap();
+        let plaintext = String::from_utf8(
+          credential_protection::unprotect_from_disk(encrypted.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        connection
+          .execute(
+            &format!("UPDATE {table} SET payload=?1 WHERE owner=?2 AND id=?3"),
+            params![plaintext, owner, id],
+          )
+          .unwrap();
       }
     }
-    connection.pragma_update(None, "user_version", CREDENTIAL_SCHEMA).unwrap();
+    connection
+      .pragma_update(None, "user_version", CREDENTIAL_SCHEMA)
+      .unwrap();
   }
 
   #[cfg(windows)]
@@ -1258,20 +1669,40 @@ mod tests {
     let mut initial = AccountsStoreFile::default();
     initial.settings.webdav.sync_passphrase = "fictional-schema2-sync-phrase-41".into();
     let mut msgs: Vec<GroupChatMessage> = (0..140)
-      .map(|i| make_msg(&format!("m{i}"), "assistant", &format!("fictional-private-chat-{i}"), GroupReplyStatus::Done))
+      .map(|i| {
+        make_msg(
+          &format!("m{i}"),
+          "assistant",
+          &format!("fictional-private-chat-{i}"),
+          GroupReplyStatus::Done,
+        )
+      })
       .collect();
     msgs[3].content = "fictional-cold-exact-message-3".into();
-    msgs[3].task = Some(Box::new(GroupReplyTask::new("m0", "fictional-task-prompt-42", GroupTaskKind::Reply)));
+    msgs[3].task = Some(Box::new(GroupReplyTask::new(
+      "m0",
+      "fictional-task-prompt-42",
+      GroupTaskKind::Reply,
+    )));
     let mut group = make_group("g1", msgs);
     group.name = "fictional-private-group-43".into();
     group.shared_context = "fictional-shared-context-44".into();
     initial.group_chats.push(group);
     initial.notes.push(NoteRecord {
-      id: "note1".into(), title: "fictional-note-title-45".into(), content: "fictional-note-body-46".into(),
-      tags: Vec::new(), pinned: false, source_label: None, created_at_ms: 1, updated_at_ms: 1,
+      id: "note1".into(),
+      title: "fictional-note-title-45".into(),
+      content: "fictional-note-body-46".into(),
+      tags: Vec::new(),
+      pinned: false,
+      source_label: None,
+      created_at_ms: 1,
+      updated_at_ms: 1,
     });
     initial.prompt_templates.push(PromptTemplate {
-      id: "prompt1".into(), shortcut: "fake".into(), title: "fake".into(), content: "fictional-prompt-47".into(),
+      id: "prompt1".into(),
+      shortcut: "fake".into(),
+      title: "fake".into(),
+      content: "fictional-prompt-47".into(),
     });
     initial
   }
@@ -1290,13 +1721,20 @@ mod tests {
     assert!(storage.error().is_none());
     {
       let connection = Connection::open(&db_path).unwrap();
-      let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
       assert_eq!(version, PROTECTED_SCHEMA);
       for table in TABLES.iter().copied().chain(["messages", "tasks"]) {
-        let mut stmt = connection.prepare(&format!("SELECT payload FROM {table}")).unwrap();
+        let mut stmt = connection
+          .prepare(&format!("SELECT payload FROM {table}"))
+          .unwrap();
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
         for row in rows {
-          assert!(credential_protection::is_protected(row.unwrap().as_bytes()), "{table}");
+          assert!(
+            credential_protection::is_protected(row.unwrap().as_bytes()),
+            "{table}"
+          );
         }
       }
     }
@@ -1306,28 +1744,54 @@ mod tests {
     let mut chats = store.cue_direct_chats.clone();
     storage.include_history(&mut groups, &mut chats).unwrap();
     assert_eq!(groups, initial.group_chats);
-    let hits = storage.search_group_messages("g1", "fictional-cold-exact-message-3", 5).unwrap();
+    let hits = storage
+      .search_group_messages("g1", "fictional-cold-exact-message-3", 5)
+      .unwrap();
     assert!(hits.iter().any(|m| m.id == "m3"));
     let page = AccountStorage::history(&dir.0, "group:g1", 20).unwrap();
     assert_eq!(page[3].task, initial.group_chats[0].messages[3].task);
 
     let message = store.group_chats[0].messages.last_mut().unwrap();
     message.content = "fictional-private-fast-message-48".into();
-    message.task = Some(Box::new(GroupReplyTask::new("m138", "fictional-fast-task-49", GroupTaskKind::Reply)));
+    message.task = Some(Box::new(GroupReplyTask::new(
+      "m138",
+      "fictional-fast-task-49",
+      GroupTaskKind::Reply,
+    )));
     let id = message.id.clone();
     storage.save(&mut store, MessageWrites::Only(&id)).unwrap();
     drop(storage);
     let (storage, restored, notice) = AccountStorage::open(&legacy);
     assert!(notice.is_none(), "{notice:?}");
-    assert_eq!(restored.group_chats[0].messages.last(), store.group_chats[0].messages.last());
+    assert_eq!(
+      restored.group_chats[0].messages.last(),
+      store.group_chats[0].messages.last()
+    );
     drop(storage);
 
     for path in [&db_path, &db_path.with_file_name("accounts.db-wal")] {
-      let Ok(disk) = fs::read(path) else { continue; };
-      for secret in ["fictional-schema2-sync-phrase-41", "fictional-private-chat-", "fictional-cold-exact-message-3", "fictional-task-prompt-42",
-        "fictional-private-group-43", "fictional-shared-context-44", "fictional-note-title-45",
-        "fictional-note-body-46", "fictional-prompt-47", "fictional-private-fast-message-48", "fictional-fast-task-49"] {
-        assert!(!disk.windows(secret.len()).any(|part| part == secret.as_bytes()), "plaintext payload remained on disk");
+      let Ok(disk) = fs::read(path) else {
+        continue;
+      };
+      for secret in [
+        "fictional-schema2-sync-phrase-41",
+        "fictional-private-chat-",
+        "fictional-cold-exact-message-3",
+        "fictional-task-prompt-42",
+        "fictional-private-group-43",
+        "fictional-shared-context-44",
+        "fictional-note-title-45",
+        "fictional-note-body-46",
+        "fictional-prompt-47",
+        "fictional-private-fast-message-48",
+        "fictional-fast-task-49",
+      ] {
+        assert!(
+          !disk
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes()),
+          "plaintext payload remained on disk"
+        );
       }
     }
   }
@@ -1344,17 +1808,25 @@ mod tests {
       let mut conn = Connection::open(&db_path).unwrap();
       let tx = conn.transaction().unwrap();
       migrate_payload_rows(&tx, CREDENTIAL_SCHEMA).unwrap();
-      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA).unwrap();
+      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA)
+        .unwrap();
       // Simulates interruption before commit: SQLite rolls back all rows
       // and the version marker, so the old DB can still resume.
       drop(tx);
-      let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+      let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
       assert_eq!(version, CREDENTIAL_SCHEMA);
-      let payload: String = conn.query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| r.get(0)).unwrap();
+      let payload: String = conn
+        .query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| {
+          r.get(0)
+        })
+        .unwrap();
       assert!(!credential_protection::is_protected(payload.as_bytes()));
       let tx = conn.transaction().unwrap();
       migrate_payload_rows(&tx, CREDENTIAL_SCHEMA).unwrap();
-      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA).unwrap();
+      tx.pragma_update(None, "user_version", CLEANUP_PENDING_SCHEMA)
+        .unwrap();
       tx.commit().unwrap();
       // Simulates interruption after commit but before VACUUM/checkpoint.
       // Old schema-2 clients reject version 103; current startup resumes.
@@ -1366,7 +1838,12 @@ mod tests {
     storage.include_history(&mut groups, &mut chats).unwrap();
     assert_eq!(groups, initial.group_chats);
     let connection = Connection::open(&db_path).unwrap();
-    assert_eq!(connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), PROTECTED_SCHEMA);
+    assert_eq!(
+      connection
+        .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+        .unwrap(),
+      PROTECTED_SCHEMA
+    );
   }
 
   #[cfg(windows)]
@@ -1379,16 +1856,27 @@ mod tests {
     let raw = r#"{"bad":"fictional-malformed-history"}"#;
     {
       let conn = Connection::open(&db_path).unwrap();
-      conn.execute("UPDATE messages SET payload=?1 WHERE id='m3'", [raw]).unwrap();
+      conn
+        .execute("UPDATE messages SET payload=?1 WHERE id='m3'", [raw])
+        .unwrap();
     }
     let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
     assert!(notice.is_some());
     assert!(storage.error().is_some());
     assert!(storage.save(&mut store, MessageWrites::All).is_err());
     let connection = Connection::open(&db_path).unwrap();
-    let payload: String = connection.query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| r.get(0)).unwrap();
+    let payload: String = connection
+      .query_row("SELECT payload FROM messages WHERE id='m3'", [], |r| {
+        r.get(0)
+      })
+      .unwrap();
     assert_eq!(payload, raw);
-    assert_eq!(connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), CREDENTIAL_SCHEMA);
+    assert_eq!(
+      connection
+        .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+        .unwrap(),
+      CREDENTIAL_SCHEMA
+    );
   }
 
   #[cfg(windows)]
@@ -1401,16 +1889,27 @@ mod tests {
     let raw = serde_json::to_string(&AppSettings::default()).unwrap();
     {
       let conn = Connection::open(&db_path).unwrap();
-      conn.execute("UPDATE state SET payload=?1 WHERE id='settings'", [&raw]).unwrap();
+      conn
+        .execute("UPDATE state SET payload=?1 WHERE id='settings'", [&raw])
+        .unwrap();
     }
     let (mut storage, mut store, notice) = AccountStorage::open(&legacy);
     assert!(notice.is_some());
     assert!(storage.error().is_some());
     assert!(storage.save(&mut store, MessageWrites::All).is_err());
     let conn = Connection::open(&db_path).unwrap();
-    let payload: String = conn.query_row("SELECT payload FROM state WHERE id='settings'", [], |r| r.get(0)).unwrap();
+    let payload: String = conn
+      .query_row("SELECT payload FROM state WHERE id='settings'", [], |r| {
+        r.get(0)
+      })
+      .unwrap();
     assert_eq!(payload, raw);
-    assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), CREDENTIAL_SCHEMA);
+    assert_eq!(
+      conn
+        .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+        .unwrap(),
+      CREDENTIAL_SCHEMA
+    );
     assert!(AccountStorage::history(&dir.0, "group:g1", 20).is_err());
   }
 
@@ -1428,7 +1927,12 @@ mod tests {
       assert!(storage.error().is_some());
       assert!(storage.save(&mut store, MessageWrites::All).is_err());
       let conn = Connection::open(&db).unwrap();
-      assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), version);
+      assert_eq!(
+        conn
+          .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+          .unwrap(),
+        version
+      );
     }
   }
 
@@ -1440,7 +1944,14 @@ mod tests {
     assert!(notice.is_none());
 
     let msgs: Vec<GroupChatMessage> = (0..135)
-      .map(|i| make_msg(&format!("m{i}"), "user", &format!("msg-{i}"), GroupReplyStatus::Done))
+      .map(|i| {
+        make_msg(
+          &format!("m{i}"),
+          "user",
+          &format!("msg-{i}"),
+          GroupReplyStatus::Done,
+        )
+      })
       .collect();
     store.group_chats.push(make_group("g1", msgs));
     storage.save(&mut store, MessageWrites::All).unwrap();
@@ -1456,7 +1967,9 @@ mod tests {
 
     let mut groups_copy = store.group_chats.clone();
     let mut chats_copy = store.cue_direct_chats.clone();
-    storage.include_history(&mut groups_copy, &mut chats_copy).unwrap();
+    storage
+      .include_history(&mut groups_copy, &mut chats_copy)
+      .unwrap();
     assert_eq!(groups_copy[0].messages.len(), 135);
     assert_eq!(groups_copy[0].messages[0].id, "m0");
     assert_eq!(groups_copy[0].messages[134].id, "m134");
@@ -1469,7 +1982,14 @@ mod tests {
     let (mut storage, mut store, _) = AccountStorage::open(&legacy);
 
     let msgs: Vec<GroupChatMessage> = (0..130)
-      .map(|i| make_msg(&format!("m{i}"), "user", &format!("msg-{i}"), GroupReplyStatus::Done))
+      .map(|i| {
+        make_msg(
+          &format!("m{i}"),
+          "user",
+          &format!("msg-{i}"),
+          GroupReplyStatus::Done,
+        )
+      })
       .collect();
     store.group_chats.push(make_group("g1", msgs));
     storage.save(&mut store, MessageWrites::All).unwrap();
@@ -1495,10 +2015,21 @@ mod tests {
     let (mut storage, mut store, _) = AccountStorage::open(&legacy);
 
     let mut msgs: Vec<GroupChatMessage> = (0..130)
-      .map(|i| make_msg(&format!("m{i}"), "user", &format!("msg-{i}"), GroupReplyStatus::Done))
+      .map(|i| {
+        make_msg(
+          &format!("m{i}"),
+          "user",
+          &format!("msg-{i}"),
+          GroupReplyStatus::Done,
+        )
+      })
       .collect();
     let mut streaming = make_msg("m6", "assistant", "partial", GroupReplyStatus::Streaming);
-    streaming.task = Some(Box::new(GroupReplyTask::new("m5", "prompt", GroupTaskKind::CommanderPlan)));
+    streaming.task = Some(Box::new(GroupReplyTask::new(
+      "m5",
+      "prompt",
+      GroupTaskKind::CommanderPlan,
+    )));
     msgs[6] = streaming;
 
     store.group_chats.push(make_group("g1", msgs));
@@ -1524,7 +2055,14 @@ mod tests {
     let (mut storage, mut store, _) = AccountStorage::open(&legacy);
 
     let mut msgs: Vec<GroupChatMessage> = (0..130)
-      .map(|i| make_msg(&format!("m{i}"), "user", &format!("msg-{i}"), GroupReplyStatus::Done))
+      .map(|i| {
+        make_msg(
+          &format!("m{i}"),
+          "user",
+          &format!("msg-{i}"),
+          GroupReplyStatus::Done,
+        )
+      })
       .collect();
     msgs[0].media.push(GroupMediaAttachment {
       kind: "image".to_string(),
@@ -1541,10 +2079,16 @@ mod tests {
 
     assert!(store.group_chats[0].messages.iter().all(|m| m.id != "m0"));
     assert_eq!(
-      storage.find_sync_blob_sha256("cold_shot_1.png").unwrap().as_deref(),
+      storage
+        .find_sync_blob_sha256("cold_shot_1.png")
+        .unwrap()
+        .as_deref(),
       Some("deadbeef1234")
     );
-    assert!(storage.find_sync_blob_sha256("missing.png").unwrap().is_none());
+    assert!(storage
+      .find_sync_blob_sha256("missing.png")
+      .unwrap()
+      .is_none());
   }
 
   #[test]
@@ -1567,11 +2111,12 @@ mod tests {
     let (mut storage, mut store, _) = AccountStorage::open(&legacy);
 
     let mut m1 = make_msg("m1", "assistant", "draft", GroupReplyStatus::Streaming);
-    m1.task = Some(Box::new(GroupReplyTask::new("m0", "prompt", GroupTaskKind::Reply)));
-    let msgs = vec![
-      make_msg("m0", "user", "hi", GroupReplyStatus::Done),
-      m1,
-    ];
+    m1.task = Some(Box::new(GroupReplyTask::new(
+      "m0",
+      "prompt",
+      GroupTaskKind::Reply,
+    )));
+    let msgs = vec![make_msg("m0", "user", "hi", GroupReplyStatus::Done), m1];
     store.group_chats.push(make_group("g1", msgs));
     storage.save(&mut store, MessageWrites::All).unwrap();
 

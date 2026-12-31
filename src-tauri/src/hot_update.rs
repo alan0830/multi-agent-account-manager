@@ -7,9 +7,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
 #[cfg(desktop)]
 use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 
 const FRONTEND_SIGN_PREFIX: &str = "DHFND1";
 const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") {
@@ -427,8 +427,8 @@ async fn fetch_verified_manifest(
   if !verify_bundle_signature(body.version, &body.raw_payload, &body.signature) {
     return Ok(None);
   }
-  let manifest: FrontendBundleManifest = serde_json::from_str(&body.raw_payload)
-    .map_err(|e| format!("解析签名清单失败: {e}"))?;
+  let manifest: FrontendBundleManifest =
+    serde_json::from_str(&body.raw_payload).map_err(|e| format!("解析签名清单失败: {e}"))?;
   if manifest.bundle_version.trim().is_empty() || manifest.files.is_empty() {
     return Ok(None);
   }
@@ -550,7 +550,8 @@ pub async fn apply_frontend_hot_update(
     return Err("正在应用热更新，请勿重复操作".to_string());
   }
   let _lock_guard = HotUpdateLockGuard;
-  let server_base = server_base_url().ok_or_else(|| "未配置服务端地址，无法增量热更新".to_string())?;
+  let server_base =
+    server_base_url().ok_or_else(|| "未配置服务端地址，无法增量热更新".to_string())?;
   if parse_verifying_key().is_none() {
     return Err("当前构建未内置验签公钥，无法增量热更新".to_string());
   }
@@ -646,8 +647,8 @@ pub async fn apply_frontend_hot_update(
     }
     std::fs::copy(&src, &dst).map_err(|e| format!("装配资源文件失败: {e}"))?;
   }
-  let manifest_json = serde_json::to_string(&manifest)
-    .map_err(|e| format!("序列化热更新清单失败: {e}"))?;
+  let manifest_json =
+    serde_json::to_string(&manifest).map_err(|e| format!("序列化热更新清单失败: {e}"))?;
   std::fs::write(staging.join("manifest.json"), manifest_json)
     .map_err(|e| format!("写入热更新清单失败: {e}"))?;
 

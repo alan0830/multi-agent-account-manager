@@ -221,7 +221,10 @@ fn inject_local_build_env() {
       if trimmed.is_empty() || trimmed.starts_with('#') {
         continue;
       }
-      let trimmed = trimmed.strip_prefix("export ").map(str::trim).unwrap_or(trimmed);
+      let trimmed = trimmed
+        .strip_prefix("export ")
+        .map(str::trim)
+        .unwrap_or(trimmed);
       let Some((k, v)) = trimmed.split_once('=') else {
         continue;
       };
@@ -230,7 +233,9 @@ fn inject_local_build_env() {
         continue;
       }
       let mut val = v.trim();
-      if (val.starts_with('"') && val.ends_with('"')) || (val.starts_with('\'') && val.ends_with('\'')) {
+      if (val.starts_with('"') && val.ends_with('"'))
+        || (val.starts_with('\'') && val.ends_with('\''))
+      {
         if val.len() >= 2 {
           val = &val[1..val.len() - 1];
         }
@@ -243,7 +248,10 @@ fn inject_local_build_env() {
   }
 
   for key in KEYS {
-    let from_process = std::env::var(key).ok().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    let from_process = std::env::var(key)
+      .ok()
+      .map(|s| !s.trim().is_empty())
+      .unwrap_or(false);
     if !from_process {
       if let Some(val) = resolved.get(*key) {
         println!("cargo:rustc-env={key}={val}");
@@ -300,10 +308,7 @@ fn main() {
         .collect();
       if !refs.is_empty() {
         let leaked: &'static [&'static str] = Box::leak(refs.into_boxed_slice());
-        attributes = attributes.plugin(
-          "pro",
-          tauri_build::InlinedPlugin::new().commands(leaked),
-        );
+        attributes = attributes.plugin("pro", tauri_build::InlinedPlugin::new().commands(leaked));
       }
     }
   }

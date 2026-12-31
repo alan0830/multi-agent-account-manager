@@ -263,26 +263,47 @@ async fn p0_prompt_templates_remain_content_across_ui_locales() {
 fn p0_configured_proxy_failure_is_not_direct_route() {
   let mut store = AccountsStoreFile::default();
   let direct = account("00000000-0000-4000-8000-000000000121", "Direct", json!({}));
-  assert!(SessionManager::resolve_account_effective_proxy(&store, &direct).unwrap().is_none());
-  assert_eq!(SessionManager::resolve_account_webview_proxy_raw(&store, &direct).unwrap(), "");
+  assert!(
+    SessionManager::resolve_account_effective_proxy(&store, &direct)
+      .unwrap()
+      .is_none()
+  );
+  assert_eq!(
+    SessionManager::resolve_account_webview_proxy_raw(&store, &direct).unwrap(),
+    ""
+  );
 
-  let invalid = account("00000000-0000-4000-8000-000000000122", "Invalid",
-    json!({"proxyUrl": "invalid proxy value"}));
+  let invalid = account(
+    "00000000-0000-4000-8000-000000000122",
+    "Invalid",
+    json!({"proxyUrl": "invalid proxy value"}),
+  );
   assert!(SessionManager::resolve_account_effective_proxy(&store, &invalid).is_err());
   assert!(SessionManager::resolve_account_webview_proxy_raw(&store, &invalid).is_err());
 
-  let missing_pool = account("00000000-0000-4000-8000-000000000123", "Pool",
-    json!({"proxyPoolId": "fixture-missing-pool", "proxyUrl": "socks5://127.0.0.1:22001"}));
+  let missing_pool = account(
+    "00000000-0000-4000-8000-000000000123",
+    "Pool",
+    json!({"proxyPoolId": "fixture-missing-pool", "proxyUrl": "socks5://127.0.0.1:22001"}),
+  );
   assert!(SessionManager::resolve_account_effective_proxy(&store, &missing_pool).is_err());
 
-  let relay = account("00000000-0000-4000-8000-000000000124", "Relay",
-    json!({"proxyViaRelay": true, "proxyUrl": "socks5://127.0.0.1:22002"}));
+  let relay = account(
+    "00000000-0000-4000-8000-000000000124",
+    "Relay",
+    json!({"proxyViaRelay": true, "proxyUrl": "socks5://127.0.0.1:22002"}),
+  );
   store.settings.relay_proxy.enabled = false;
   assert!(SessionManager::resolve_account_effective_proxy(&store, &relay).is_err());
 
-  let mut key = AccountKey { provider_id: direct.provider_id.clone(), uuid: direct.uuid.clone() };
+  let mut key = AccountKey {
+    provider_id: direct.provider_id.clone(),
+    uuid: direct.uuid.clone(),
+  };
   store.accounts = vec![direct, invalid.clone(), missing_pool, relay];
-  assert!(SessionManager::resolve_account_proxy_for_key(&store, &key).unwrap().is_none());
+  assert!(SessionManager::resolve_account_proxy_for_key(&store, &key)
+    .unwrap()
+    .is_none());
   key.uuid = invalid.uuid;
   assert!(SessionManager::resolve_account_proxy_for_key(&store, &key).is_err());
   key.uuid = "00000000-0000-4000-8000-000000000125".to_string();

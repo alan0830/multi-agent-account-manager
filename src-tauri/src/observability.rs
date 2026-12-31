@@ -15,7 +15,12 @@ use uuid::Uuid;
 const LOG_FILE_NAME: &str = "diagnostics-v2.log";
 const LOG_BACKUP_NAME: &str = "diagnostics-v2.log.1";
 #[cfg(windows)]
-const LEGACY_LOG_FILES: &[&str] = &["diagnostics.log", "diagnostics.log.1", "page_error_diag.log", "protocol-capture.json"];
+const LEGACY_LOG_FILES: &[&str] = &[
+  "diagnostics.log",
+  "diagnostics.log.1",
+  "page_error_diag.log",
+  "protocol-capture.json",
+];
 
 /// Record only a source-owned event template on runtime stderr. Dynamic
 /// values (request body, URL, error content, IDs, arbitrary credentials) are
@@ -181,7 +186,9 @@ fn redact_prefixed_tokens(input: &str) -> String {
         i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'-'));
       if boundary_ok {
         let mut j = i + 3;
-        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_')) {
+        while j < bytes.len()
+          && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+        {
           j += 1;
         }
         if j - i >= 16 {
@@ -407,24 +414,44 @@ pub fn sanitize_diagnostic_text(input: &str) -> String {
 /// code-owned metadata. Never include URLs, arbitrary keys/body text, script
 /// source, frame bytes, page addresses, account aliases, or exception strings.
 pub(crate) fn protocol_capture_metadata(raw: &Value) -> Value {
-  let entries: Vec<Value> = raw.get("logs").and_then(Value::as_array).into_iter().flatten().take(150)
+  let entries: Vec<Value> = raw
+    .get("logs")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .take(150)
     .filter_map(|entry| {
       let kind = match entry.get("kind").and_then(Value::as_str)? {
-        "fetch" => "fetch", "fetch_err" => "fetch_err", "xhr" => "xhr",
-        "ws_send" => "ws_send", "ws_recv" => "ws_recv", "ui_click" => "ui_click",
+        "fetch" => "fetch",
+        "fetch_err" => "fetch_err",
+        "xhr" => "xhr",
+        "ws_send" => "ws_send",
+        "ws_recv" => "ws_recv",
+        "ui_click" => "ui_click",
         _ => return None,
       };
       let method = match entry.get("method").and_then(Value::as_str) {
-        Some("GET") => Some("GET"), Some("POST") => Some("POST"), Some("PUT") => Some("PUT"),
-        Some("PATCH") => Some("PATCH"), Some("DELETE") => Some("DELETE"), Some("HEAD") => Some("HEAD"),
-        Some("OPTIONS") => Some("OPTIONS"), _ => None,
+        Some("GET") => Some("GET"),
+        Some("POST") => Some("POST"),
+        Some("PUT") => Some("PUT"),
+        Some("PATCH") => Some("PATCH"),
+        Some("DELETE") => Some("DELETE"),
+        Some("HEAD") => Some("HEAD"),
+        Some("OPTIONS") => Some("OPTIONS"),
+        _ => None,
       };
       let route = match entry.get("route").and_then(Value::as_str) {
-        Some("approval") => "approval", Some("upload") => "upload", _ => "other",
+        Some("approval") => "approval",
+        Some("upload") => "upload",
+        _ => "other",
       };
-      let status = entry.get("status").and_then(Value::as_u64).filter(|n| *n == 0 || (100..=599).contains(n));
+      let status = entry
+        .get("status")
+        .and_then(Value::as_u64)
+        .filter(|n| *n == 0 || (100..=599).contains(n));
       Some(json!({"kind":kind,"method":method,"route":route,"status":status}))
-    }).collect();
+    })
+    .collect();
   json!({"logs": entries, "metadataOnly": true})
 }
 
@@ -472,7 +499,9 @@ fn install_panic_hook_once() {
       if let Some(st) = STATE.get() {
         if let Ok(mut ring) = st.log_lock.try_lock() {
           let line = format_log_line("PANIC", "runtime", &msg);
-          if ring.len() >= MAX_RING_LINES { ring.pop_front(); }
+          if ring.len() >= MAX_RING_LINES {
+            ring.pop_front();
+          }
           ring.push_back(line.clone());
           append_line_to_disk(st, &line);
         }
@@ -485,7 +514,9 @@ fn install_panic_hook_once() {
 #[cfg(windows)]
 fn protect_legacy_diagnostic_files(app_data_dir: &Path) -> bool {
   LEGACY_LOG_FILES.iter().fold(false, |failed, file| {
-    let current_failed = crate::storage::credential_protection::protect_existing_file(&app_data_dir.join(file)).is_err();
+    let current_failed =
+      crate::storage::credential_protection::protect_existing_file(&app_data_dir.join(file))
+        .is_err();
     current_failed || failed
   })
 }
@@ -507,7 +538,11 @@ pub fn init(app_data_dir: PathBuf) {
   });
   #[cfg(windows)]
   if legacy_protection_failed {
-    log_event("WARN", "app", "legacy diagnostic file protection failed; old files not imported");
+    log_event(
+      "WARN",
+      "app",
+      "legacy diagnostic file protection failed; old files not imported",
+    );
   }
   install_panic_hook_once();
 }
@@ -536,19 +571,33 @@ pub fn is_telemetry_enabled() -> bool {
 
 fn normalized_level(level: &str) -> &'static str {
   match level.trim().to_ascii_uppercase().as_str() {
-    "TRACE" => "TRACE", "DEBUG" => "DEBUG", "WARN" => "WARN",
-    "ERROR" => "ERROR", "PANIC" => "PANIC", _ => "INFO",
+    "TRACE" => "TRACE",
+    "DEBUG" => "DEBUG",
+    "WARN" => "WARN",
+    "ERROR" => "ERROR",
+    "PANIC" => "PANIC",
+    _ => "INFO",
   }
 }
 
 fn normalized_category(category: &str) -> &'static str {
   match category.trim() {
-    "app" => "app", "frontend" => "frontend", "bootstrap" => "bootstrap",
-    "sponsor.click" => "sponsor.click", "runtime" => "runtime", "page" => "page",
-    "cookie" => "cookie", "account.audit" => "account.audit", "auth" => "auth",
-    "cloud_sync" => "cloud_sync", "protocol" => "protocol", "group" => "group",
-    "muse.approval" => "muse.approval", "mcp.local.audit" => "mcp.local.audit",
-    "browser_bridge_security" => "browser_bridge_security", _ => "app",
+    "app" => "app",
+    "frontend" => "frontend",
+    "bootstrap" => "bootstrap",
+    "sponsor.click" => "sponsor.click",
+    "runtime" => "runtime",
+    "page" => "page",
+    "cookie" => "cookie",
+    "account.audit" => "account.audit",
+    "auth" => "auth",
+    "cloud_sync" => "cloud_sync",
+    "protocol" => "protocol",
+    "group" => "group",
+    "muse.approval" => "muse.approval",
+    "mcp.local.audit" => "mcp.local.audit",
+    "browser_bridge_security" => "browser_bridge_security",
+    _ => "app",
   }
 }
 
@@ -566,9 +615,17 @@ pub fn log_frontend_event(level: &str, category: &str) {
 /// Restrict diagnostics to provider families, never custom names or IDs.
 pub(crate) fn diagnostic_provider_category(provider: &str) -> &'static str {
   match provider {
-    "muse" => "muse", "hark" => "hark", "cue" => "cue", "dot" => "dot",
-    "gemini" => "gemini", "xiaodou" => "xiaodou", "api" => "api", "cli" => "cli",
-    "grok" => "grok", "instinct" => "instinct", "batch" => "batch",
+    "muse" => "muse",
+    "hark" => "hark",
+    "cue" => "cue",
+    "dot" => "dot",
+    "gemini" => "gemini",
+    "xiaodou" => "xiaodou",
+    "api" => "api",
+    "cli" => "cli",
+    "grok" => "grok",
+    "instinct" => "instinct",
+    "batch" => "batch",
     p if p.starts_with("custom-") => "custom",
     p if p.starts_with("plugin.") => "plugin",
     _ => "other",
@@ -577,10 +634,13 @@ pub(crate) fn diagnostic_provider_category(provider: &str) -> &'static str {
 
 fn format_log_line(level: &str, category: &str, message: &str) -> String {
   let ts = format_utc_timestamp_ms(now_ms());
-  let clean_msg = sanitize_diagnostic_text(message)
-    .replace(['\r', '\n'], " ");
+  let clean_msg = sanitize_diagnostic_text(message).replace(['\r', '\n'], " ");
   let clipped: String = clean_msg.chars().take(MAX_LINE_CHARS).collect();
-  format!("[{ts}] [{}] [{}] {clipped}", normalized_level(level), normalized_category(category))
+  format!(
+    "[{ts}] [{}] [{}] {clipped}",
+    normalized_level(level),
+    normalized_category(category)
+  )
 }
 
 fn append_line_to_disk(st: &ObservabilityState, line: &str) {
@@ -626,20 +686,39 @@ fn format_account_audit_payload(
   outcome: &str,
   _detail: &str,
 ) -> (&'static str, String) {
-  let short_id = Uuid::parse_str(uuid).ok().map(|id| id.simple().to_string()[..8].to_string())
+  let short_id = Uuid::parse_str(uuid)
+    .ok()
+    .map(|id| id.simple().to_string()[..8].to_string())
     .unwrap_or_else(|| "unknown".to_string());
   let action = match action {
-    "auth_state" => "auth_state", "refresh_status" => "refresh_status",
-    "clear_session" => "clear_session", "import_cookie" => "import_cookie",
-    "batch_remove" => "batch_remove", _ => "other",
+    "auth_state" => "auth_state",
+    "refresh_status" => "refresh_status",
+    "clear_session" => "clear_session",
+    "import_cookie" => "import_cookie",
+    "batch_remove" => "batch_remove",
+    _ => "other",
   };
   let outcome = match outcome {
-    "logged_out" => "logged_out", "preserve_synced" => "preserve_synced",
-    "proxy_error" => "proxy_error", "blocked_valid" => "blocked_valid",
-    "forced" => "forced", "ok" => "ok", _ => "other",
+    "logged_out" => "logged_out",
+    "preserve_synced" => "preserve_synced",
+    "proxy_error" => "proxy_error",
+    "blocked_valid" => "blocked_valid",
+    "forced" => "forced",
+    "ok" => "ok",
+    _ => "other",
   };
-  let level = if matches!(outcome, "logged_out" | "proxy_error" | "blocked_valid") { "WARN" } else { "INFO" };
-  let msg = format!("provider={} id={} action={} outcome={}", diagnostic_provider_category(provider), short_id, action, outcome);
+  let level = if matches!(outcome, "logged_out" | "proxy_error" | "blocked_valid") {
+    "WARN"
+  } else {
+    "INFO"
+  };
+  let msg = format!(
+    "provider={} id={} action={} outcome={}",
+    diagnostic_provider_category(provider),
+    short_id,
+    action,
+    outcome
+  );
   (level, msg)
 }
 
@@ -750,13 +829,14 @@ pub fn normalized_platform_name() -> &'static str {
 }
 
 pub fn os_info_label() -> String {
-  format!("{} / {}", normalized_platform_name(), std::env::consts::ARCH)
+  format!(
+    "{} / {}",
+    normalized_platform_name(),
+    std::env::consts::ARCH
+  )
 }
 
-pub async fn flush_telemetry_once(
-  base_url: &str,
-  locale: &str,
-) -> Result<usize, String> {
+pub async fn flush_telemetry_once(base_url: &str, locale: &str) -> Result<usize, String> {
   if !is_telemetry_enabled() {
     return Ok(0);
   }
@@ -831,20 +911,28 @@ pub async fn submit_diagnostic_report_to_server(
     req = req.bearer_auth(tok);
   }
 
-  let resp = req.send().await.map_err(|e| format!("日志上报网络失败: {e}"))?;
+  let resp = req
+    .send()
+    .await
+    .map_err(|e| format!("日志上报网络失败: {e}"))?;
   let status = resp.status();
   let body_text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
     return Err(format!("日志上报失败: HTTP {}", status.as_u16()));
   }
 
-  let parsed: Value = serde_json::from_str(&body_text)
-    .map_err(|_| "日志上报响应格式异常".to_string())?;
+  let parsed: Value =
+    serde_json::from_str(&body_text).map_err(|_| "日志上报响应格式异常".to_string())?;
   let report_id = parsed
     .get("reportId")
     .and_then(|v| v.as_str())
     .map(str::trim)
-    .filter(|s| (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .filter(|s| {
+      (1..=100).contains(&s.len())
+        && s
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
     .ok_or_else(|| "服务端未返回工单号".to_string())?
     .to_string();
   Ok(report_id)
@@ -907,7 +995,10 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     let clean = protocol_capture_metadata(&raw);
     assert_eq!(clean["metadataOnly"], true);
     assert_eq!(clean["logs"].as_array().unwrap().len(), 3);
-    assert_eq!(clean["logs"][0], json!({"kind":"fetch","method":"POST","route":"approval","status":204}));
+    assert_eq!(
+      clean["logs"][0],
+      json!({"kind":"fetch","method":"POST","route":"approval","status":204})
+    );
     assert!(clean["logs"][2]["method"].is_null());
     assert!(clean["logs"][2]["status"].is_null());
     assert!(!clean.to_string().contains("fictional"));
@@ -919,13 +1010,18 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     let dir = std::env::temp_dir().join(format!("maam-legacy-diag-{}", Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     let raw = b"fictional-opaque-legacy-credential";
-    for file in LEGACY_LOG_FILES { fs::write(dir.join(file), raw).unwrap(); }
+    for file in LEGACY_LOG_FILES {
+      fs::write(dir.join(file), raw).unwrap();
+    }
     assert!(!protect_legacy_diagnostic_files(&dir));
     assert!(!protect_legacy_diagnostic_files(&dir)); // retry is idempotent
     for file in LEGACY_LOG_FILES {
       let data = fs::read(dir.join(file)).unwrap();
       assert!(crate::storage::credential_protection::is_protected(&data));
-      assert_eq!(crate::storage::credential_protection::unprotect_from_disk(&data).unwrap(), raw);
+      assert_eq!(
+        crate::storage::credential_protection::unprotect_from_disk(&data).unwrap(),
+        raw
+      );
       assert!(!data.windows(raw.len()).any(|w| w == raw));
     }
     assert!(load_recent_lines_from_disk(&dir.join(LOG_FILE_NAME)).is_empty());
@@ -935,14 +1031,21 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
   #[test]
   fn account_audit_never_records_freeform_detail_or_identifiers() {
     let (_, line) = format_account_audit_payload(
-      "custom-fictional-key", "fake-secret-id", "fictional-action", "fictional-outcome",
+      "custom-fictional-key",
+      "fake-secret-id",
+      "fictional-action",
+      "fictional-outcome",
       "opaque-credential-with-no-known-prefix",
     );
     assert!(!line.contains("fictional"));
     assert!(!line.contains("fake-secret"));
     assert!(!line.contains("opaque-credential"));
     assert!(line.contains("provider=custom"));
-    let line = format_log_line("fictional-level", "fictional-category", "event; details omitted");
+    let line = format_log_line(
+      "fictional-level",
+      "fictional-category",
+      "event; details omitted",
+    );
     assert!(!line.contains("fictional"));
   }
 
@@ -976,7 +1079,14 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
       let line = format_log_line("INFO", "test", &format!("event-{idx} user=a@b.com"));
       st.log_lock.lock().unwrap().push_back(line);
     }
-    let joined = st.log_lock.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+    let joined = st
+      .log_lock
+      .lock()
+      .unwrap()
+      .iter()
+      .cloned()
+      .collect::<Vec<_>>()
+      .join("\n");
     assert!(!joined.contains("a@b.com"));
     let tail = truncate_tail_utf8(&joined, 80);
     assert!(tail.len() <= 80);
@@ -994,7 +1104,10 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
       let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
       let prev_enabled = TELEMETRY_ENABLED.swap(true, Ordering::Relaxed);
       restore_pending_features(&st, taken);
-      assert_eq!(st.feature_counts.lock().unwrap().get("chat.direct.send"), Some(&3));
+      assert_eq!(
+        st.feature_counts.lock().unwrap().get("chat.direct.send"),
+        Some(&3)
+      );
       TELEMETRY_ENABLED.store(prev_enabled, Ordering::Relaxed);
     }
 
@@ -1016,7 +1129,9 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert_ne!(id1, id_other_salt);
     assert!(id1.starts_with("day-"));
     assert!((8..=64).contains(&id1.len()));
-    assert!(id1.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    assert!(id1
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
   }
 
   #[test]

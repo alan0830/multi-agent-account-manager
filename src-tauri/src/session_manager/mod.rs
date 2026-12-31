@@ -9,10 +9,10 @@ use crate::providers::{
 #[cfg(desktop)]
 use crate::site_adapters::SiteAdapterConfig;
 use crate::site_adapters::{self, SiteAdaptersSnapshot};
-use crate::storage::GroupChatMessage;
-use crate::storage::GroupThreadBinding;
 #[cfg(desktop)]
 use crate::storage::DirectApprovalOption;
+use crate::storage::GroupChatMessage;
+use crate::storage::GroupThreadBinding;
 use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
   load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
@@ -23,8 +23,8 @@ use crate::storage::{
   DirectApprovalRequest, DirectChatTopic, ExternalAgentKind, ExternalAgentRecord, GroupAttachment,
   GroupChatRecord, GroupMediaAttachment, GroupMemberRole, GroupRelayTemplate,
   GroupRelayTemplateStep, GroupReplyStatus, GroupReplyTask, GroupSharedSkill, GroupTaskCard,
-  GroupTaskCardStatus, GroupTaskKind, GroupWorkflowMode, MAX_GROUP_RELAY_HOPS, MessageWrites,
-  NoteRecord, PromptTemplate, ProxyPool, QuotaDetail, SubscriptionNode, TaskDeliverable,
+  GroupTaskCardStatus, GroupTaskKind, GroupWorkflowMode, MessageWrites, NoteRecord, PromptTemplate,
+  ProxyPool, QuotaDetail, SubscriptionNode, TaskDeliverable, MAX_GROUP_RELAY_HOPS,
 };
 #[cfg_attr(not(desktop), allow(unused_imports))]
 use serde::{Deserialize, Serialize};
@@ -59,7 +59,6 @@ const GROUP_MAX_CONCURRENT_WORKERS: usize = 2;
 const GROUP_MAX_CONCURRENT_WORKERS: usize = 4;
 #[cfg(desktop)]
 const MAX_CONCURRENT_PREWARMS: usize = 3;
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CloudAutoPushOutcome {
@@ -291,13 +290,12 @@ pub(crate) fn evaluate_account_quota(acc: &AccountRecord) -> AccountQuotaEval {
       && (plan_used.is_some_and(|p| p >= AUTO_ROUTE_STICKY_MAX_USED_PCT)
         || is_quota_value_low(plan_val));
 
-    let has_extra = d.extra_label.is_some()
-      || d.extra_value.is_some()
-      || d.extra_used_percent.is_some();
+    let has_extra =
+      d.extra_label.is_some() || d.extra_value.is_some() || d.extra_used_percent.is_some();
     let extra_used = d.extra_used_percent.map(|p| p.min(100));
     let extra_val = d.extra_value.as_deref().unwrap_or("");
-    let extra_depleted = has_extra
-      && (extra_used.is_some_and(|p| p >= 100) || is_quota_value_depleted(extra_val));
+    let extra_depleted =
+      has_extra && (extra_used.is_some_and(|p| p >= 100) || is_quota_value_depleted(extra_val));
     let extra_low = has_extra
       && !extra_depleted
       && (extra_used.is_some_and(|p| p >= AUTO_ROUTE_STICKY_MAX_USED_PCT)
@@ -358,7 +356,12 @@ pub(crate) fn evaluate_account_quota(acc: &AccountRecord) -> AccountQuotaEval {
 
   if let Some(rem) = acc.quota_percent {
     let used = 100u8.saturating_sub(rem.min(100));
-    if used >= 100 || acc.quota_text.as_deref().is_some_and(is_quota_value_depleted) {
+    if used >= 100
+      || acc
+        .quota_text
+        .as_deref()
+        .is_some_and(is_quota_value_depleted)
+    {
       return AccountQuotaEval {
         depleted: true,
         sticky_ok: false,
@@ -406,7 +409,10 @@ pub(crate) fn evaluate_account_quota(acc: &AccountRecord) -> AccountQuotaEval {
 impl InnerState {
   #[cfg(desktop)]
   fn should_apply_webview_bounds(&self, label: &str, rect: (i32, i32, u32, u32)) -> bool {
-    let mut cache = self.desktop_layout_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_layout_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     let next = Some(rect);
     if cache.get(label) == Some(&next) {
       false
@@ -418,7 +424,10 @@ impl InnerState {
 
   #[cfg(desktop)]
   fn should_hide_webview(&self, label: &str) -> bool {
-    let mut cache = self.desktop_layout_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_layout_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     if cache.get(label) == Some(&None) {
       false
     } else {
@@ -429,15 +438,24 @@ impl InnerState {
 
   #[cfg(desktop)]
   pub(crate) fn invalidate_webview_layout_cache(&self, label: &str) {
-    let mut cache = self.desktop_layout_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_layout_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     cache.remove(label);
-    let mut zcache = self.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut zcache = self
+      .desktop_extra_zoom_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     zcache.remove(label);
   }
 
   #[cfg(desktop)]
   fn should_apply_extra_zoom(&self, label: &str, target_zoom: f64, base_zoom: f64) -> bool {
-    let mut cache = self.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_extra_zoom_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     let prev = cache.get(label).copied().unwrap_or(base_zoom);
     if (prev - target_zoom).abs() <= 0.001 {
       false
@@ -453,7 +471,10 @@ impl InnerState {
 
   #[cfg(desktop)]
   fn take_reset_extra_zoom(&self, label: &str, base_zoom: f64) -> bool {
-    let mut cache = self.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_extra_zoom_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     cache
       .remove(label)
       .is_some_and(|prev| (prev - base_zoom).abs() > 0.001)
@@ -461,7 +482,10 @@ impl InnerState {
 
   #[cfg(desktop)]
   pub(crate) fn record_extra_zoom_cache(&self, label: &str, applied_zoom: f64, base_zoom: f64) {
-    let mut cache = self.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_extra_zoom_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     if (applied_zoom - base_zoom).abs() <= 0.001 {
       cache.remove(label);
     } else {
@@ -471,7 +495,10 @@ impl InnerState {
 
   #[cfg(desktop)]
   pub(crate) fn clear_extra_zoom_cache(&self) {
-    let mut cache = self.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = self
+      .desktop_extra_zoom_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     cache.clear();
   }
 
@@ -677,7 +704,9 @@ impl PendingHarkLoginState {
     started: crate::protocol_hark::HarkSocialOAuthStart,
   ) -> (String, String) {
     let now = std::time::Instant::now();
-    self.nonces.retain(|_, pending| pending.uuid != uuid && pending.expires_at > now);
+    self
+      .nonces
+      .retain(|_, pending| pending.uuid != uuid && pending.expires_at > now);
     self.nonces.insert(
       started.pkce.nonce.clone(),
       PendingHarkLogin {
@@ -695,7 +724,9 @@ impl PendingHarkLoginState {
   #[cfg(any(desktop, target_os = "android"))]
   fn browser_url(&self, uuid: &str) -> Option<String> {
     let now = std::time::Instant::now();
-    self.nonces.values()
+    self
+      .nonces
+      .values()
       .find(|pending| pending.uuid == uuid && pending.expires_at > now)
       .map(|pending| pending.browser_url.clone())
   }
@@ -954,7 +985,10 @@ fn pick_protocol_auto_approve_decision(
     let lbl_low = o.label.trim().to_ascii_lowercase();
     dec_low.starts_with("allow")
       || dec_low.starts_with("approve")
-      || matches!(dec_low.as_str(), "yes" | "ok" | "continue" | "confirm" | "accept")
+      || matches!(
+        dec_low.as_str(),
+        "yes" | "ok" | "continue" | "confirm" | "accept"
+      )
       || o.label.contains("允许")
       || o.label.contains("同意")
       || o.label.contains("确认")
@@ -1027,7 +1061,10 @@ pub(crate) async fn auto_resolve_protocol_approvals(
     rounds += 1;
     crate::safe_runtime_eprintln!(
       "[protocol-auto-approve] {:?} round={} aid={} decision={}",
-      provider_id, rounds, approval.approval_id, decision
+      provider_id,
+      rounds,
+      approval.approval_id,
+      decision
     );
 
     let (step_tx, step_handle) = if let Some(ref outer_tx) = progress_tx {
@@ -1056,26 +1093,27 @@ pub(crate) async fn auto_resolve_protocol_approvals(
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
         });
-      let pick_fn = |req: &DirectApprovalRequest| {
-        pick_protocol_auto_approve_decision(&ProviderId::muse(), req)
-      };
+      let pick_fn =
+        |req: &DirectApprovalRequest| pick_protocol_auto_approve_decision(&ProviderId::muse(), req);
       let inline_aa = crate::protocol_muse::MuseInlineAutoApprove {
         enabled: auto_approve_flag,
         max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
         pick_decision: &pick_fn,
       };
-      Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
-        proxy_url,
-        cookie_header,
-        muse_sid.as_deref(),
-        &approval.approval_id,
-        &decision,
-        approval.message_revision,
-        approval.allow_always_scope.as_deref(),
-        Some(&seen_ids),
-        step_tx,
-        Some(&inline_aa),
-      ))
+      Box::pin(
+        crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
+          proxy_url,
+          cookie_header,
+          muse_sid.as_deref(),
+          &approval.approval_id,
+          &decision,
+          approval.message_revision,
+          approval.allow_always_scope.as_deref(),
+          Some(&seen_ids),
+          step_tx,
+          Some(&inline_aa),
+        ),
+      )
       .await
     } else {
       let cid = approval
@@ -1204,8 +1242,10 @@ pub struct SessionManager {
   cue_listeners: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
   pub(crate) cue_account_turn_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
   group_cue_watchers: std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
-  group_muse_watchers: std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
-  dot_followup_watchers: std::sync::Mutex<HashMap<String, (String, tokio::sync::watch::Sender<bool>)>>,
+  group_muse_watchers:
+    std::sync::Mutex<HashMap<(String, String), tokio::sync::watch::Sender<bool>>>,
+  dot_followup_watchers:
+    std::sync::Mutex<HashMap<String, (String, tokio::sync::watch::Sender<bool>)>>,
   group_webview_interactions:
     std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<(String, Option<String>)>>>,
   remote_tool_waiters:
@@ -1319,7 +1359,10 @@ impl SessionManager {
       }
     }
     if startup_store_dirty && loaded.storage.error().is_none() {
-      if let Err(error) = loaded.storage.save(&mut loaded.store, MessageWrites::Unchanged) {
+      if let Err(error) = loaded
+        .storage
+        .save(&mut loaded.store, MessageWrites::Unchanged)
+      {
         loaded.startup_notice = Some(error);
       }
     }
@@ -1333,9 +1376,7 @@ impl SessionManager {
       .last_committed
       .as_ref()
       .map(|k| k.provider_id.clone())
-      .filter(|pid| {
-        resolve_provider(pid).is_some_and(|spec| spec.info.enabled)
-      })
+      .filter(|pid| resolve_provider(pid).is_some_and(|spec| spec.info.enabled))
       .unwrap_or_else(ProviderId::muse);
     #[cfg(desktop)]
     let initial_bridge_cfg = loaded.store.settings.browser_bridge.clone();
@@ -1365,13 +1406,24 @@ impl SessionManager {
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
       ui_english: AtomicBool::new(initial_english),
-      ui_traditional: AtomicBool::new(!initial_english && ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter().find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
-        .is_some_and(|value| {
-          let tag = value.to_ascii_lowercase().replace('_', "-");
-          tag.starts_with("zh-") && !tag.contains("-hans")
-            && ["-hant", "-tw", "-hk", "-mo"].iter().any(|part| tag.contains(*part))
-        })),
+      ui_traditional: AtomicBool::new(
+        !initial_english
+          && ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|key| {
+              std::env::var(key)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+            })
+            .is_some_and(|value| {
+              let tag = value.to_ascii_lowercase().replace('_', "-");
+              tag.starts_with("zh-")
+                && !tag.contains("-hans")
+                && ["-hant", "-tw", "-hk", "-mo"]
+                  .iter()
+                  .any(|part| tag.contains(*part))
+            }),
+      ),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
@@ -1544,7 +1596,12 @@ impl SessionManager {
     }
     let lock = {
       let mut locked = self.inner.lock().await;
-      Arc::clone(locked.group_member_locks.entry(base_account_key(key)).or_default())
+      Arc::clone(
+        locked
+          .group_member_locks
+          .entry(base_account_key(key))
+          .or_default(),
+      )
     };
     Some(lock.lock_owned().await)
   }
@@ -1568,25 +1625,30 @@ impl SessionManager {
     checkpoint: Option<crate::protocol_client::SubmissionCheckpoint<'_, bool>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
-    let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
+    let _in_flight_guard =
+      MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
     {
       let mut locked = self.inner.lock().await;
-      locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
+      locked
+        .recent_muse_activity_ms
+        .insert(base_key.clone(), now_ms());
     }
     let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
       enabled: &self.auto_approve,
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
-      proxy_url,
-      cookie_header,
-      prompt,
-      attachments,
-      progress_tx,
-      Some(&muse_auto),
-      checkpoint,
-    ))
+    let res = Box::pin(
+      crate::protocol_muse::send_and_stream_reply_with_auto_approve(
+        proxy_url,
+        cookie_header,
+        prompt,
+        attachments,
+        progress_tx,
+        Some(&muse_auto),
+        checkpoint,
+      ),
+    )
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1611,10 +1673,13 @@ impl SessionManager {
     checkpoint: Option<crate::protocol_client::SubmissionCheckpoint<'_, bool>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
-    let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
+    let _in_flight_guard =
+      MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
     {
       let mut locked = self.inner.lock().await;
-      locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
+      locked
+        .recent_muse_activity_ms
+        .insert(base_key.clone(), now_ms());
     }
     let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
       enabled: &self.auto_approve,
@@ -1660,28 +1725,33 @@ impl SessionManager {
     Option<String>,
   ) {
     let base_key = base_account_key(key);
-    let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
+    let _in_flight_guard =
+      MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
     {
       let mut locked = self.inner.lock().await;
-      locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
+      locked
+        .recent_muse_activity_ms
+        .insert(base_key.clone(), now_ms());
     }
     let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
       enabled: &self.auto_approve,
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::send_group_session_stream_reply_with_thread(
-      &key.uuid,
-      group_title,
-      bound_thread_url,
-      proxy_url,
-      cookie_header,
-      prompt,
-      attachments,
-      progress_tx,
-      Some(&muse_auto),
-      checkpoint,
-    ))
+    let res = Box::pin(
+      crate::protocol_muse::send_group_session_stream_reply_with_thread(
+        &key.uuid,
+        group_title,
+        bound_thread_url,
+        proxy_url,
+        cookie_header,
+        prompt,
+        attachments,
+        progress_tx,
+        Some(&muse_auto),
+        checkpoint,
+      ),
+    )
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1708,28 +1778,33 @@ impl SessionManager {
     allow_inline_auto: bool,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
-    let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
+    let _in_flight_guard =
+      MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
     {
       let mut locked = self.inner.lock().await;
-      locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
+      locked
+        .recent_muse_activity_ms
+        .insert(base_key.clone(), now_ms());
     }
     let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
       enabled: &self.auto_approve,
       max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
       pick_decision: &pick_muse_auto_approve_decision,
     };
-    let res = Box::pin(crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
-      proxy_url,
-      cookie_header,
-      session_id,
-      approval_id,
-      decision,
-      expected_message_revision,
-      allow_always_scope,
-      None,
-      progress_tx,
-      allow_inline_auto.then_some(&muse_auto),
-    ))
+    let res = Box::pin(
+      crate::protocol_muse::resolve_approval_and_resume_in_session_with_auto_approve(
+        proxy_url,
+        cookie_header,
+        session_id,
+        approval_id,
+        decision,
+        expected_message_revision,
+        allow_always_scope,
+        None,
+        progress_tx,
+        allow_inline_auto.then_some(&muse_auto),
+      ),
+    )
     .await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
@@ -1902,9 +1977,7 @@ impl SessionManager {
           }
           #[cfg(desktop)]
           for (k, entry) in &locked.warm_pool {
-            if entry.alive_flag.load(Ordering::SeqCst)
-              && !entry.suspended.load(Ordering::SeqCst)
-            {
+            if entry.alive_flag.load(Ordering::SeqCst) && !entry.suspended.load(Ordering::SeqCst) {
               push_muse_target(k, false);
             }
           }
@@ -1944,7 +2017,8 @@ impl SessionManager {
               if m.status != GroupReplyStatus::WaitingApproval {
                 continue;
               }
-              let (Some(sender_key), Some(ap)) = (m.sender.as_ref(), m.pending_approval.as_ref()) else {
+              let (Some(sender_key), Some(ap)) = (m.sender.as_ref(), m.pending_approval.as_ref())
+              else {
                 continue;
               };
               let ap_prov = ap.provider.trim();
@@ -1955,7 +2029,9 @@ impl SessionManager {
                 resolving_muse.insert(base_account_key(sender_key));
               }
               if sender_key.provider_id.is_muse() || sender_key.provider_id.is_hark() {
-                if let Some(decision) = pick_protocol_auto_approve_decision(&sender_key.provider_id, ap) {
+                if let Some(decision) =
+                  pick_protocol_auto_approve_decision(&sender_key.provider_id, ap)
+                {
                   if can_trigger_msg(&m.id, &ap.approval_id) {
                     group_ap.push((g.id.clone(), m.id.clone(), ap.approval_id.clone(), decision));
                   }
@@ -1986,7 +2062,13 @@ impl SessionManager {
               if pid.is_muse() || pid.is_hark() {
                 if let Some(decision) = pick_protocol_auto_approve_decision(&pid, ap) {
                   if can_trigger_msg(&m.id, &ap.approval_id) {
-                    direct_ap.push((pid.clone(), c.account_uuid.clone(), m.id.clone(), ap.approval_id.clone(), decision));
+                    direct_ap.push((
+                      pid.clone(),
+                      c.account_uuid.clone(),
+                      m.id.clone(),
+                      ap.approval_id.clone(),
+                      decision,
+                    ));
                   }
                 }
               }
@@ -2293,7 +2375,11 @@ impl SessionManager {
             if !entry.paint_ready || entry.suspended.load(Ordering::SeqCst) {
               continue;
             }
-            if locked.in_flight_group_members.keys().any(|k| base_account_key(k) == *key) {
+            if locked
+              .in_flight_group_members
+              .keys()
+              .any(|k| base_account_key(k) == *key)
+            {
               continue;
             }
             let is_same_active_chat = locked.active_group_id.is_none()
@@ -2310,7 +2396,10 @@ impl SessionManager {
               .as_ref()
               .is_some_and(|s| &s.account_key == key)
               || (!locked.desktop_extra_blocked
-                && locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == key));
+                && locked
+                  .desktop_extra_webviews
+                  .iter()
+                  .any(|(ek, ..)| ek == key));
             if !is_visible && now.saturating_sub(entry.last_used_ms) > 2 * 60_000 && !slow_tick {
               continue;
             }
@@ -2356,7 +2445,9 @@ impl SessionManager {
               .and_then(|v| v.as_str())
               .map(str::trim)
               .filter(|s| !s.is_empty())
-              .unwrap_or_else(|| mgr.notification_text("网页会话收到新回复", "New reply in the web session"))
+              .unwrap_or_else(|| {
+                mgr.notification_text("网页会话收到新回复", "New reply in the web session")
+              })
               .to_string();
             mgr
               .notify_ai_reply(
@@ -2373,7 +2464,12 @@ impl SessionManager {
         }
 
         tick_idx = tick_idx.wrapping_add(1);
-        tokio::time::sleep(std::time::Duration::from_millis(if had_targets { 3500 } else { 5000 })).await;
+        tokio::time::sleep(std::time::Duration::from_millis(if had_targets {
+          3500
+        } else {
+          5000
+        }))
+        .await;
       }
     });
   }
@@ -2390,7 +2486,9 @@ impl SessionManager {
 
   pub fn set_ui_language(&self, english: bool, traditional: bool) {
     self.ui_english.store(english, Ordering::Relaxed);
-    self.ui_traditional.store(!english && traditional, Ordering::Relaxed);
+    self
+      .ui_traditional
+      .store(!english && traditional, Ordering::Relaxed);
     crate::welfare::set_ui_language(english);
   }
 
@@ -2404,18 +2502,32 @@ impl SessionManager {
   }
 
   fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
-    if self.is_ui_english() { return english; }
-    if !self.is_ui_traditional() { return chinese; }
+    if self.is_ui_english() {
+      return english;
+    }
+    if !self.is_ui_traditional() {
+      return chinese;
+    }
     match chinese {
       "网页会话收到新回复" => "網頁工作階段收到新回覆",
-      "登录态已失效，请在看板中重新登录或切换其他可用账号" => "登入狀態已失效，請在管理頁重新登入或切換其他可用帳號",
-      "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号" => "目前帳號額度已用盡，建議在管理頁切換至其他可用帳號",
+      "登录态已失效，请在看板中重新登录或切换其他可用账号" => {
+        "登入狀態已失效，請在管理頁重新登入或切換其他可用帳號"
+      }
+      "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号" => {
+        "目前帳號額度已用盡，建議在管理頁切換至其他可用帳號"
+      }
       "Cookie 已过期，请及时刷新或重新登录" => "Cookie 已過期，請重新整理或重新登入",
-      "Cookie 将在 24 小时内过期，建议提前续签" => "Cookie 將在 24 小時內過期，建議提前更新",
-      "请至少开启「系统弹窗通知」或「提示音」中的一项" => "請至少啟用「系統通知」或「提示音」其中一項",
+      "Cookie 将在 24 小时内过期，建议提前续签" => {
+        "Cookie 將在 24 小時內過期，建議提前更新"
+      }
+      "请至少开启「系统弹窗通知」或「提示音」中的一项" => {
+        "請至少啟用「系統通知」或「提示音」其中一項"
+      }
       "叠号 · 通知测试" => "MAAM Taiwan · 通知測試",
       "AI 回复通知已启用" => "AI 回覆通知已啟用",
-      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知" => "尚未授予系統通知權限，請在系統設定中允許 MAAM Taiwan 傳送通知",
+      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知" => {
+        "尚未授予系統通知權限，請在系統設定中允許 MAAM Taiwan 傳送通知"
+      }
       "发送测试通知失败" => "傳送測試通知失敗",
       "通知任务异常" => "通知工作異常",
       "需要授权或输入确认信息以继续" => "需要授權或輸入確認資訊才能繼續",
@@ -2426,13 +2538,22 @@ impl SessionManager {
 
   fn localized_notification_preview(&self, content: &str, has_media: bool) -> String {
     if self.is_ui_traditional() && content.trim().is_empty() {
-      return (if has_media { "[收到圖片／附件回覆]" } else { "收到新回覆" }).to_string();
+      return (if has_media {
+        "[收到圖片／附件回覆]"
+      } else {
+        "收到新回覆"
+      })
+      .to_string();
     }
     Self::format_notification_preview(content, has_media, self.is_ui_english())
   }
 
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
-  pub(crate) fn format_notification_preview(content: &str, has_media: bool, english: bool) -> String {
+  pub(crate) fn format_notification_preview(
+    content: &str,
+    has_media: bool,
+    english: bool,
+  ) -> String {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
@@ -2441,7 +2562,8 @@ impl SessionManager {
         (false, true) => "New reply received",
         (true, false) => "[收到图片/附件回复]",
         (false, false) => "收到新回复",
-      }.to_string();
+      }
+      .to_string();
     }
     let mut chars = trimmed.chars();
     let head: String = chars.by_ref().take(80).collect();
@@ -2487,7 +2609,10 @@ impl SessionManager {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();
     let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);
-    if matches!(perm, PermissionState::Prompt | PermissionState::PromptWithRationale) {
+    if matches!(
+      perm,
+      PermissionState::Prompt | PermissionState::PromptWithRationale
+    ) {
       #[cfg(not(desktop))]
       {
         static ANDROID_NOTIF_PERM_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -2495,7 +2620,9 @@ impl SessionManager {
           return;
         }
       }
-      perm = notif.request_permission().unwrap_or(PermissionState::Denied);
+      perm = notif
+        .request_permission()
+        .unwrap_or(PermissionState::Denied);
     }
     if perm == PermissionState::Granted {
       let _ = notif.builder().id(notif_id).title(title).body(body).show();
@@ -2750,10 +2877,14 @@ impl SessionManager {
     enable_sound: bool,
   ) -> Result<(), String> {
     if !enable_popup && !enable_sound {
-      return Err(self.notification_text(
-        "请至少开启「系统弹窗通知」或「提示音」中的一项",
-        "Enable system notifications or a notification sound.",
-      ).to_string());
+      return Err(
+        self
+          .notification_text(
+            "请至少开启「系统弹窗通知」或「提示音」中的一项",
+            "Enable system notifications or a notification sound.",
+          )
+          .to_string(),
+      );
     }
     let title = self.notification_text("叠号 · 通知测试", "MAAM Taiwan · Test notification");
     let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
@@ -2783,8 +2914,13 @@ impl SessionManager {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
         let notif = app_h.notification();
         let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);
-        if matches!(perm, PermissionState::Prompt | PermissionState::PromptWithRationale) {
-          perm = notif.request_permission().unwrap_or(PermissionState::Denied);
+        if matches!(
+          perm,
+          PermissionState::Prompt | PermissionState::PromptWithRationale
+        ) {
+          perm = notif
+            .request_permission()
+            .unwrap_or(PermissionState::Denied);
         }
         if perm != PermissionState::Granted {
           return Err(permission_error.to_string());
@@ -3020,32 +3156,31 @@ impl SessionManager {
       let proxy_url = if expand_rand {
         n.url
       } else {
-        let port = n.url.port().ok_or_else(|| "订阅节点缺少本地端口".to_string())?;
+        let port = n
+          .url
+          .port()
+          .ok_or_else(|| "订阅节点缺少本地端口".to_string())?;
         Url::parse(&format!("socks5h://127.0.0.1:{port}")).map_err(|error| error.to_string())?
       };
       #[cfg(desktop)]
       let proxy_url = n.url;
       candidates.push((n.node_id, n.name, proxy_url));
     }
-    if let Some(preferred) = preferred_node_id
-      .map(str::trim)
-      .filter(|id| !id.is_empty())
-    {
+    if let Some(preferred) = preferred_node_id.map(str::trim).filter(|id| !id.is_empty()) {
       candidates.retain(|(id, _, _)| id == preferred);
     }
     if candidates.is_empty() {
       return Ok(None);
     }
     let clean_pref = preferred_node_id.map(str::trim).filter(|s| !s.is_empty());
-    let (active_idx, pinned) = match clean_pref.and_then(|pref| {
-      candidates.iter().position(|(id, _, _)| id == pref)
-    }) {
-      Some(idx) => (idx, true),
-      None => (
-        crate::proxy_bridge::hash_pool_node_index(account_uuid, candidates.len()),
-        false,
-      ),
-    };
+    let (active_idx, pinned) =
+      match clean_pref.and_then(|pref| candidates.iter().position(|(id, _, _)| id == pref)) {
+        Some(idx) => (idx, true),
+        None => (
+          crate::proxy_bridge::hash_pool_node_index(account_uuid, candidates.len()),
+          false,
+        ),
+      };
     Ok(Some((
       pool.name.clone(),
       candidates,
@@ -3192,7 +3327,9 @@ impl SessionManager {
     key: &AccountKey,
   ) -> Result<Option<Url>, String> {
     let key = base_account_key(key);
-    let account = store.accounts.iter()
+    let account = store
+      .accounts
+      .iter()
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
       .ok_or_else(|| "找不到帳號，已停止相關網路操作".to_string())?;
     Self::resolve_account_effective_proxy(store, account)
@@ -3203,7 +3340,8 @@ impl SessionManager {
     account: &AccountRecord,
   ) -> Result<String, String> {
     let upstream = Self::resolve_account_effective_proxy(store, account)?;
-    let local_proxy = upstream.as_ref()
+    let local_proxy = upstream
+      .as_ref()
       .map(crate::proxy_bridge::resolve_local_http_proxy)
       .transpose()?;
     Ok(local_proxy.map(|url| url.to_string()).unwrap_or_default())
@@ -3266,7 +3404,11 @@ impl SessionManager {
         );
       } else {
         crate::proxy_bridge::update_account_pool_route_if_present(
-          &acc.uuid, pool_id, Vec::new(), None, false,
+          &acc.uuid,
+          pool_id,
+          Vec::new(),
+          None,
+          false,
         );
       }
     }
@@ -3294,8 +3436,12 @@ impl SessionManager {
             && start_s.bytes().all(|b| b.is_ascii_digit())
             && end_s.bytes().all(|b| b.is_ascii_digit())
           {
-            let start_p: u16 = start_s.parse().map_err(|_| format!("端口范围无效: {trimmed}"))?;
-            let end_p: u16 = end_s.parse().map_err(|_| format!("端口范围无效: {trimmed}"))?;
+            let start_p: u16 = start_s
+              .parse()
+              .map_err(|_| format!("端口范围无效: {trimmed}"))?;
+            let end_p: u16 = end_s
+              .parse()
+              .map_err(|_| format!("端口范围无效: {trimmed}"))?;
             if start_p == 0 || end_p < start_p || end_p - start_p > 100 {
               return Err(format!("端口范围无效或跨度过大(最多100个): {trimmed}"));
             }
@@ -3328,14 +3474,14 @@ impl SessionManager {
   fn sync_chained_account_routes(store: &AccountsStoreFile) {
     for acc in &store.accounts {
       if acc.proxy_pool_id.is_none() && acc.proxy_via_relay {
-        let urls: Vec<Url> =
-          if store.settings.relay_proxy.enabled || acc.proxy_relay_url.is_some() {
-            crate::singbox_sidecar::get_chained_account_proxy(&acc.uuid)
-              .into_iter()
-              .collect()
-          } else {
-            Vec::new()
-          };
+        let urls: Vec<Url> = if store.settings.relay_proxy.enabled || acc.proxy_relay_url.is_some()
+        {
+          crate::singbox_sidecar::get_chained_account_proxy(&acc.uuid)
+            .into_iter()
+            .collect()
+        } else {
+          Vec::new()
+        };
         crate::proxy_bridge::update_account_pool_route_if_present(
           &acc.uuid,
           "__relay_chain__",
@@ -3406,11 +3552,19 @@ impl SessionManager {
     Self::sync_chained_account_routes(&locked.store);
     for account in &locked.store.accounts {
       if account.proxy_pool_id.as_ref().is_none_or(|pool_id| {
-        !locked.store.proxy_pools.iter().any(|pool| &pool.id == pool_id)
+        !locked
+          .store
+          .proxy_pools
+          .iter()
+          .any(|pool| &pool.id == pool_id)
       }) && !account.proxy_via_relay
       {
         crate::proxy_bridge::update_account_pool_route_if_present(
-          &account.uuid, "", Vec::new(), None, false,
+          &account.uuid,
+          "",
+          Vec::new(),
+          None,
+          false,
         );
       }
     }
@@ -3463,7 +3617,9 @@ impl SessionManager {
         }
       }
     }
-    app.emit_to("manager", "manager-stream-text", (key, id, content)).is_ok()
+    app
+      .emit_to("manager", "manager-stream-text", (key, id, content))
+      .is_ok()
   }
 
   pub async fn get_snapshot(&self) -> ManagerSnapshot {
@@ -3481,10 +3637,15 @@ impl SessionManager {
     self.inner.lock().await.storage.error().map(str::to_owned)
   }
 
-  pub async fn load_chat_history(&self, owner: String, before: usize) -> Result<Vec<GroupChatMessage>, String> {
+  pub async fn load_chat_history(
+    &self,
+    owner: String,
+    before: usize,
+  ) -> Result<Vec<GroupChatMessage>, String> {
     let directory = self.app_data_dir().await;
     tokio::task::spawn_blocking(move || AccountStorage::history(&directory, &owner, before))
-      .await.map_err(|error| format!("读取历史消息失败：{error}"))?
+      .await
+      .map_err(|error| format!("读取历史消息失败：{error}"))?
   }
 
   pub async fn run_startup_tasks(self: &Arc<Self>, app: &AppHandle) {
@@ -3650,9 +3811,7 @@ impl SessionManager {
     let app_periodic = app.clone();
     tauri::async_runtime::spawn(async move {
       tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-      mgr_periodic
-        .run_cloud_auto_pull(&app_periodic, true)
-        .await;
+      mgr_periodic.run_cloud_auto_pull(&app_periodic, true).await;
       let lw_keys: Vec<AccountKey> = {
         let locked = mgr_periodic.inner.lock().await;
         locked
@@ -3672,7 +3831,9 @@ impl SessionManager {
       };
       for key in lw_keys {
         if key.provider_id.is_cue() {
-          let _ = mgr_periodic.refresh_cue_account_status(&app_periodic, &key.uuid).await;
+          let _ = mgr_periodic
+            .refresh_cue_account_status(&app_periodic, &key.uuid)
+            .await;
         } else {
           let _ = mgr_periodic
             .refresh_lightweight_account_status(&app_periodic, key, false)
@@ -3818,7 +3979,9 @@ impl SessionManager {
         interval.tick().await;
         loop {
           interval.tick().await;
-          mgr_reclaim.reclaim_idle_desktop_webviews(&app_reclaim).await;
+          mgr_reclaim
+            .reclaim_idle_desktop_webviews(&app_reclaim)
+            .await;
         }
       });
     }
@@ -3834,8 +3997,7 @@ impl SessionManager {
           .accounts
           .iter()
           .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid);
-        let enabled = resolve_provider(&key.provider_id)
-          .is_some_and(|spec| spec.info.enabled);
+        let enabled = resolve_provider(&key.provider_id).is_some_and(|spec| spec.info.enabled);
         if in_cleanup || !exists {
           locked.store.last_committed = None;
           locked.persist_or_notify(MessageWrites::Unchanged);
@@ -3906,7 +4068,12 @@ impl SessionManager {
     let uuid_str = key.uuid.as_str();
     if key.provider_id.is_plugin() {
       let dir = self.app_data_dir().await;
-      crate::extensions::clear_plugin_account_kv(&dir, &key.provider_id, uuid_str, clear_plugin_credentials)?;
+      crate::extensions::clear_plugin_account_kv(
+        &dir,
+        &key.provider_id,
+        uuid_str,
+        clear_plugin_credentials,
+      )?;
     }
     #[cfg(desktop)]
     {
@@ -3931,7 +4098,9 @@ impl SessionManager {
   fn close_warm_entry(app: &AppHandle, entry: WarmDesktopEntry) {
     entry.alive_flag.store(false, Ordering::SeqCst);
     if entry.readiness.borrow().is_ok() {
-      let _ = entry.readiness.send_replace(Err("该账号页面已关闭".to_string()));
+      let _ = entry
+        .readiness
+        .send_replace(Err("该账号页面已关闭".to_string()));
     }
     entry.probe_notify.notify_one();
     if let Some(popup_label) = entry.popup_label {
@@ -3972,15 +4141,26 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  fn normalized_proxy_group(store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
-    if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+  fn normalized_proxy_group(
+    store: &AccountsStoreFile,
+    account: &AccountRecord,
+  ) -> (ProviderId, String) {
+    if let Some(pool_id) = account
+      .proxy_pool_id
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
       if let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) {
         let has_template = pool
           .proxies
           .iter()
           .any(|p| platform::proxy_url_has_account_template(p));
         if pool.dynamic_rotating || has_template {
-          return (account.provider_id.clone(), format!("dynamic:{}", account.uuid));
+          return (
+            account.provider_id.clone(),
+            format!("dynamic:{}", account.uuid),
+          );
         }
         let node_key = account
           .proxy_pool_node_id
@@ -3989,14 +4169,21 @@ impl SessionManager {
           .filter(|s| !s.is_empty())
           .map(|s| format!("node:{s}"))
           .unwrap_or_else(|| {
-            let total = pool.proxies.len() + pool.subscription_nodes.iter().filter(|n| n.enabled).count();
+            let total =
+              pool.proxies.len() + pool.subscription_nodes.iter().filter(|n| n.enabled).count();
             if total <= 1 {
               "single".to_string()
             } else {
-              format!("slot:{}", crate::proxy_bridge::hash_pool_node_index(&account.uuid, total))
+              format!(
+                "slot:{}",
+                crate::proxy_bridge::hash_pool_node_index(&account.uuid, total)
+              )
             }
           });
-        return (account.provider_id.clone(), format!("pool:{pool_id}:{node_key}"));
+        return (
+          account.provider_id.clone(),
+          format!("pool:{pool_id}:{node_key}"),
+        );
       }
     }
     let raw_proxy = account
@@ -4009,7 +4196,10 @@ impl SessionManager {
       return (account.provider_id.clone(), String::new());
     }
     if platform::proxy_url_has_rand_template(raw_proxy) {
-      return (account.provider_id.clone(), format!("dynamic:{}", account.uuid));
+      return (
+        account.provider_id.clone(),
+        format!("dynamic:{}", account.uuid),
+      );
     }
     let resolved = platform::resolve_proxy_url_template_with_session(
       raw_proxy,
@@ -4038,7 +4228,9 @@ impl SessionManager {
   fn has_warm_proxy_conflict(locked: &InnerState, key: &AccountKey) -> bool {
     let target_group = Self::proxy_group_for_key(locked, key);
     if let Some(slot) = &locked.active_slot {
-      if slot.account_key != *key && Self::proxy_group_for_key(locked, &slot.account_key) == target_group {
+      if slot.account_key != *key
+        && Self::proxy_group_for_key(locked, &slot.account_key) == target_group
+      {
         return true;
       }
     }
@@ -4091,7 +4283,10 @@ impl SessionManager {
         .filter(|(k, _)| {
           Some(*k) != protect
             && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-            && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
+            && !locked
+              .desktop_extra_webviews
+              .iter()
+              .any(|(ek, ..)| ek == *k)
             && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
             && !needs_auth_members.contains(*k)
         })
@@ -4244,7 +4439,10 @@ impl SessionManager {
           .filter(|(k, entry)| {
             entry.paint_ready
               && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-              && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
+              && !locked
+                .desktop_extra_webviews
+                .iter()
+                .any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
           })
@@ -4292,7 +4490,10 @@ impl SessionManager {
               && entry.last_used_ms > 0
               && now.saturating_sub(entry.last_used_ms) >= idle_ms
               && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-              && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
+              && !locked
+                .desktop_extra_webviews
+                .iter()
+                .any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
           })
@@ -4337,7 +4538,10 @@ impl SessionManager {
               && entry.last_used_ms > 0
               && now.saturating_sub(entry.last_used_ms) >= 180_000
               && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
-              && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
+              && !locked
+                .desktop_extra_webviews
+                .iter()
+                .any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
           })
@@ -4380,8 +4584,16 @@ impl SessionManager {
               && !entry.suspended.load(Ordering::SeqCst)
               && entry.popup_label.is_none()
               && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(&key)
-              && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == &key)
-              && locked.in_flight_group_members.get(&key).copied().unwrap_or(0) == 0
+              && !locked
+                .desktop_extra_webviews
+                .iter()
+                .any(|(ek, ..)| ek == &key)
+              && locked
+                .in_flight_group_members
+                .get(&key)
+                .copied()
+                .unwrap_or(0)
+                == 0
           })
         };
         if !still_idle {
@@ -4399,8 +4611,16 @@ impl SessionManager {
               entry.view_instance_id == vid
                 && entry.popup_label.is_none()
                 && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(&key)
-                && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == &key)
-                && locked.in_flight_group_members.get(&key).copied().unwrap_or(0) == 0
+                && !locked
+                  .desktop_extra_webviews
+                  .iter()
+                  .any(|(ek, ..)| ek == &key)
+                && locked
+                  .in_flight_group_members
+                  .get(&key)
+                  .copied()
+                  .unwrap_or(0)
+                  == 0
             })
           };
           if switched_back {
@@ -4521,11 +4741,7 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  fn resume_warm_entry_if_needed(
-    app: &AppHandle,
-    entry: &WarmDesktopEntry,
-    auto_approve: bool,
-  ) {
+  fn resume_warm_entry_if_needed(app: &AppHandle, entry: &WarmDesktopEntry, auto_approve: bool) {
     if !entry.suspended.swap(false, Ordering::SeqCst) {
       return;
     }
@@ -4565,20 +4781,30 @@ impl SessionManager {
 
     let zoom_x = locked.desktop_css_zoom_x.clamp(0.7, 1.6);
     let zoom_y = locked.desktop_css_zoom_y.clamp(0.7, 1.6);
-    let left_pane_w = (locked.desktop_left_pane_width * zoom_x).clamp(0.0, (win_w - 240.0).max(0.0));
+    let left_pane_w =
+      (locked.desktop_left_pane_width * zoom_x).clamp(0.0, (win_w - 240.0).max(0.0));
     let top_offset_w = (locked.desktop_top_offset * zoom_y).clamp(0.0, (win_h - 120.0).max(0.0));
     let left_phys = ((left_pane_w * scale).round().max(0.0) as u32).min(phys_size.width);
     let top_phys = ((top_offset_w * scale).round().max(0.0) as u32).min(phys_size.height);
-    let right_inset_phys = ((locked.desktop_right_inset * zoom_x * scale).round().max(0.0) as u32)
+    let right_inset_phys = ((locked.desktop_right_inset * zoom_x * scale)
+      .round()
+      .max(0.0) as u32)
       .min(phys_size.width.saturating_sub(left_phys));
-    let bottom_inset_phys = ((locked.desktop_bottom_inset * zoom_y * scale).round().max(0.0) as u32)
+    let bottom_inset_phys = ((locked.desktop_bottom_inset * zoom_y * scale)
+      .round()
+      .max(0.0) as u32)
       .min(phys_size.height.saturating_sub(top_phys));
     let drawer_w = DESKTOP_RIGHT_DRAWER_WIDTH * zoom_x;
     let right_inset_logical = locked.desktop_right_inset * zoom_x;
-    let drawer_open = locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= 605.0;
+    let drawer_open =
+      locked.desktop_drawer_open && (win_w - left_pane_w - right_inset_logical) >= 605.0;
     let drawer_phys = if drawer_open {
-      ((drawer_w * scale).round().max(0.0) as u32)
-        .min(phys_size.width.saturating_sub(left_phys).saturating_sub(right_inset_phys))
+      ((drawer_w * scale).round().max(0.0) as u32).min(
+        phys_size
+          .width
+          .saturating_sub(left_phys)
+          .saturating_sub(right_inset_phys),
+      )
     } else {
       0
     };
@@ -4598,7 +4824,9 @@ impl SessionManager {
           .store
           .accounts
           .iter()
-          .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
+          .find(|a| {
+            a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid
+          })
           .is_some_and(Self::uses_native_direct_stage);
       let hiding_browser_wait = hiding_native_stage
         || (slot.account_key.provider_id.is_cue()
@@ -4635,11 +4863,10 @@ impl SessionManager {
       && active_committed_label.is_none()
       && right_phys > 1
       && wv_height_phys > 1;
-    let group_work_offscreen_win = cfg!(windows)
-      && right_phys > 1
-      && wv_height_phys > 1;
+    let group_work_offscreen_win = cfg!(windows) && right_phys > 1 && wv_height_phys > 1;
 
-    let base_zoom = (normalize_ui_zoom_percent(locked.store.settings.ui_zoom_percent) as f64) / 100.0;
+    let base_zoom =
+      (normalize_ui_zoom_percent(locked.store.settings.ui_zoom_percent) as f64) / 100.0;
     let mut extra_rects: HashMap<AccountKey, (i32, i32, u32, u32, Option<f64>)> = HashMap::new();
     if !locked.desktop_extra_blocked {
       for (key, lx, ly, lw, lh, extra_zoom) in &locked.desktop_extra_webviews {
@@ -4675,14 +4902,23 @@ impl SessionManager {
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
         || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref())
         || extra_rects.contains_key(&entry.account_key);
-      let keep_group_behind =
-        group_work_behind && locked.in_flight_group_members.contains_key(&entry.account_key);
+      let keep_group_behind = group_work_behind
+        && locked
+          .in_flight_group_members
+          .contains_key(&entry.account_key);
       let keep_group_offscreen_win = !keep_visible
         && group_work_offscreen_win
-        && locked.in_flight_group_members.contains_key(&entry.account_key);
+        && locked
+          .in_flight_group_members
+          .contains_key(&entry.account_key);
       if keep_group_behind {
         Self::resume_warm_entry_if_needed(app, entry, auto_approve);
-        let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
+        let rect = (
+          left_phys as i32,
+          top_phys as i32,
+          right_phys,
+          wv_height_phys,
+        );
         if locked.should_apply_webview_bounds(&entry.webview_label, rect) {
           if let Some(wv) = app.get_webview(&entry.webview_label) {
             let _ = wv.set_bounds(tauri::Rect {
@@ -4759,7 +4995,12 @@ impl SessionManager {
             if locked.take_reset_extra_zoom(&active_label, base_zoom) {
               let _ = acc_wv.set_zoom(base_zoom);
             }
-            let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
+            let rect = (
+              left_phys as i32,
+              top_phys as i32,
+              right_phys,
+              wv_height_phys,
+            );
             if locked.should_apply_webview_bounds(&active_label, rect) {
               let _ = acc_wv.set_bounds(tauri::Rect {
                 position: tauri::PhysicalPosition::new(rect.0, rect.1).into(),
@@ -4792,7 +5033,12 @@ impl SessionManager {
                 let _ = loading_wv.set_zoom(base_zoom);
               }
             }
-            let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
+            let rect = (
+              left_phys as i32,
+              top_phys as i32,
+              right_phys,
+              wv_height_phys,
+            );
             if locked.should_apply_webview_bounds(&loading_label, rect) {
               if let Some(loading_wv) = app.get_webview(&loading_label) {
                 let _ = loading_wv.set_bounds(tauri::Rect {
@@ -4859,11 +5105,17 @@ impl SessionManager {
     }
 
     {
-      let mut cache = locked.desktop_layout_cache.lock().unwrap_or_else(|e| e.into_inner());
+      let mut cache = locked
+        .desktop_layout_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
       cache.retain(|label, _| {
         label == "manager" || locked.warm_pool.values().any(|e| e.webview_label == *label)
       });
-      let mut zcache = locked.desktop_extra_zoom_cache.lock().unwrap_or_else(|e| e.into_inner());
+      let mut zcache = locked
+        .desktop_extra_zoom_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
       zcache.retain(|label, _| locked.warm_pool.values().any(|e| e.webview_label == *label));
     }
   }
@@ -4882,7 +5134,11 @@ impl SessionManager {
       return false;
     }
     resolve_provider(provider_id).is_some_and(|spec| {
-      spec.info.entry_url.to_ascii_lowercase().contains("gemini.google.com")
+      spec
+        .info
+        .entry_url
+        .to_ascii_lowercase()
+        .contains("gemini.google.com")
         || spec
           .allowed_hosts
           .iter()
@@ -4943,7 +5199,9 @@ impl SessionManager {
         }
         crate::protocol_gemini::GeminiRotateOutcome::TransientError(err) => {
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked
+            .account_page_errors
+            .insert(key, format!("proxy:{err}"));
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
           self.emit_snapshot(app, &snap);
@@ -5007,13 +5265,19 @@ impl SessionManager {
       .cloned()
   }
 
-  #[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+  #[cfg_attr(
+    not(all(has_local_extensions, feature = "pro-plugins")),
+    allow(dead_code)
+  )]
   pub(crate) async fn set_notice_and_emit(&self, app: &AppHandle, msg: String) {
     self.inner.lock().await.notice = Some(msg);
     self.emit_current_snapshot(app).await;
   }
 
-  #[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+  #[cfg_attr(
+    not(all(has_local_extensions, feature = "pro-plugins")),
+    allow(dead_code)
+  )]
   pub(crate) async fn broadcast_after_plugin_change(&self, app: &AppHandle) {
     #[cfg(desktop)]
     let mut closed_warm_entries = Vec::new();
@@ -5106,7 +5370,9 @@ impl SessionManager {
     let mut auth_count = 0usize;
     for acc in &locked.store.accounts {
       *provider_counts
-        .entry(crate::observability::diagnostic_provider_category(acc.provider_id.as_str()).to_string())
+        .entry(
+          crate::observability::diagnostic_provider_category(acc.provider_id.as_str()).to_string(),
+        )
         .or_insert(0) += 1;
       if acc.auth_state == AuthState::Authenticated {
         auth_count += 1;
@@ -5142,7 +5408,12 @@ impl SessionManager {
       "autoSyncEnabled": locked.store.settings.webdav.auto_sync_enabled,
       "telemetryEnabled": locked.store.settings.telemetry_enabled,
     });
-    (meta, official_url, official_token, locked.app_data_dir.clone())
+    (
+      meta,
+      official_url,
+      official_token,
+      locked.app_data_dir.clone(),
+    )
   }
 
   pub async fn build_diagnostic_preview(&self) -> crate::observability::DiagnosticPreview {

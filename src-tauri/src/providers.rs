@@ -291,20 +291,20 @@ fn builtin_web_provider(id: &str, name: &str, entry: &str, allowed_hosts: &[&str
       callback_origins: vec![entry_url.origin().ascii_serialization()],
       verified_methods: vec!["cookie".to_string()],
       is_custom: false,
-        is_plugin: false,
-        plugin_mode: None,
-        plugin_auth_type: None,
-        plugin_browser: None,
-        login_url: None,
-        prefers_fingerprint_browser: false,
-        require_fingerprint_browser: false,
-        icon_data_url: None,
-        icon_dark_data_url: None,
-        icon_full_bleed: None,
-        icon_mono_dark: false,
-        accent_color: None,
-        pin_to_sidebar: false,
-        plugin_settings_schema: Vec::new(),
+      is_plugin: false,
+      plugin_mode: None,
+      plugin_auth_type: None,
+      plugin_browser: None,
+      login_url: None,
+      prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
+      icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
     },
     allowed_hosts: allowed_hosts.iter().map(ToString::to_string).collect(),
     cookie_hosts_override: None,
@@ -602,7 +602,10 @@ fn plugin_registry() -> &'static RwLock<Vec<ProviderSpec>> {
   PLUGIN_PROVIDERS_REGISTRY.get_or_init(|| RwLock::new(Vec::new()))
 }
 
-#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+#[cfg_attr(
+  not(all(has_local_extensions, feature = "pro-plugins")),
+  allow(dead_code)
+)]
 pub fn sync_plugin_providers(specs: Vec<ProviderSpec>) {
   if let Ok(mut guard) = plugin_registry().write() {
     *guard = specs;
@@ -650,23 +653,23 @@ pub fn sync_custom_providers(records: &[crate::storage::CustomProviderRecord]) {
           callback_origins: vec![origin],
           verified_methods: vec!["email".to_string(), "cookie".to_string()],
           is_custom: true,
-        is_plugin: false,
-        plugin_mode: None,
-        plugin_auth_type: None,
-        plugin_browser: None,
-        login_url: None,
-        prefers_fingerprint_browser: false,
-        require_fingerprint_browser: false,
-        icon_data_url: None,
-        icon_dark_data_url: None,
-        icon_full_bleed: None,
-        icon_mono_dark: false,
-        accent_color: None,
-        pin_to_sidebar: false,
-        plugin_settings_schema: Vec::new(),
+          is_plugin: false,
+          plugin_mode: None,
+          plugin_auth_type: None,
+          plugin_browser: None,
+          login_url: None,
+          prefers_fingerprint_browser: false,
+          require_fingerprint_browser: false,
+          icon_data_url: None,
+          icon_dark_data_url: None,
+          icon_full_bleed: None,
+          icon_mono_dark: false,
+          accent_color: None,
+          pin_to_sidebar: false,
+          plugin_settings_schema: Vec::new(),
         },
         allowed_hosts: allowed,
-      cookie_hosts_override: None,
+        cookie_hosts_override: None,
       })
     })
     .collect::<Vec<_>>();
@@ -743,19 +746,23 @@ pub(crate) const EMBEDDED_WIDGET_HOSTS: &[&str] = &[
 ];
 
 fn is_embedded_widget_url(url: &Url, host: &str) -> bool {
-  if EMBEDDED_WIDGET_HOSTS.iter().any(|allowed| host_matches(host, allowed)) {
+  if EMBEDDED_WIDGET_HOSTS
+    .iter()
+    .any(|allowed| host_matches(host, allowed))
+  {
     return true;
   }
   (host.eq_ignore_ascii_case("www.google.com") || host.eq_ignore_ascii_case("google.com"))
     && url.path().starts_with("/recaptcha")
 }
 
-pub fn classify_top_level_url(spec: &ProviderSpec, url: &Url, allow_blank: bool) -> NavigationDecision {
+pub fn classify_top_level_url(
+  spec: &ProviderSpec,
+  url: &Url,
+  allow_blank: bool,
+) -> NavigationDecision {
   let raw = url.as_str();
-  if raw == "about:srcdoc"
-    || raw.starts_with("blob:https://")
-    || raw.starts_with("blob:null/")
-  {
+  if raw == "about:srcdoc" || raw.starts_with("blob:https://") || raw.starts_with("blob:null/") {
     return NavigationDecision::AllowBlank;
   }
   if allow_blank && raw == "about:blank" {

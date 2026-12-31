@@ -3045,11 +3045,17 @@ pub(super) fn build_new_chat_click_js(adapter: &SiteAdapterConfig) -> String {
 }
 
 #[cfg(desktop)]
-pub(super) fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment: &GroupAttachment) -> String {
+pub(super) fn build_group_attach_file_js(
+  adapter: &SiteAdapterConfig,
+  attachment: &GroupAttachment,
+) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
-  let name_json = serde_json::to_string(&attachment.filename).unwrap_or_else(|_| "\"draft.md\"".to_string());
-  let mime_json = serde_json::to_string(&attachment.mime_type).unwrap_or_else(|_| "\"text/markdown\"".to_string());
-  let content_json = serde_json::to_string(&attachment.content).unwrap_or_else(|_| "\"\"".to_string());
+  let name_json =
+    serde_json::to_string(&attachment.filename).unwrap_or_else(|_| "\"draft.md\"".to_string());
+  let mime_json = serde_json::to_string(&attachment.mime_type)
+    .unwrap_or_else(|_| "\"text/markdown\"".to_string());
+  let content_json =
+    serde_json::to_string(&attachment.content).unwrap_or_else(|_| "\"\"".to_string());
   r#"(() => {
   try {
     const adapter = __ADAPTER__;
@@ -3619,7 +3625,11 @@ pub(super) fn build_hark_close_expanded_js() -> String {
 }
 
 #[cfg(desktop)]
-pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &str) -> String {
+pub(super) fn build_group_send_js(
+  adapter: &SiteAdapterConfig,
+  job_id: &str,
+  prompt_text: &str,
+) -> String {
   let adapter_json = serde_json::to_string(adapter).unwrap_or_else(|_| "{}".to_string());
   let job_json = serde_json::to_string(job_id).unwrap_or_else(|_| "\"\"".to_string());
   let prompt_json = serde_json::to_string(prompt_text).unwrap_or_else(|_| "\"\"".to_string());
@@ -5247,7 +5257,8 @@ pub(super) fn build_webview_interaction_js(
 ) -> String {
   let kind_json = serde_json::to_string(kind).unwrap_or_else(|_| "\"\"".to_string());
   let decision_json = serde_json::to_string(decision).unwrap_or_else(|_| "\"\"".to_string());
-  let input_json = serde_json::to_string(input_text.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+  let input_json =
+    serde_json::to_string(input_text.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
   r#"(() => {
   try {
     const kind = __KIND__;
@@ -5780,4 +5791,3 @@ pub(super) fn build_group_sync_latest_js(
     .replace("__QUERY__", &query_json)
     .replace("__MATCH_ORIGINAL__", if match_original { "true" } else { "false" })
 }
-

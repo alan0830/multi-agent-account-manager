@@ -1,17 +1,23 @@
 //! Local browser-bridge request validation and rate-limits. This module is also
 //! testable independently of Tauri; no token, request body or URL is logged.
-use futures_util::{stream::{SplitSink, SplitStream}, SinkExt, StreamExt};
+use futures_util::{
+  stream::{SplitSink, SplitStream},
+  SinkExt, StreamExt,
+};
 use hmac::{Hmac, Mac};
 use rand::{rngs::OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_tungstenite::{WebSocketStream, tungstenite::{
-  handshake::server::{ErrorResponse, Request, Response},
-  http::{header, Response as HttpResponse, StatusCode},
-  Message,
-}};
+use tokio_tungstenite::{
+  tungstenite::{
+    handshake::server::{ErrorResponse, Request, Response},
+    http::{header, Response as HttpResponse, StatusCode},
+    Message,
+  },
+  WebSocketStream,
+};
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -20,9 +26,15 @@ const FAILURE_LIMIT: usize = 8;
 const FAILURE_WINDOW: Duration = Duration::from_secs(30);
 
 pub(super) fn valid_extension_origin(origin: Option<&str>) -> bool {
-  let Some(origin) = origin else { return false; };
-  let Some(id) = origin.strip_prefix("chrome-extension://")
-    .or_else(|| origin.strip_prefix("edge-extension://")) else { return false; };
+  let Some(origin) = origin else {
+    return false;
+  };
+  let Some(id) = origin
+    .strip_prefix("chrome-extension://")
+    .or_else(|| origin.strip_prefix("edge-extension://"))
+  else {
+    return false;
+  };
   // Chromium extension origins have exactly 32 lower-case characters a-p,
   // no path, port, credentials, fragment or whitespace.
   id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
@@ -37,11 +49,17 @@ pub(super) fn valid_ws_target(path_and_query: Option<&str>) -> bool {
 }
 
 pub(super) fn valid_pairing_token(token: &str) -> bool {
-  token.len() == 48 && token.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+  token.len() == 48
+    && token
+      .bytes()
+      .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
 pub(super) fn valid_nonce(nonce: &str) -> bool {
-  nonce.len() == 64 && nonce.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+  nonce.len() == 64
+    && nonce
+      .bytes()
+      .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
 pub(super) fn next_pairing_token(
@@ -50,8 +68,12 @@ pub(super) fn next_pairing_token(
   regenerate: bool,
   generate: impl FnOnce() -> String,
 ) -> String {
-  if !enabled { return String::new(); }
-  if regenerate || !valid_pairing_token(old_token) { return generate(); }
+  if !enabled {
+    return String::new();
+  }
+  if regenerate || !valid_pairing_token(old_token) {
+    return generate();
+  }
   old_token.to_owned()
 }
 
@@ -66,7 +88,11 @@ pub(super) struct AuthThrottle {
 
 impl AuthThrottle {
   fn prune(&mut self, now: Instant) {
-    while self.failures.front().is_some_and(|t| now.saturating_duration_since(*t) >= FAILURE_WINDOW) {
+    while self
+      .failures
+      .front()
+      .is_some_and(|t| now.saturating_duration_since(*t) >= FAILURE_WINDOW)
+    {
       self.failures.pop_front();
     }
   }
@@ -79,7 +105,9 @@ impl AuthThrottle {
   // Bounded memory, and do not extend the block indefinitely per rejected
   // attempt. Return true only for recorded failures (used to bound audit volume).
   pub(super) fn record_failure(&mut self, now: Instant) -> bool {
-    if !self.allows(now) { return false; }
+    if !self.allows(now) {
+      return false;
+    }
     self.failures.push_back(now);
     true
   }
@@ -94,9 +122,15 @@ fn generate_bridge_nonce() -> String {
 fn bridge_proof(token: &str, role: &str, client_nonce: &str, server_nonce: &str) -> String {
   // Distinct role labels prevent reflection. Fresh client/server nonces prevent
   // replay, and the token is not transmitted to an arbitrary local listener.
-  let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("HMAC accepts arbitrary key length");
+  let mut mac =
+    Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("HMAC accepts arbitrary key length");
   mac.update(format!("maam-browser-bridge-v1:{role}:{client_nonce}:{server_nonce}").as_bytes());
-  mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect()
+  mac
+    .finalize()
+    .into_bytes()
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect()
 }
 
 pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -112,27 +146,44 @@ pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
   diff == 0
 }
 
-pub(super) fn verify_bridge_handshake(req: &Request, response: Response, port: u16) -> Result<Response, ErrorResponse> {
+pub(super) fn verify_bridge_handshake(
+  req: &Request,
+  response: Response,
+  port: u16,
+) -> Result<Response, ErrorResponse> {
   let exactly_one = |name: header::HeaderName| {
     let mut values = req.headers().get_all(name).iter();
     let first = values.next().and_then(|v| v.to_str().ok());
-    if values.next().is_none() { first } else { None }
+    if values.next().is_none() {
+      first
+    } else {
+      None
+    }
   };
   if valid_extension_origin(exactly_one(header::ORIGIN))
     && valid_loopback_host(exactly_one(header::HOST), port)
-    && valid_ws_target(req.uri().path_and_query().map(|p| p.as_str())) {
+    && valid_ws_target(req.uri().path_and_query().map(|p| p.as_str()))
+  {
     return Ok(response);
   }
-  Err(HttpResponse::builder().status(StatusCode::FORBIDDEN)
-    .body(Some("Forbidden bridge request".to_string()))
-    .unwrap_or_else(|_| ErrorResponse::new(Some("Forbidden".to_string()))))
+  Err(
+    HttpResponse::builder()
+      .status(StatusCode::FORBIDDEN)
+      .body(Some("Forbidden bridge request".to_string()))
+      .unwrap_or_else(|_| ErrorResponse::new(Some("Forbidden".to_string()))),
+  )
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum PairingMessage {
-  AuthBegin { #[serde(rename = "clientNonce")] client_nonce: String },
-  AuthProof { proof: String },
+  AuthBegin {
+    #[serde(rename = "clientNonce")]
+    client_nonce: String,
+  },
+  AuthProof {
+    proof: String,
+  },
 }
 
 pub(super) async fn authenticate_stream<S>(
@@ -140,31 +191,63 @@ pub(super) async fn authenticate_stream<S>(
   ws_source: &mut SplitStream<WebSocketStream<S>>,
   expected_token: &str,
 ) -> bool
-where S: AsyncRead + AsyncWrite + Unpin {
-  if !valid_pairing_token(expected_token) { return false; }
+where
+  S: AsyncRead + AsyncWrite + Unpin,
+{
+  if !valid_pairing_token(expected_token) {
+    return false;
+  }
   let authenticate = async {
     let first = ws_source.next().await?.ok()?;
-    let Message::Text(txt) = first else { return None; };
-    if txt.len() > 1024 { return None; }
+    let Message::Text(txt) = first else {
+      return None;
+    };
+    if txt.len() > 1024 {
+      return None;
+    }
     let PairingMessage::AuthBegin { client_nonce } =
-      serde_json::from_str::<PairingMessage>(&txt).ok()? else { return None; };
-    if !valid_nonce(&client_nonce) { return None; }
+      serde_json::from_str::<PairingMessage>(&txt).ok()?
+    else {
+      return None;
+    };
+    if !valid_nonce(&client_nonce) {
+      return None;
+    }
     let server_nonce = generate_bridge_nonce();
-    ws_sink.send(Message::Text(json!({
-      "type": "auth_challenge",
-      "serverNonce": server_nonce,
-      "serverProof": bridge_proof(expected_token, "server", &client_nonce, &server_nonce),
-    }).to_string().into())).await.ok()?;
+    ws_sink
+      .send(Message::Text(
+        json!({
+          "type": "auth_challenge",
+          "serverNonce": server_nonce,
+          "serverProof": bridge_proof(expected_token, "server", &client_nonce, &server_nonce),
+        })
+        .to_string()
+        .into(),
+      ))
+      .await
+      .ok()?;
     let second = ws_source.next().await?.ok()?;
-    let Message::Text(txt) = second else { return None; };
-    if txt.len() > 1024 { return None; }
-    let PairingMessage::AuthProof { proof } =
-      serde_json::from_str::<PairingMessage>(&txt).ok()? else { return None; };
+    let Message::Text(txt) = second else {
+      return None;
+    };
+    if txt.len() > 1024 {
+      return None;
+    }
+    let PairingMessage::AuthProof { proof } = serde_json::from_str::<PairingMessage>(&txt).ok()?
+    else {
+      return None;
+    };
     let correct = bridge_proof(expected_token, "client", &client_nonce, &server_nonce);
-    if !valid_nonce(&proof) || !constant_time_eq(&proof, &correct) { return None; }
+    if !valid_nonce(&proof) || !constant_time_eq(&proof, &correct) {
+      return None;
+    }
     Some(())
   };
-  tokio::time::timeout(Duration::from_secs(5), authenticate).await.ok().flatten().is_some()
+  tokio::time::timeout(Duration::from_secs(5), authenticate)
+    .await
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 #[cfg(test)]
@@ -174,18 +257,31 @@ mod tests {
   #[test]
   fn browser_bridge_origin_host_and_path_are_exact() {
     let id = "abcdefghijklmnopabcdefghijklmnop";
-    assert!(valid_extension_origin(Some(&format!("chrome-extension://{id}"))));
-    assert!(valid_extension_origin(Some(&format!("edge-extension://{id}"))));
+    assert!(valid_extension_origin(Some(&format!(
+      "chrome-extension://{id}"
+    ))));
+    assert!(valid_extension_origin(Some(&format!(
+      "edge-extension://{id}"
+    ))));
     for bad in [
-      "", "chrome-extension://xyz_123-abc", "https://evil.example",
+      "",
+      "chrome-extension://xyz_123-abc",
+      "https://evil.example",
       "chrome-extension://abcdefghijklmnopabcdefghijklmnop/",
       "chrome-extension://abcdefghijklmnopabcdefghijklmnop:443",
       " chrome-extension://abcdefghijklmnopabcdefghijklmnop",
       "chrome-extension://abcdefghijklmnopabcdefghijklmnoz",
-    ] { assert!(!valid_extension_origin(Some(bad)), "{bad}"); }
+    ] {
+      assert!(!valid_extension_origin(Some(bad)), "{bad}");
+    }
     assert!(!valid_extension_origin(None));
     assert!(valid_loopback_host(Some("127.0.0.1:17865"), 17865));
-    for bad in ["evil.example:17865", "localhost:17865", "127.0.0.1:80", "[::1]:17865"] {
+    for bad in [
+      "evil.example:17865",
+      "localhost:17865",
+      "127.0.0.1:80",
+      "[::1]:17865",
+    ] {
       assert!(!valid_loopback_host(Some(bad), 17865));
     }
     assert!(valid_ws_target(Some("/ws")));
@@ -225,49 +321,99 @@ mod tests {
     let client_nonce = "01".repeat(32);
     let server_nonce = "02".repeat(32);
     let proof = bridge_proof(&key, "client", &client_nonce, &server_nonce);
-    assert_eq!(proof, "308c565974c7e213f1427b4399c7070a7de984181cfb80023fdca12152ac5a74");
-    assert!(!constant_time_eq(&proof, &bridge_proof(&key, "server", &client_nonce, &server_nonce)));
-    assert!(!constant_time_eq(&proof, &bridge_proof(&"ff".repeat(24), "client", &client_nonce, &server_nonce)));
-    assert!(!constant_time_eq(&proof, &bridge_proof(&key, "client", &client_nonce, &"03".repeat(32))));
+    assert_eq!(
+      proof,
+      "308c565974c7e213f1427b4399c7070a7de984181cfb80023fdca12152ac5a74"
+    );
+    assert!(!constant_time_eq(
+      &proof,
+      &bridge_proof(&key, "server", &client_nonce, &server_nonce)
+    ));
+    assert!(!constant_time_eq(
+      &proof,
+      &bridge_proof(&"ff".repeat(24), "client", &client_nonce, &server_nonce)
+    ));
+    assert!(!constant_time_eq(
+      &proof,
+      &bridge_proof(&key, "client", &client_nonce, &"03".repeat(32))
+    ));
   }
-
 
   #[tokio::test]
   async fn browser_bridge_live_websocket_requires_valid_origin_and_proof() {
     use tokio::net::TcpListener;
-    use tokio_tungstenite::{accept_hdr_async, connect_async, tungstenite::client::IntoClientRequest};
+    use tokio_tungstenite::{
+      accept_hdr_async, connect_async, tungstenite::client::IntoClientRequest,
+    };
 
     let old_key = "ab".repeat(24);
     let new_key = "ff".repeat(24);
     for (origin, client_key, expected) in [
       ("https://example.invalid", old_key.as_str(), false),
-      ("chrome-extension://abcdefghijklmnopabcdefghijklmnop", old_key.as_str(), false),
-      ("chrome-extension://abcdefghijklmnopabcdefghijklmnop", new_key.as_str(), true),
+      (
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        old_key.as_str(),
+        false,
+      ),
+      (
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        new_key.as_str(),
+        true,
+      ),
     ] {
       let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
       let port = listener.local_addr().unwrap().port();
       let key = new_key.clone();
       let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let result = accept_hdr_async(stream, |req: &Request, response: Response| verify_bridge_handshake(req, response, port)).await;
+        let result = accept_hdr_async(stream, |req: &Request, response: Response| {
+          verify_bridge_handshake(req, response, port)
+        })
+        .await;
         if let Ok(ws) = result {
           let (mut sink, mut source) = ws.split();
           authenticate_stream(&mut sink, &mut source, &key).await
-        } else { false }
+        } else {
+          false
+        }
       });
-      let mut request = format!("ws://127.0.0.1:{port}/ws").into_client_request().unwrap();
-      request.headers_mut().insert(header::ORIGIN, origin.parse().unwrap());
+      let mut request = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+      request
+        .headers_mut()
+        .insert(header::ORIGIN, origin.parse().unwrap());
       if let Ok((mut ws, _)) = connect_async(request).await {
         let nonce = "01".repeat(32);
-        ws.send(Message::Text(json!({"type":"auth_begin","clientNonce":nonce}).to_string().into())).await.unwrap();
+        ws.send(Message::Text(
+          json!({"type":"auth_begin","clientNonce":nonce})
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
         let msg = ws.next().await.unwrap().unwrap();
         let challenge: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
         let server_nonce = challenge["serverNonce"].as_str().unwrap();
         let server_proof = challenge["serverProof"].as_str().unwrap();
-        assert_eq!(constant_time_eq(server_proof, &bridge_proof(client_key, "server", &nonce, server_nonce)), expected);
+        assert_eq!(
+          constant_time_eq(
+            server_proof,
+            &bridge_proof(client_key, "server", &nonce, server_nonce)
+          ),
+          expected
+        );
         let proof = bridge_proof(client_key, "client", &nonce, server_nonce);
-        ws.send(Message::Text(json!({"type":"auth_proof","proof":proof}).to_string().into())).await.unwrap();
-      } else { assert!(!expected); }
+        ws.send(Message::Text(
+          json!({"type":"auth_proof","proof":proof})
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+      } else {
+        assert!(!expected);
+      }
       assert_eq!(server.await.unwrap(), expected);
     }
   }

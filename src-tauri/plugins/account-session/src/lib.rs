@@ -89,14 +89,14 @@ pub enum MobileSessionEvent {
     #[serde(default)]
     url: Option<String>,
   },
-  #[serde(rename = "oauthCallback", alias = "oAuthCallback", rename_all = "camelCase")]
-  OAuthCallback {
-    url: String,
-  },
+  #[serde(
+    rename = "oauthCallback",
+    alias = "oAuthCallback",
+    rename_all = "camelCase"
+  )]
+  OAuthCallback { url: String },
   #[serde(rename_all = "camelCase")]
-  RecreateRequested {
-    previous_switch_seq: u64,
-  },
+  RecreateRequested { previous_switch_seq: u64 },
   #[serde(rename_all = "camelCase")]
   AppForegrounded {},
   #[serde(rename_all = "camelCase")]
@@ -199,10 +199,7 @@ pub async fn set_ui_theme(app: &AppHandle, dark: bool) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge
     .0
-    .run_mobile_plugin_async::<serde_json::Value>(
-      "setUiTheme",
-      serde_json::json!({ "dark": dark }),
-    )
+    .run_mobile_plugin_async::<serde_json::Value>("setUiTheme", serde_json::json!({ "dark": dark }))
     .await
     .map(|_| ())
     .map_err(|err| err.to_string())
@@ -473,10 +470,7 @@ pub async fn open_auth_tab(app: &AppHandle, url: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge
     .0
-    .run_mobile_plugin_async::<serde_json::Value>(
-      "openAuthTab",
-      serde_json::json!({ "url": url }),
-    )
+    .run_mobile_plugin_async::<serde_json::Value>("openAuthTab", serde_json::json!({ "url": url }))
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())

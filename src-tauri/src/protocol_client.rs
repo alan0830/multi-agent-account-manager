@@ -7,7 +7,8 @@ use std::time::Duration;
 
 pub const CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
-static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> = OnceLock::new();
+static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> =
+  OnceLock::new();
 
 pub type SubmissionCheckpoint<'a, Receipt> =
   &'a (dyn Fn(Receipt) -> futures_util::future::BoxFuture<'a, Result<(), String>> + Send + Sync);
@@ -69,8 +70,8 @@ pub fn build_fresh_protocol_http_client(
 
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-    let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造协议代理失败: {e}"))?;
+    let proxy =
+      reqwest::Proxy::all(effective.as_str()).map_err(|e| format!("构造协议代理失败: {e}"))?;
     builder = builder.no_proxy().proxy(proxy);
   }
 
@@ -93,8 +94,8 @@ pub fn build_fresh_http1_protocol_client(
     .timeout(Duration::from_secs(timeout_secs));
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-    let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造协议代理失败: {e}"))?;
+    let proxy =
+      reqwest::Proxy::all(effective.as_str()).map_err(|e| format!("构造协议代理失败: {e}"))?;
     builder = builder.no_proxy().proxy(proxy);
   }
   builder
@@ -126,7 +127,13 @@ pub fn is_pre_send_connect_or_tls_error(err: &reqwest::Error) -> bool {
   is_pre_send_connect_or_tls_chain(&chain, err.is_connect())
 }
 
-pub fn is_retryable_transport_or_tls_chain(chain: &str, is_connect: bool, is_timeout: bool, _is_request: bool, is_body: bool) -> bool {
+pub fn is_retryable_transport_or_tls_chain(
+  chain: &str,
+  is_connect: bool,
+  is_timeout: bool,
+  _is_request: bool,
+  is_body: bool,
+) -> bool {
   if is_connect || is_timeout || is_body {
     return true;
   }
@@ -231,7 +238,11 @@ pub fn evict_all_protocol_http_clients() {
   }
 }
 
-pub fn classify_transport_hint(chain: &str, is_timeout: bool, is_connect: bool) -> Option<&'static str> {
+pub fn classify_transport_hint(
+  chain: &str,
+  is_timeout: bool,
+  is_connect: bool,
+) -> Option<&'static str> {
   let lower = chain.to_ascii_lowercase();
   if lower.contains("503") || lower.contains("tunnel") {
     Some("代理隧道不可用，请检查账号代理或系统代理节点")
@@ -310,9 +321,38 @@ const IMAGE_EXTS: &[&str] = &[
 const VIDEO_EXTS: &[&str] = &[".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi"];
 const AUDIO_EXTS: &[&str] = &[".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus"];
 const DOC_EXTS: &[&str] = &[
-  ".txt", ".md", ".markdown", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv",
-  ".tsv", ".json", ".xml", ".yaml", ".yml", ".log", ".html", ".htm", ".py", ".rs", ".ts", ".js",
-  ".tsx", ".jsx", ".css", ".sql", ".sh", ".toml", ".ini", ".conf", ".rtf",
+  ".txt",
+  ".md",
+  ".markdown",
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".csv",
+  ".tsv",
+  ".json",
+  ".xml",
+  ".yaml",
+  ".yml",
+  ".log",
+  ".html",
+  ".htm",
+  ".py",
+  ".rs",
+  ".ts",
+  ".js",
+  ".tsx",
+  ".jsx",
+  ".css",
+  ".sql",
+  ".sh",
+  ".toml",
+  ".ini",
+  ".conf",
+  ".rtf",
 ];
 const ARCHIVE_EXTS: &[&str] = &[
   ".zip", ".tar", ".gz", ".tgz", ".7z", ".rar", ".dmg", ".exe", ".apk", ".ipa",
@@ -431,8 +471,29 @@ pub fn is_text_previewable(mime: Option<&str>, name: Option<&str>, url: &str) ->
     .unwrap_or_default();
   let path_low = extract_url_path_lower(url);
   const TEXT_EXTS: &[&str] = &[
-    ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".log", ".html",
-    ".htm", ".py", ".rs", ".ts", ".js", ".tsx", ".jsx", ".css", ".sql", ".sh", ".toml", ".ini",
+    ".txt",
+    ".md",
+    ".markdown",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".log",
+    ".html",
+    ".htm",
+    ".py",
+    ".rs",
+    ".ts",
+    ".js",
+    ".tsx",
+    ".jsx",
+    ".css",
+    ".sql",
+    ".sh",
+    ".toml",
+    ".ini",
     ".conf",
   ];
   TEXT_EXTS
@@ -491,10 +552,10 @@ pub fn extract_markdown_media(text: &str) -> Vec<GroupMediaAttachment> {
           let allowed_scheme = url.starts_with("https://")
             || url.starts_with("http://")
             || (is_image_syntax && url.starts_with("data:image/"));
-          let keep = allowed_scheme
-            && (is_image_syntax || looks_like_link_media_url(url, label));
+          let keep = allowed_scheme && (is_image_syntax || looks_like_link_media_url(url, label));
           if keep && seen.insert(url.to_string()) {
-            let inferred_kind = classify_media_kind(url, None, if label.is_empty() { None } else { Some(label) });
+            let inferred_kind =
+              classify_media_kind(url, None, if label.is_empty() { None } else { Some(label) });
             let kind = if is_image_syntax && inferred_kind == "file" {
               "image"
             } else {
@@ -504,7 +565,11 @@ pub fn extract_markdown_media(text: &str) -> Vec<GroupMediaAttachment> {
               kind: kind.to_string(),
               url: url.to_string(),
               mime_type: None,
-              name: if label.is_empty() { None } else { Some(label.to_string()) },
+              name: if label.is_empty() {
+                None
+              } else {
+                Some(label.to_string())
+              },
               local_path: None,
               text_preview: None,
               size_bytes: None,
@@ -552,12 +617,18 @@ fn is_public_media_ip(ip: IpAddr) -> bool {
         && !ip.is_private()
         && !ip.is_link_local()
         && !ip.is_documentation()
-        && !matches!((first, second, third), (0 | 224..=255, _, _) | (100, 64..=127, _) | (192, 0, 0) | (198, 18 | 19, _))
+        && !matches!(
+          (first, second, third),
+          (0 | 224..=255, _, _) | (100, 64..=127, _) | (192, 0, 0) | (198, 18 | 19, _)
+        )
     }
     IpAddr::V6(ip) => {
       let segments = ip.segments();
       (segments[0] & 0xe000) == 0x2000
-        && !matches!((segments[0], segments[1]), (0x2001, 0 | 0x0db8) | (0x2002, _) | (0x3fff, _))
+        && !matches!(
+          (segments[0], segments[1]),
+          (0x2001, 0 | 0x0db8) | (0x2002, _) | (0x3fff, _)
+        )
     }
   }
 }
@@ -575,11 +646,22 @@ pub(crate) async fn resolve_public_media_addrs(
       Err(std::io::Error::other("media host has no public address"))
     };
   }
-  let dns_suffix = clean_host.trim_end_matches('.').rsplit_once('.').map(|(_, suffix)| suffix);
+  let dns_suffix = clean_host
+    .trim_end_matches('.')
+    .rsplit_once('.')
+    .map(|(_, suffix)| suffix);
   let is_public_resolvable_domain = dns_suffix.is_some_and(|suffix| {
     !matches!(
       suffix.to_ascii_lowercase().as_str(),
-      "arpa" | "example" | "internal" | "invalid" | "lan" | "local" | "localhost" | "onion" | "test"
+      "arpa"
+        | "example"
+        | "internal"
+        | "invalid"
+        | "lan"
+        | "local"
+        | "localhost"
+        | "onion"
+        | "test"
     )
   });
 
@@ -598,17 +680,24 @@ pub(crate) async fn resolve_public_media_addrs(
   }
 
   let resolved: Vec<_> = tokio::net::lookup_host((clean_host, port)).await?.collect();
-  let mut addresses: Vec<_> = resolved.iter().copied()
-    .filter(|address| is_public_media_ip(address.ip())).collect();
+  let mut addresses: Vec<_> = resolved
+    .iter()
+    .copied()
+    .filter(|address| is_public_media_ip(address.ip()))
+    .collect();
   if addresses.is_empty()
     && is_public_resolvable_domain
     && !resolved.is_empty()
-    && resolved.iter().all(|address| match address.ip().to_canonical() {
-      IpAddr::V4(ip) => matches!(ip.octets(), [198, 18 | 19, ..]),
-      IpAddr::V6(ip) => ip.segments()[..2] == [0xfc00, 0],
-    })
+    && resolved
+      .iter()
+      .all(|address| match address.ip().to_canonical() {
+        IpAddr::V4(ip) => matches!(ip.octets(), [198, 18 | 19, ..]),
+        IpAddr::V6(ip) => ip.segments()[..2] == [0xfc00, 0],
+      })
   {
-    addresses = resolve_media_fake_ip(clean_host, port, None).await.unwrap_or_default();
+    addresses = resolve_media_fake_ip(clean_host, port, None)
+      .await
+      .unwrap_or_default();
   }
   if addresses.is_empty() {
     Err(std::io::Error::other("media host has no public address"))
@@ -672,7 +761,11 @@ async fn resolve_media_fake_ip(
         }
       };
       let (ipv4, ipv6) = tokio::join!(query("A", 1), query("AAAA", 28));
-      let combined: Vec<_> = ipv4.into_iter().flatten().chain(ipv6.into_iter().flatten()).collect();
+      let combined: Vec<_> = ipv4
+        .into_iter()
+        .flatten()
+        .chain(ipv6.into_iter().flatten())
+        .collect();
       if combined.is_empty() {
         None
       } else {
@@ -699,7 +792,10 @@ impl reqwest::dns::Resolve for MediaDnsResolver {
   }
 }
 
-#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+#[cfg_attr(
+  not(all(has_local_extensions, feature = "pro-plugins")),
+  allow(dead_code)
+)]
 pub(crate) fn public_dns_resolver() -> std::sync::Arc<dyn reqwest::dns::Resolve> {
   std::sync::Arc::new(MediaDnsResolver)
 }
@@ -739,7 +835,12 @@ pub fn is_provider_first_party_media_url(
     "cue" => &["manus.im", "cue.ai", "cue.im"],
     "hark" => &["hark.com", "hark.ai"],
     "dot" => &["openai.com", "chatgpt.com"],
-    "gemini" => &["gemini.google.com", "google.com", "googleusercontent.com", "lh3.googleusercontent.com"],
+    "gemini" => &[
+      "gemini.google.com",
+      "google.com",
+      "googleusercontent.com",
+      "lh3.googleusercontent.com",
+    ],
     "xiaodou" => &[
       "doubao.com",
       "bytedance.com",
@@ -768,9 +869,9 @@ pub async fn fetch_media_response_with_timeout(
   timeout_secs: u64,
 ) -> Option<reqwest::Response> {
   let mut url = url::Url::parse(media_url.trim()).ok()?;
-  let system_proxy = proxy_url.is_none().then(
-    hyper_util::client::proxy::matcher::Matcher::from_system,
-  );
+  let system_proxy = proxy_url
+    .is_none()
+    .then(hyper_util::client::proxy::matcher::Matcher::from_system);
   let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
   let mut send_cookie = !cookie_header.trim().is_empty();
   for _ in 0..=5 {
@@ -786,16 +887,24 @@ pub async fn fetch_media_response_with_timeout(
       .user_agent(CHROME_UA)
       .connect_timeout(Duration::from_secs(10))
       .timeout(deadline.checked_duration_since(tokio::time::Instant::now())?);
-    let matched = system_proxy.as_ref().and_then(|matcher| {
-      matcher.intercept(&url.as_str().parse().ok()?)
-    });
+    let matched = system_proxy
+      .as_ref()
+      .and_then(|matcher| matcher.intercept(&url.as_str().parse().ok()?));
     let system_url = if let Some(proxy) = matched {
       let mut upstream = url::Url::parse(&proxy.uri().to_string()).ok()?;
       let basic = proxy.basic_auth().and_then(|value| {
         let encoded = value.to_str().ok()?.strip_prefix("Basic ")?;
-        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded).ok()?).ok()
+        String::from_utf8(
+          base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()?,
+        )
+        .ok()
       });
-      if let Some((username, password)) = proxy.raw_auth().or_else(|| basic.as_deref()?.split_once(':')) {
+      if let Some((username, password)) = proxy
+        .raw_auth()
+        .or_else(|| basic.as_deref()?.split_once(':'))
+      {
         upstream.set_username(username).ok()?;
         upstream.set_password(Some(password)).ok()?;
       }
@@ -825,7 +934,15 @@ pub async fn fetch_media_response_with_timeout(
     if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
       return None;
     }
-    let next = url.join(response.headers().get(reqwest::header::LOCATION)?.to_str().ok()?).ok()?;
+    let next = url
+      .join(
+        response
+          .headers()
+          .get(reqwest::header::LOCATION)?
+          .to_str()
+          .ok()?,
+      )
+      .ok()?;
     if url.scheme() == "https" && next.scheme() != "https" {
       return None;
     }
@@ -835,8 +952,14 @@ pub async fn fetch_media_response_with_timeout(
   None
 }
 
-pub async fn read_media_bytes(response: &mut reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
-  if response.content_length().is_some_and(|length| length > max_bytes as u64) {
+pub async fn read_media_bytes(
+  response: &mut reqwest::Response,
+  max_bytes: usize,
+) -> Option<Vec<u8>> {
+  if response
+    .content_length()
+    .is_some_and(|length| length > max_bytes as u64)
+  {
     return None;
   }
   let mut bytes = Vec::new();
@@ -867,9 +990,14 @@ pub async fn fetch_media_bytes_with_limit(
   max_bytes: usize,
   timeout_secs: u64,
 ) -> Option<(Vec<u8>, String)> {
-  let mut resp =
-    fetch_media_response_with_timeout(proxy_url, provider_id, cookie_header, media_url, timeout_secs)
-      .await?;
+  let mut resp = fetch_media_response_with_timeout(
+    proxy_url,
+    provider_id,
+    cookie_header,
+    media_url,
+    timeout_secs,
+  )
+  .await?;
   let content_type = resp
     .headers()
     .get(reqwest::header::CONTENT_TYPE)
@@ -942,7 +1070,11 @@ mod tests {
   #[test]
   fn classify_transport_hint_identifies_proxy_tunnel_and_timeout() {
     assert_eq!(
-      classify_transport_hint("hyper::Error(Connect, TunnelUnsuccessful): 503", false, true),
+      classify_transport_hint(
+        "hyper::Error(Connect, TunnelUnsuccessful): 503",
+        false,
+        true
+      ),
       Some("代理隧道不可用，请检查账号代理或系统代理节点")
     );
     assert_eq!(
@@ -957,7 +1089,10 @@ mod tests {
       classify_transport_hint("connection refused", false, true),
       Some("网络连接失败，请检查代理或网络")
     );
-    assert_eq!(classify_transport_hint("unexpected eof", false, false), None);
+    assert_eq!(
+      classify_transport_hint("unexpected eof", false, false),
+      None
+    );
   }
 
   #[test]
@@ -991,19 +1126,40 @@ mod tests {
       false,
       false,
     ));
-    assert!(is_pre_send_connect_or_tls_chain("tls handshake failed", false));
+    assert!(is_pre_send_connect_or_tls_chain(
+      "tls handshake failed",
+      false
+    ));
     assert!(is_pre_send_connect_or_tls_chain("", true));
-    assert!(!is_pre_send_connect_or_tls_chain("operation timed out", false));
+    assert!(!is_pre_send_connect_or_tls_chain(
+      "operation timed out",
+      false
+    ));
     assert!(build_fresh_http1_protocol_client(None, 20).is_ok());
   }
 
   #[test]
   fn detects_proxy_or_waf_html_error_without_false_positive_on_json_auth() {
-    assert!(is_proxy_or_waf_html_error(407, "Proxy Authentication Required"));
+    assert!(is_proxy_or_waf_html_error(
+      407,
+      "Proxy Authentication Required"
+    ));
     assert!(is_proxy_or_waf_html_error(502, "bad gateway"));
-    assert!(is_proxy_or_waf_html_error(403, "<!DOCTYPE html><html>Just a moment</html>"));
-    assert!(is_proxy_or_waf_html_error(403, "Cloudflare attention required"));
-    assert!(!is_proxy_or_waf_html_error(401, r#"{"error":"unauthorized"}"#));
-    assert!(!is_proxy_or_waf_html_error(403, r#"{"error":"session expired"}"#));
+    assert!(is_proxy_or_waf_html_error(
+      403,
+      "<!DOCTYPE html><html>Just a moment</html>"
+    ));
+    assert!(is_proxy_or_waf_html_error(
+      403,
+      "Cloudflare attention required"
+    ));
+    assert!(!is_proxy_or_waf_html_error(
+      401,
+      r#"{"error":"unauthorized"}"#
+    ));
+    assert!(!is_proxy_or_waf_html_error(
+      403,
+      r#"{"error":"session expired"}"#
+    ));
   }
 }

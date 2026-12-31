@@ -4,7 +4,9 @@ use crate::protocol_client::{
   ProtocolReply, CHROME_UA,
 };
 use crate::storage::{GroupMediaAttachment, QuotaDetail};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, SET_COOKIE, USER_AGENT};
+use reqwest::header::{
+  HeaderMap, HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, SET_COOKIE, USER_AGENT,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -146,10 +148,7 @@ fn classify_xiaodou_upload_kind(
   {
     XiaodouUploadKind::Image
   } else if mime.starts_with("video/")
-    || matches!(
-      ext.as_str(),
-      "mp4" | "mov" | "webm" | "m4v" | "mkv" | "avi"
-    )
+    || matches!(ext.as_str(), "mp4" | "mov" | "webm" | "m4v" | "mkv" | "avi")
   {
     XiaodouUploadKind::Video
   } else {
@@ -434,7 +433,10 @@ fn aws4_sign_request(
     "AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{}",
     sha256_hex(canonical_request.as_bytes())
   );
-  let k_date = hmac_sha256(format!("AWS4{secret_key}").as_bytes(), date_stamp.as_bytes());
+  let k_date = hmac_sha256(
+    format!("AWS4{secret_key}").as_bytes(),
+    date_stamp.as_bytes(),
+  );
   let k_region = hmac_sha256(&k_date, region.as_bytes());
   let k_service = hmac_sha256(&k_region, service.as_bytes());
   let k_signing = hmac_sha256(&k_service, b"aws4_request");
@@ -577,9 +579,15 @@ async fn fetch_xiaodou_upload_auth(
           {
             return Ok(auth);
           }
-          last_err = format!("prepare_upload 返回缺少凭证: {}", text.chars().take(160).collect::<String>());
+          last_err = format!(
+            "prepare_upload 返回缺少凭证: {}",
+            text.chars().take(160).collect::<String>()
+          );
         } else {
-          last_err = format!("prepare_upload 响应非 JSON: {}", text.chars().take(160).collect::<String>());
+          last_err = format!(
+            "prepare_upload 响应非 JSON: {}",
+            text.chars().take(160).collect::<String>()
+          );
         }
       } else {
         last_err = format!(
@@ -730,7 +738,12 @@ async fn upload_via_imagex(
     .map(|d| d.as_secs())
     .unwrap_or(0);
   let (amz_date, date_stamp) = format_amz_datetime_utc(now_secs);
-  let rand_s: String = Uuid::new_v4().simple().to_string().chars().take(11).collect();
+  let rand_s: String = Uuid::new_v4()
+    .simple()
+    .to_string()
+    .chars()
+    .take(11)
+    .collect();
 
   let mut apply_q = BTreeMap::new();
   apply_q.insert("Action".to_string(), "ApplyImageUpload".to_string());
@@ -760,7 +773,12 @@ async fn upload_via_imagex(
     .headers(apply_headers)
     .send()
     .await
-    .map_err(|e| format!("ApplyImageUpload 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
+    .map_err(|e| {
+      format!(
+        "ApplyImageUpload 请求失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )
+    })?;
   let apply_status = apply_resp.status().as_u16();
   let apply_text = apply_resp.text().await.unwrap_or_default();
   if apply_status >= 400 {
@@ -769,12 +787,21 @@ async fn upload_via_imagex(
       apply_text.chars().take(180).collect::<String>()
     ));
   }
-  let apply_val: Value = serde_json::from_str(&apply_text)
-    .map_err(|_| format!("ApplyImageUpload 响应非 JSON: {}", apply_text.chars().take(160).collect::<String>()))?;
+  let apply_val: Value = serde_json::from_str(&apply_text).map_err(|_| {
+    format!(
+      "ApplyImageUpload 响应非 JSON: {}",
+      apply_text.chars().take(160).collect::<String>()
+    )
+  })?;
   let upload_addr = apply_val
     .get("Result")
     .and_then(|r| r.get("UploadAddress"))
-    .ok_or_else(|| format!("ApplyImageUpload 缺少 UploadAddress: {}", apply_text.chars().take(180).collect::<String>()))?;
+    .ok_or_else(|| {
+      format!(
+        "ApplyImageUpload 缺少 UploadAddress: {}",
+        apply_text.chars().take(180).collect::<String>()
+      )
+    })?;
   let session_key = upload_addr
     .get("SessionKey")
     .and_then(|v| v.as_str())
@@ -838,7 +865,12 @@ async fn upload_via_imagex(
     .body(commit_body)
     .send()
     .await
-    .map_err(|e| format!("CommitImageUpload 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
+    .map_err(|e| {
+      format!(
+        "CommitImageUpload 请求失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )
+    })?;
   let commit_status = commit_resp.status().as_u16();
   let commit_text = commit_resp.text().await.unwrap_or_default();
   if commit_status >= 400 {
@@ -885,7 +917,12 @@ async fn upload_via_vod(
     .map(|d| d.as_secs())
     .unwrap_or(0);
   let (amz_date, date_stamp) = format_amz_datetime_utc(now_secs);
-  let rand_s: String = Uuid::new_v4().simple().to_string().chars().take(11).collect();
+  let rand_s: String = Uuid::new_v4()
+    .simple()
+    .to_string()
+    .chars()
+    .take(11)
+    .collect();
 
   let mut apply_q = BTreeMap::new();
   apply_q.insert("Action".to_string(), "ApplyUploadInner".to_string());
@@ -916,7 +953,12 @@ async fn upload_via_vod(
     .headers(apply_headers)
     .send()
     .await
-    .map_err(|e| format!("ApplyUploadInner 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
+    .map_err(|e| {
+      format!(
+        "ApplyUploadInner 请求失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )
+    })?;
   let apply_status = apply_resp.status().as_u16();
   let apply_text = apply_resp.text().await.unwrap_or_default();
   if apply_status >= 400 {
@@ -925,15 +967,24 @@ async fn upload_via_vod(
       apply_text.chars().take(180).collect::<String>()
     ));
   }
-  let apply_val: Value = serde_json::from_str(&apply_text)
-    .map_err(|_| format!("ApplyUploadInner 响应非 JSON: {}", apply_text.chars().take(160).collect::<String>()))?;
+  let apply_val: Value = serde_json::from_str(&apply_text).map_err(|_| {
+    format!(
+      "ApplyUploadInner 响应非 JSON: {}",
+      apply_text.chars().take(160).collect::<String>()
+    )
+  })?;
   let node = apply_val
     .get("Result")
     .and_then(|r| r.get("InnerUploadAddress"))
     .and_then(|a| a.get("UploadNodes"))
     .and_then(|v| v.as_array())
     .and_then(|arr| arr.first())
-    .ok_or_else(|| format!("ApplyUploadInner 缺少 UploadNodes: {}", apply_text.chars().take(180).collect::<String>()))?;
+    .ok_or_else(|| {
+      format!(
+        "ApplyUploadInner 缺少 UploadNodes: {}",
+        apply_text.chars().take(180).collect::<String>()
+      )
+    })?;
   let session_key = node
     .get("SessionKey")
     .and_then(|v| v.as_str())
@@ -998,7 +1049,12 @@ async fn upload_via_vod(
     .body(commit_body)
     .send()
     .await
-    .map_err(|e| format!("CommitUploadInner 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
+    .map_err(|e| {
+      format!(
+        "CommitUploadInner 请求失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )
+    })?;
   let commit_status = commit_resp.status().as_u16();
   let commit_text = commit_resp.text().await.unwrap_or_default();
   if commit_status >= 400 {
@@ -1016,7 +1072,12 @@ async fn upload_via_vod(
     .and_then(|it| it.get("Vid"))
     .and_then(|v| v.as_str())
     .filter(|s| !s.is_empty())
-    .ok_or_else(|| format!("CommitUploadInner 缺少 Vid: {}", commit_text.chars().take(180).collect::<String>()))?
+    .ok_or_else(|| {
+      format!(
+        "CommitUploadInner 缺少 Vid: {}",
+        commit_text.chars().take(180).collect::<String>()
+      )
+    })?
     .to_string();
   Ok((vid, store_uri.to_string()))
 }
@@ -1327,7 +1388,12 @@ fn json_headers(cookie_header: &str, accept: &str) -> HeaderMap {
 }
 
 fn web_headers(cookie_header: &str) -> HeaderMap {
-  common_headers(cookie_header, "application/json", "application/json", CHROME_UA)
+  common_headers(
+    cookie_header,
+    "application/json",
+    "application/json",
+    CHROME_UA,
+  )
 }
 
 fn parse_comma_int(raw: Option<&Value>) -> Option<u64> {
@@ -1377,9 +1443,7 @@ fn first_window_end_ms(section: Option<&Value>) -> Option<i64> {
   None
 }
 
-pub fn parse_quota_summary(
-  val: &Value,
-) -> (Option<String>, Option<u8>, Option<QuotaDetail>) {
+pub fn parse_quota_summary(val: &Value) -> (Option<String>, Option<u8>, Option<QuotaDetail>) {
   let Some(data) = val.get("data").filter(|v| v.is_object()) else {
     return (None, None, None);
   };
@@ -1413,7 +1477,11 @@ pub fn parse_quota_summary(
   let mut extra_item: Option<&Value> = None;
   if let Some(arr) = usage_arr {
     for item in arr {
-      let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+      let title = item
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
       let cat = item.get("category").and_then(|v| v.as_i64()).unwrap_or(0);
       if primary_item.is_none() && (title == "套餐" || cat == 1) {
         primary_item = Some(item);
@@ -1425,7 +1493,9 @@ pub fn parse_quota_summary(
       primary_item = arr.first();
     }
     if extra_item.is_none() && arr.len() > 1 {
-      extra_item = arr.iter().find(|it| !std::ptr::eq(*it, primary_item.unwrap()));
+      extra_item = arr
+        .iter()
+        .find(|it| !std::ptr::eq(*it, primary_item.unwrap()));
     }
   }
 
@@ -1533,7 +1603,11 @@ pub fn parse_quota_summary(
     plan_value,
     plan_subtext: end_date,
     plan_used_percent: primary_pct.or(computed_pct),
-    extra_label: if extra_value.is_some() { extra_title } else { None },
+    extra_label: if extra_value.is_some() {
+      extra_title
+    } else {
+      None
+    },
     extra_value,
     extra_subtext: None,
     extra_used_percent: extra_pct,
@@ -1643,8 +1717,9 @@ pub async fn fetch_account_status(
     .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
     .map(ToString::to_string);
 
-  let quota_url =
-    format!("{XIAODOU_API_ORIGIN}/alice/commerce/sale/subscription/quota/summary/?aid={XIAODOU_AID}");
+  let quota_url = format!(
+    "{XIAODOU_API_ORIGIN}/alice/commerce/sale/subscription/quota/summary/?aid={XIAODOU_AID}"
+  );
   let (bot_res, quota_res) = tokio::join!(
     fetch_launch_bot_id(&client, cookie_header),
     client
@@ -1725,7 +1800,13 @@ async fn pull_recent_conv(
     Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
       crate::protocol_client::evict_protocol_http_client(proxy_url);
       match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 20) {
-        Ok(fresh) => match fresh.post(&url).headers(im_headers(cookie_header)).json(&body).send().await {
+        Ok(fresh) => match fresh
+          .post(&url)
+          .headers(im_headers(cookie_header))
+          .json(&body)
+          .send()
+          .await
+        {
           Ok(r) => r,
           Err(e) => {
             return ProtocolOutcome::FallbackWebView(format!(
@@ -1874,11 +1955,12 @@ fn extract_text_from_blocks(blocks: &[Value]) -> String {
       let trimmed = s.trim();
       if trimmed.starts_with('{') {
         if let Ok(inner) = serde_json::from_str::<Value>(trimmed) {
-          if let Some(code) = inner.get("code").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
-            let lang = inner
-              .get("language")
-              .and_then(|v| v.as_str())
-              .unwrap_or("");
+          if let Some(code) = inner
+            .get("code")
+            .and_then(|v| v.as_str())
+            .filter(|c| !c.is_empty())
+          {
+            let lang = inner.get("language").and_then(|v| v.as_str()).unwrap_or("");
             parts.push(format!("\n```{lang}\n{code}\n```\n"));
           } else if let Some(t) = inner.get("text").and_then(|v| v.as_str()) {
             if !t.is_empty() {
@@ -1906,11 +1988,12 @@ fn extract_text_from_message_obj(msg: &Value) -> String {
       let trimmed = s.trim();
       if trimmed.starts_with('{') {
         if let Ok(inner) = serde_json::from_str::<Value>(trimmed) {
-          if let Some(code) = inner.get("code").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
-            let lang = inner
-              .get("language")
-              .and_then(|v| v.as_str())
-              .unwrap_or("");
+          if let Some(code) = inner
+            .get("code")
+            .and_then(|v| v.as_str())
+            .filter(|c| !c.is_empty())
+          {
+            let lang = inner.get("language").and_then(|v| v.as_str()).unwrap_or("");
             return format!("\n```{lang}\n{code}\n```\n");
           }
           if let Some(t) = inner.get("text").and_then(|v| v.as_str()) {
@@ -1981,9 +2064,17 @@ fn push_unique_xiaodou_media(
   });
 }
 
-fn first_nonempty_str<'a>(map: &'a serde_json::Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+fn first_nonempty_str<'a>(
+  map: &'a serde_json::Map<String, Value>,
+  keys: &[&str],
+) -> Option<&'a str> {
   for k in keys {
-    if let Some(s) = map.get(*k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(s) = map
+      .get(*k)
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
       return Some(s);
     }
   }
@@ -2018,7 +2109,9 @@ fn decode_possible_base64_http_url(raw: &str) -> Option<String> {
   let dec_trimmed = decoded.trim();
   let dec_low = dec_trimmed.to_ascii_lowercase();
   if (dec_low.starts_with("https://") || dec_low.starts_with("http://"))
-    && !dec_trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    && !dec_trimmed
+      .chars()
+      .any(|c| c.is_control() || c.is_whitespace())
   {
     Some(dec_trimmed.to_string())
   } else {
@@ -2141,7 +2234,12 @@ pub(crate) fn collect_xiaodou_media_from_value(
         "large_url",
         "display_url",
       ] {
-        if let Some(u) = map.get(ikey).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(u) = map
+          .get(ikey)
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+        {
           push_unique_xiaodou_media(out, u, "image", mime.clone(), label.clone());
           picked_image_ori = true;
           break;
@@ -2166,15 +2264,12 @@ pub(crate) fn collect_xiaodou_media_from_value(
         }
       }
 
-      let fallback_url = map
-        .get("url")
-        .and_then(|v| v.as_str())
-        .or_else(|| {
-          map
-            .get("url_list")
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.iter().find_map(|x| x.as_str()))
-        });
+      let fallback_url = map.get("url").and_then(|v| v.as_str()).or_else(|| {
+        map
+          .get("url_list")
+          .and_then(|v| v.as_array())
+          .and_then(|a| a.iter().find_map(|x| x.as_str()))
+      });
       if let Some(u) = fallback_url {
         let lower_u = u.trim().to_ascii_lowercase();
         let explicit_file_name = first_nonempty_str(map, &["file_name", "filename"]);
@@ -2271,12 +2366,21 @@ fn detect_xiaodou_media_creation_hint(val: &Value, depth: u8) -> (bool, bool) {
       ] {
         if map.contains_key(key) {
           any_m = true;
-          if matches!(key, "video_block" | "video_ori" | "play_info" | "video_info" | "video_model" | "gen_video") {
+          if matches!(
+            key,
+            "video_block" | "video_ori" | "play_info" | "video_info" | "video_model" | "gen_video"
+          ) {
             any_v = true;
           }
         }
       }
-      for key in ["patch_op", "patch_value", "message", "content_block", "content"] {
+      for key in [
+        "patch_op",
+        "patch_value",
+        "message",
+        "content_block",
+        "content",
+      ] {
         if let Some(child) = map.get(key) {
           let (m, v) = detect_xiaodou_media_creation_hint(child, depth + 1);
           any_m |= m;
@@ -2313,7 +2417,9 @@ impl XiaodouSseAccumulator {
     if block_id != "message" && block_id != "root_blocks" {
       self.blocks.remove("message");
       self.blocks.remove("root_blocks");
-      self.block_order.retain(|id| id != "message" && id != "root_blocks");
+      self
+        .block_order
+        .retain(|id| id != "message" && id != "root_blocks");
     }
   }
 
@@ -2430,7 +2536,11 @@ impl XiaodouSseAccumulator {
         if !overwrite_if_longer || code.chars().count() >= existing_len {
           self.upsert_code_block(&bid, lang, code, overwrite_if_longer, allow_prefix_replace);
         }
-      } else if let Some(s) = b_content.as_str().map(str::trim).filter(|s| s.starts_with('{')) {
+      } else if let Some(s) = b_content
+        .as_str()
+        .map(str::trim)
+        .filter(|s| s.starts_with('{'))
+      {
         if let Ok(j) = serde_json::from_str::<Value>(s) {
           if let Some(code) = j.get("code").and_then(|v| v.as_str()) {
             let lang = j.get("language").and_then(|v| v.as_str()).unwrap_or("");
@@ -2463,7 +2573,10 @@ impl XiaodouSseAccumulator {
         continue;
       }
       if block.is_code {
-        joined.push_str(&format!("\n```{}\n{}\n```\n", block.language, block.content));
+        joined.push_str(&format!(
+          "\n```{}\n{}\n```\n",
+          block.language, block.content
+        ));
       } else {
         joined.push_str(&block.content);
       }
@@ -2560,9 +2673,7 @@ impl XiaodouSseAccumulator {
 
     if trimmed_ev == "FULL_MSG_NOTIFY" {
       let msg_obj = val.get("message").unwrap_or(&val);
-      if msg_obj.get("user_type").and_then(|v| v.as_i64()) == Some(2)
-        || user_type.is_none()
-      {
+      if msg_obj.get("user_type").and_then(|v| v.as_i64()) == Some(2) || user_type.is_none() {
         let (hm, hv) = detect_xiaodou_media_creation_hint(msg_obj, 0);
         self.saw_media_creation |= hm;
         self.saw_video_creation |= hv;
@@ -2593,11 +2704,8 @@ impl XiaodouSseAccumulator {
         let overwrite = false;
         let allow_prefix_replace = patch_type != 1;
         let pv = p.get("patch_value").unwrap_or(&Value::Null);
-        let top_block_id = self.resolve_fallback_block_id(
-          p.get("patch_object")
-            .and_then(|v| v.as_str())
-            .unwrap_or(""),
-        );
+        let top_block_id = self
+          .resolve_fallback_block_id(p.get("patch_object").and_then(|v| v.as_str()).unwrap_or(""));
 
         if let Some(blocks) = pv.get("content_block").and_then(|v| v.as_array()) {
           self.apply_content_blocks(blocks, overwrite, allow_prefix_replace);
@@ -2620,8 +2728,18 @@ impl XiaodouSseAccumulator {
               if let Ok(j) = serde_json::from_str::<Value>(s) {
                 if let Some(code) = j.get("code").and_then(|v| v.as_str()) {
                   let lang = j.get("language").and_then(|v| v.as_str()).unwrap_or("");
-                  self.upsert_code_block(&top_block_id, lang, code, overwrite, allow_prefix_replace);
-                } else if let Some(t) = j.get("text").and_then(|v| v.as_str()).filter(|t| !t.is_empty()) {
+                  self.upsert_code_block(
+                    &top_block_id,
+                    lang,
+                    code,
+                    overwrite,
+                    allow_prefix_replace,
+                  );
+                } else if let Some(t) = j
+                  .get("text")
+                  .and_then(|v| v.as_str())
+                  .filter(|t| !t.is_empty())
+                {
                   self.upsert_block_text(&top_block_id, t, overwrite, allow_prefix_replace);
                 }
               }
@@ -2838,7 +2956,11 @@ pub fn parse_xiaodou_conv_id_from_thread_url(raw: &str) -> Option<String> {
     if let Some(mut segs) = parsed.path_segments() {
       while let Some(seg) = segs.next() {
         if matches!(seg, "chat" | "c") {
-          if let Some(cid) = segs.next().map(str::trim).filter(|s| !s.is_empty() && *s != "0" && *s != "new") {
+          if let Some(cid) = segs
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "0" && *s != "new")
+          {
             return Some(cid.to_string());
           }
         }
@@ -2997,10 +3119,7 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
   let local_conv_id = XIAODOU_LOCAL_CONV_ID.to_string();
 
   let mut client_meta = serde_json::Map::new();
-  client_meta.insert(
-    "local_conversation_id".to_string(),
-    json!(local_conv_id),
-  );
+  client_meta.insert("local_conversation_id".to_string(), json!(local_conv_id));
   client_meta.insert("bot_id".to_string(), json!(conv.bot_id));
   if !conv.conversation_id.is_empty() {
     client_meta.insert("conversation_id".to_string(), json!(conv.conversation_id));
@@ -3018,7 +3137,10 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
   option.insert("agent_mode".to_string(), json!(1));
   option.insert("tts_switch".to_string(), json!(false));
   option.insert("need_deep_think".to_string(), json!(0));
-  option.insert("click_clear_context".to_string(), json!(effective_clear_context));
+  option.insert(
+    "click_clear_context".to_string(),
+    json!(effective_clear_context),
+  );
   option.insert("from_suggest".to_string(), json!(false));
   option.insert("is_regen".to_string(), json!(false));
   option.insert("is_replace".to_string(), json!(false));
@@ -3214,7 +3336,11 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
     .filter(|s| !s.is_empty())
     .or_else(|| {
       let c = conv.conversation_id.trim();
-      if c.is_empty() { None } else { Some(c) }
+      if c.is_empty() {
+        None
+      } else {
+        Some(c)
+      }
     })
     .map(ToString::to_string);
   let text_hints_media = collected_media.is_empty()
@@ -3224,8 +3350,7 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
       || final_text.contains("正在为您生成")
       || final_text.contains("绘制中")
       || final_text.contains("生成中"));
-  let needs_media_poll =
-    collected_media.is_empty() && (acc.saw_media_creation || text_hints_media);
+  let needs_media_poll = collected_media.is_empty() && (acc.saw_media_creation || text_hints_media);
   let is_video_wait = acc.saw_video_creation || final_text.contains("视频");
   if (final_text.is_empty() && collected_media.is_empty())
     || stream_errored
@@ -3285,8 +3410,10 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
         stale_polls = 0;
       }
     }
-  } else if acc.full_text.trim().is_empty() && !final_text.is_empty() && collected_media.is_empty() {
-    if let ProtocolOutcome::Ok(snap) = pull_recent_conv(&client, proxy_url, cookie_header, 6).await {
+  } else if acc.full_text.trim().is_empty() && !final_text.is_empty() && collected_media.is_empty()
+  {
+    if let ProtocolOutcome::Ok(snap) = pull_recent_conv(&client, proxy_url, cookie_header, 6).await
+    {
       if let Some((found_txt, found_media)) = find_assistant_reply_in_recent(
         &snap.messages,
         acc.question_id.as_deref(),
@@ -3365,8 +3492,8 @@ fn build_qr_http_client(proxy_url: Option<&url::Url>) -> Result<reqwest::Client,
     .redirect(reqwest::redirect::Policy::none());
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-    let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造扫码代理失败: {e}"))?;
+    let proxy =
+      reqwest::Proxy::all(effective.as_str()).map_err(|e| format!("构造扫码代理失败: {e}"))?;
     builder = builder.proxy(proxy);
   }
   builder
@@ -3456,7 +3583,10 @@ pub fn parse_set_cookie_header(raw: &str, default_domain: &str) -> Option<Import
   }
 
   let bare_domain = domain.trim_start_matches('.');
-  if deleted || (value.is_empty() && max_age_secs.is_none()) || !is_allowed_passport_host(bare_domain) {
+  if deleted
+    || (value.is_empty() && max_age_secs.is_none())
+    || !is_allowed_passport_host(bare_domain)
+  {
     return None;
   }
 
@@ -3472,7 +3602,11 @@ pub fn parse_set_cookie_header(raw: &str, default_domain: &str) -> Option<Import
   })
 }
 
-fn collect_set_cookies(headers: &HeaderMap, default_host: &str, out: &mut BTreeMap<(String, String), ImportedCookieSpec>) {
+fn collect_set_cookies(
+  headers: &HeaderMap,
+  default_host: &str,
+  out: &mut BTreeMap<(String, String), ImportedCookieSpec>,
+) {
   for val in headers.get_all(SET_COOKIE) {
     if let Ok(raw) = val.to_str() {
       if let Some(spec) = parse_set_cookie_header(raw, default_host) {
@@ -3483,7 +3617,9 @@ fn collect_set_cookies(headers: &HeaderMap, default_host: &str, out: &mut BTreeM
   }
 }
 
-pub fn collect_missing_xiaodou_root_cookies(cookies: &[ImportedCookieSpec]) -> Vec<ImportedCookieSpec> {
+pub fn collect_missing_xiaodou_root_cookies(
+  cookies: &[ImportedCookieSpec],
+) -> Vec<ImportedCookieSpec> {
   use std::collections::HashSet;
 
   let mut existing_root_names: HashSet<String> = HashSet::new();
@@ -3521,7 +3657,9 @@ pub fn collect_missing_xiaodou_root_cookies(cookies: &[ImportedCookieSpec]) -> V
   out
 }
 
-pub fn normalize_xiaodou_web_cookies(mut cookies: Vec<ImportedCookieSpec>) -> Vec<ImportedCookieSpec> {
+pub fn normalize_xiaodou_web_cookies(
+  mut cookies: Vec<ImportedCookieSpec>,
+) -> Vec<ImportedCookieSpec> {
   let extra = collect_missing_xiaodou_root_cookies(&cookies);
   cookies.extend(extra);
   cookies
@@ -3597,7 +3735,10 @@ pub async fn create_qr_login(proxy_url: Option<&url::Url>) -> Result<XiaodouQrSe
       continue;
     };
     let data = val.get("data").unwrap_or(&Value::Null);
-    let err_code = data.get("error_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+    let err_code = data
+      .get("error_code")
+      .and_then(|v| v.as_i64())
+      .unwrap_or(-1);
     let token = data
       .get("token")
       .and_then(|v| v.as_str())
@@ -3609,7 +3750,10 @@ pub async fn create_qr_login(proxy_url: Option<&url::Url>) -> Result<XiaodouQrSe
       .and_then(|v| v.as_str())
       .map(str::trim)
       .unwrap_or("");
-    let expire_time = data.get("expire_time").and_then(|v| v.as_i64()).unwrap_or(0);
+    let expire_time = data
+      .get("expire_time")
+      .and_then(|v| v.as_i64())
+      .unwrap_or(0);
     if err_code == 0 && !token.is_empty() && !qrcode.is_empty() {
       return Ok(XiaodouQrSession {
         token,
@@ -3823,8 +3967,9 @@ async fn bootstrap_passport_csrf(
   if let Some(tok) = extract_passport_csrf_token(cookie_map) {
     return Some(tok);
   }
-  let csrf_url =
-    format!("{XIAODOU_ACCOUNTS_ORIGIN}/passport/safe/csrf_token/?aid=497858&account_sdk_source=web");
+  let csrf_url = format!(
+    "{XIAODOU_ACCOUNTS_ORIGIN}/passport/safe/csrf_token/?aid=497858&account_sdk_source=web"
+  );
   if let Ok(resp) = client
     .get(&csrf_url)
     .header(USER_AGENT, CHROME_UA)
@@ -3881,14 +4026,18 @@ pub fn normalize_sms_mobile(raw: &str) -> Result<String, String> {
     }
     return Ok(format!("+{rest}"));
   }
-  if cleaned.len() == 11 && cleaned.starts_with('1') && cleaned.bytes().all(|b| b.is_ascii_digit()) {
+  if cleaned.len() == 11 && cleaned.starts_with('1') && cleaned.bytes().all(|b| b.is_ascii_digit())
+  {
     return Ok(format!("+86 {cleaned}"));
   }
   Err("请输入有效的手机号（11 位大陆手机号或带 +区号）".to_string())
 }
 
 fn format_passport_sms_error(data: &Value, raw_text: &str, fallback: &str) -> String {
-  let err_code = data.get("error_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+  let err_code = data
+    .get("error_code")
+    .and_then(|v| v.as_i64())
+    .unwrap_or(-1);
   let captcha = data
     .get("captcha")
     .and_then(|v| v.as_str())
@@ -3983,7 +4132,10 @@ pub async fn send_sms_code(
     serde_json::from_str(&raw_text).map_err(|e| format!("解析验证码响应失败: {e}"))?;
   let data = val.get("data").unwrap_or(&Value::Null);
   let msg = val.get("message").and_then(|v| v.as_str()).unwrap_or("");
-  let err_code = data.get("error_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+  let err_code = data
+    .get("error_code")
+    .and_then(|v| v.as_i64())
+    .unwrap_or(-1);
   if msg.eq_ignore_ascii_case("success") || err_code == 0 {
     let retry_after_secs = data
       .get("retry_time")
@@ -4005,7 +4157,11 @@ pub async fn verify_sms_login(
   pre_cookies: &[ImportedCookieSpec],
 ) -> Result<XiaodouSmsLoginResult, String> {
   let mobile = normalize_sms_mobile(raw_mobile)?;
-  let code: String = raw_code.trim().chars().filter(|c| !c.is_whitespace()).collect();
+  let code: String = raw_code
+    .trim()
+    .chars()
+    .filter(|c| !c.is_whitespace())
+    .collect();
   if !(4..=8).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
     return Err("请输入 4-8 位短信验证码".to_string());
   }
@@ -4066,10 +4222,17 @@ pub async fn verify_sms_login(
     serde_json::from_str(&raw_text).map_err(|e| format!("解析短信登录响应失败: {e}"))?;
   let data = val.get("data").unwrap_or(&Value::Null);
   let msg = val.get("message").and_then(|v| v.as_str()).unwrap_or("");
-  let err_code = data.get("error_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+  let err_code = data
+    .get("error_code")
+    .and_then(|v| v.as_i64())
+    .unwrap_or(-1);
 
   if !(msg.eq_ignore_ascii_case("success") || err_code == 0) {
-    return Err(format_passport_sms_error(data, &raw_text, "短信验证码登录失败"));
+    return Err(format_passport_sms_error(
+      data,
+      &raw_text,
+      "短信验证码登录失败",
+    ));
   }
 
   let redir = data.get("redirect_url").and_then(|v| v.as_str());
@@ -4134,7 +4297,11 @@ mod tests {
     assert_eq!(d.plan_used_percent, Some(25));
     assert_eq!(d.extra_label.as_deref(), Some("赠送额度"));
     assert_eq!(d.extra_value.as_deref(), Some("已用 0 / 4,800"));
-    assert!(d.plan_subtext.as_deref().unwrap_or("").starts_with("有效期至 "));
+    assert!(d
+      .plan_subtext
+      .as_deref()
+      .unwrap_or("")
+      .starts_with("有效期至 "));
   }
 
   #[test]
@@ -4370,10 +4537,15 @@ mod tests {
     assert_eq!(parsed.max_age_secs, Some(2592000));
     assert_eq!(parsed.same_site.as_deref(), Some("none"));
 
-    assert!(parse_set_cookie_header("sessionid=; Max-Age=0; Domain=.doubao.com", "doubao.com").is_none());
+    assert!(
+      parse_set_cookie_header("sessionid=; Max-Age=0; Domain=.doubao.com", "doubao.com").is_none()
+    );
     assert!(parse_set_cookie_header("foo=bar; Domain=.evil.com", "doubao.com").is_none());
 
-    assert_eq!(normalize_qr_data_url("iVBORw0KGgo="), "data:image/png;base64,iVBORw0KGgo=");
+    assert_eq!(
+      normalize_qr_data_url("iVBORw0KGgo="),
+      "data:image/png;base64,iVBORw0KGgo="
+    );
     assert_eq!(
       normalize_qr_data_url("data:image/png;base64,ABC"),
       "data:image/png;base64,ABC"
@@ -4405,9 +4577,13 @@ mod tests {
 
     let risk = json!({ "error_code": 1104, "captcha": "slide" });
     assert!(format_passport_sms_error(&risk, "", "err").contains("扫码登录"));
-    assert!(format_passport_sms_error(&json!({ "error_code": 4038 }), "", "err").contains("扫码登录"));
+    assert!(
+      format_passport_sms_error(&json!({ "error_code": 4038 }), "", "err").contains("扫码登录")
+    );
     assert!(format_passport_sms_error(&json!({ "error_code": 2156 }), "", "err").contains("2156"));
-    assert!(format_passport_sms_error(&json!({ "error_code": 2191 }), "", "err").contains("扫码登录"));
+    assert!(
+      format_passport_sms_error(&json!({ "error_code": 2191 }), "", "err").contains("扫码登录")
+    );
     assert!(format_passport_sms_error(&json!({ "error_code": 1454 }), "", "err").contains("多个"));
 
     let q = base_passport_web_query();
@@ -4419,7 +4595,9 @@ mod tests {
     b.insert("type", xor_mix_encode("24"));
     let (sign, qs) = compute_passport_sign_qs(&q, &b);
     assert_eq!(sign.len(), 64);
-    assert!(sign.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert!(sign
+      .bytes()
+      .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     let expected_keys = q.keys().copied().collect::<Vec<_>>().join(",");
     assert_eq!(qs, xor_mix_encode(&expected_keys));
   }
@@ -4513,7 +4691,10 @@ mod tests {
       parse_xiaodou_conv_id_from_thread_url("34567890123"),
       Some("34567890123".to_string())
     );
-    assert_eq!(parse_xiaodou_conv_id_from_thread_url("https://www.doubao.com/chat/new"), None);
+    assert_eq!(
+      parse_xiaodou_conv_id_from_thread_url("https://www.doubao.com/chat/new"),
+      None
+    );
   }
 
   #[test]

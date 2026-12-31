@@ -78,7 +78,12 @@ fn load_attachment_bytes(att: &DirectUploadAttachment) -> Option<Vec<u8>> {
       }
     }
   }
-  if let Some(lp) = att.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+  if let Some(lp) = att
+    .local_path
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
     if let Ok(meta) = std::fs::metadata(lp) {
       if meta.is_file() && meta.len() as usize <= MAX_READ_BYTES {
         if let Ok(bytes) = std::fs::read(lp) {
@@ -178,11 +183,13 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
         // never recursively expand a named entity or load a DTD.
         let target = if in_cell { &mut cell_buf } else { &mut out };
         match e.resolve_char_ref() {
-          Ok(Some(ch)) if matches!(
-            ch,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}'
-              | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-          ) => {
+          Ok(Some(ch))
+            if matches!(
+              ch,
+              '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}'
+                | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
+            ) =>
+          {
             if in_text {
               target.push(ch);
             }
@@ -410,7 +417,11 @@ fn extract_excel_text(bytes: &[u8]) -> Option<String> {
     }
     let mut lines = Vec::new();
     for (r_idx, row) in range.rows().take(MAX_SHEET_ROWS).enumerate() {
-      let cells: Vec<String> = row.iter().take(MAX_SHEET_COLS).map(format_excel_cell).collect();
+      let cells: Vec<String> = row
+        .iter()
+        .take(MAX_SHEET_COLS)
+        .map(format_excel_cell)
+        .collect();
       if cells.iter().all(|c| c.is_empty()) {
         continue;
       }
@@ -566,17 +577,25 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
               }
             }
           }
-          let txt = if raw.starts_with(&[0xFE, 0xFF]) || (raw.len() % 2 == 0 && raw.first() == Some(&0)) {
-            let body = if raw.starts_with(&[0xFE, 0xFF]) { &raw[2..] } else { &raw[..] };
-            let units: Vec<u16> = body
-              .chunks_exact(2)
-              .map(|c| u16::from_be_bytes([c[0], c[1]]))
-              .collect();
-            String::from_utf16_lossy(&units)
-          } else {
-            String::from_utf8_lossy(&raw).into_owned()
-          };
-          if txt.chars().any(|c| c.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(&c)) {
+          let txt =
+            if raw.starts_with(&[0xFE, 0xFF]) || (raw.len() % 2 == 0 && raw.first() == Some(&0)) {
+              let body = if raw.starts_with(&[0xFE, 0xFF]) {
+                &raw[2..]
+              } else {
+                &raw[..]
+              };
+              let units: Vec<u16> = body
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+              String::from_utf16_lossy(&units)
+            } else {
+              String::from_utf8_lossy(&raw).into_owned()
+            };
+          if txt
+            .chars()
+            .any(|c| c.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(&c))
+          {
             cur.push_str(&txt);
           }
         }
@@ -585,7 +604,9 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
         i += 1;
       }
     } else {
-      if (chunk[i..].starts_with(b"Tj") || chunk[i..].starts_with(b"TJ") || chunk[i..].starts_with(b"T*"))
+      if (chunk[i..].starts_with(b"Tj")
+        || chunk[i..].starts_with(b"TJ")
+        || chunk[i..].starts_with(b"T*"))
         && !cur.trim().is_empty()
       {
         out.push(cur.trim().to_string());
@@ -620,12 +641,19 @@ fn extract_pdf_fallback_text(bytes: &[u8]) -> Option<String> {
     };
     let raw_stream = &bytes[content_start..end_idx];
     let mut inflated = Vec::new();
-    let decoded = if ZlibDecoder::new(raw_stream).read_to_end(&mut inflated).is_ok() && !inflated.is_empty() {
+    let decoded = if ZlibDecoder::new(raw_stream)
+      .read_to_end(&mut inflated)
+      .is_ok()
+      && !inflated.is_empty()
+    {
       &inflated[..]
     } else {
       raw_stream
     };
-    if decoded.windows(2).any(|w| w == b"Tj" || w == b"TJ" || w == b"BT") {
+    if decoded
+      .windows(2)
+      .any(|w| w == b"Tj" || w == b"TJ" || w == b"BT")
+    {
       decode_pdf_bytes_chunk(decoded, &mut parts);
       if parts.iter().map(String::len).sum::<usize>() > MAX_CHARS_PER_DOC * 2 {
         break;
@@ -708,7 +736,10 @@ pub fn sniff_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
     Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok(),
   };
   if let Some(s) = head_str {
-    let low = s.trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    let low = s
+      .trim_start_matches('\u{feff}')
+      .trim_start()
+      .to_ascii_lowercase();
     if low.starts_with("<svg") || (low.starts_with("<?xml") && low.contains("<svg")) {
       return Some("image/svg+xml");
     }
@@ -778,9 +809,7 @@ pub fn extract_attachment_text(att: &DirectUploadAttachment) -> Option<String> {
     extract_excel_text(&bytes)
   } else if sniffed == Some("application/pdf") {
     extract_pdf_fallback_text(&bytes)
-  } else if matches!(sniffed, Some("text/plain" | "image/svg+xml"))
-    || is_document_attachment(att)
-  {
+  } else if matches!(sniffed, Some("text/plain" | "image/svg+xml")) || is_document_attachment(att) {
     decode_plain_text(&bytes)
   } else {
     None
@@ -850,9 +879,14 @@ mod tests {
   #[test]
   fn xml_entities_and_cdata() {
     let xml = "<w:p><w:t>臺灣 &amp; &lt; &gt; &quot; &apos; &#x1F600; &#65; <![CDATA[<&]]> &amp;amp;</w:t></w:p>";
-    assert_eq!(parse_docx_xml_part(xml.as_bytes()), "臺灣 & < > \" ' 😀 A <& &amp;");
     assert_eq!(
-      parse_docx_xml_part(b"<w:tbl><w:tr><w:tc><w:p><w:t>A &amp; B</w:t></w:p></w:tc></w:tr></w:tbl>"),
+      parse_docx_xml_part(xml.as_bytes()),
+      "臺灣 & < > \" ' 😀 A <& &amp;"
+    );
+    assert_eq!(
+      parse_docx_xml_part(
+        b"<w:tbl><w:tr><w:tc><w:p><w:t>A &amp; B</w:t></w:p></w:tc></w:tr></w:tbl>"
+      ),
       "| A & B |"
     );
   }
@@ -981,14 +1015,38 @@ mod tests {
 
   #[test]
   fn sniffs_real_mime_and_extracts_octet_stream_markdown() {
-    assert_eq!(sniff_mime_from_bytes(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
-    assert_eq!(sniff_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
-    assert_eq!(sniff_mime_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
-    assert_eq!(sniff_mime_from_bytes(b"%PDF-1.7\n"), Some("application/pdf"));
-    assert_eq!(sniff_mime_from_bytes(b"ID3\x03\x00\x00"), Some("audio/mpeg"));
-    assert_eq!(sniff_mime_from_bytes(b"\x00\x00\x00\x18ftypisom"), Some("video/mp4"));
-    assert_eq!(sniff_mime_from_bytes(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), Some("image/svg+xml"));
-    assert_eq!(sniff_mime_from_bytes("# 标题\n正文内容".as_bytes()), Some("text/plain"));
+    assert_eq!(
+      sniff_mime_from_bytes(b"\x89PNG\r\n\x1a\nxxxx"),
+      Some("image/png")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+      Some("image/jpeg")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"),
+      Some("image/webp")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"%PDF-1.7\n"),
+      Some("application/pdf")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"ID3\x03\x00\x00"),
+      Some("audio/mpeg")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"\x00\x00\x00\x18ftypisom"),
+      Some("video/mp4")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+      Some("image/svg+xml")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes("# 标题\n正文内容".as_bytes()),
+      Some("text/plain")
+    );
     assert_eq!(sniff_mime_from_bytes(&[0x00, 0x01, 0x02, 0xFF]), None);
 
     let md = "# 报告\n真实内容".as_bytes();
@@ -1000,6 +1058,9 @@ mod tests {
       local_path: None,
       extracted_text: None,
     };
-    assert_eq!(extract_attachment_text(&att).as_deref(), Some("# 报告\n真实内容"));
+    assert_eq!(
+      extract_attachment_text(&att).as_deref(),
+      Some("# 报告\n真实内容")
+    );
   }
 }

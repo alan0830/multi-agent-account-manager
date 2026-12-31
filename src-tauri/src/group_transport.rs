@@ -1,6 +1,4 @@
-use crate::storage::{
-  now_ms, normalize_uuid, AccountKey, ExternalAgentKind, ExternalAgentRecord,
-};
+use crate::storage::{normalize_uuid, now_ms, AccountKey, ExternalAgentKind, ExternalAgentRecord};
 #[cfg(desktop)]
 use crate::storage::{
   ComputerUseApprovalMode, ComputerUseSettings, DirectApprovalOption, DirectApprovalRequest,
@@ -191,10 +189,12 @@ pub async fn fetch_openai_models(base_url: &str, api_key: &str) -> Result<Vec<St
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| format!("初始化 HTTP/1.1 客户端失败: {e}"))?;
-      build_req(&fresh)
-        .send()
-        .await
-        .map_err(|e| format!("拉取模型列表失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+      build_req(&fresh).send().await.map_err(|e| {
+        format!(
+          "拉取模型列表失败: {}",
+          crate::protocol_client::format_reqwest_error(&e)
+        )
+      })?
     }
     Err(e) => {
       return Err(format!(
@@ -305,7 +305,8 @@ pub async fn execute_openai_api_turn<F>(
 where
   F: FnMut(String),
 {
-  execute_openai_api_turn_with_attachments(agent, system_prompt, user_prompt, &[], on_progress).await
+  execute_openai_api_turn_with_attachments(agent, system_prompt, user_prompt, &[], on_progress)
+    .await
 }
 
 fn infer_attachment_mime(att: &crate::protocol_client::DirectUploadAttachment) -> String {
@@ -394,12 +395,7 @@ fn build_openai_user_content(
       .and_then(|(bytes, _)| crate::doc_extract::sniff_mime_from_bytes(bytes));
 
     if let (Some(img_mime), Some((_, b64))) = (
-      sniffed.filter(|m| {
-        matches!(
-          *m,
-          "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        )
-      }),
+      sniffed.filter(|m| matches!(*m, "image/png" | "image/jpeg" | "image/gif" | "image/webp")),
       loaded.as_ref(),
     ) {
       parts.push(serde_json::json!({
@@ -550,7 +546,11 @@ where
     }));
   }
   for (role, content) in history_messages {
-    let r = if role == "assistant" { "assistant" } else { "user" };
+    let r = if role == "assistant" {
+      "assistant"
+    } else {
+      "user"
+    };
     if !content.trim().is_empty() {
       messages.push(serde_json::json!({
         "role": r,
@@ -581,9 +581,7 @@ where
     req
   };
 
-  let send_with_stop = |cli: &reqwest::Client| {
-    build_req(cli)
-  };
+  let send_with_stop = |cli: &reqwest::Client| build_req(cli);
   async fn await_send_with_stop(
     req: reqwest::RequestBuilder,
     stop_rx: &mut Option<tokio::sync::watch::Receiver<u64>>,
@@ -784,7 +782,11 @@ fn prune_old_screenshots(messages: &mut [Value], keep_latest: usize) {
       let has_img = msg
         .get("content")
         .and_then(|c| c.as_array())
-        .map(|arr| arr.iter().any(|p| p.get("type").and_then(|t| t.as_str()) == Some("image_url")))
+        .map(|arr| {
+          arr
+            .iter()
+            .any(|p| p.get("type").and_then(|t| t.as_str()) == Some("image_url"))
+        })
         .unwrap_or(false);
       has_img.then_some(idx)
     })
@@ -803,8 +805,7 @@ fn prune_old_screenshots(messages: &mut [Value], keep_latest: usize) {
 
 #[cfg(desktop)]
 pub type ExtraToolExecutor = Box<
-  dyn FnMut(String, Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-    + Send,
+  dyn FnMut(String, Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send,
 >;
 
 #[cfg(desktop)]
@@ -861,8 +862,8 @@ where
   FA: FnMut(DirectApprovalRequest) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>,
 {
   use crate::desktop_tools::{
-    classify_tool_risk, desktop_tool_schemas, is_emergency_stopped,
-    reset_emergency_stop, summarize_tool_call, DesktopToolRisk,
+    classify_tool_risk, desktop_tool_schemas, is_emergency_stopped, reset_emergency_stop,
+    summarize_tool_call, DesktopToolRisk,
   };
 
   reset_emergency_stop();
@@ -893,7 +894,8 @@ where
       "正在连接外部 MCP 工具…".to_string(),
     );
   }
-  let (mcp_schemas, mcp_bindings, mcp_warnings) = mcp_pool.discover_enabled_tools(mcp_servers).await;
+  let (mcp_schemas, mcp_bindings, mcp_warnings) =
+    mcp_pool.discover_enabled_tools(mcp_servers).await;
   let mut tools = if include_desktop_tools {
     crate::mcp_bridge::build_openai_tool_schemas_with_mcp(&desktop_tool_schemas(), &mcp_schemas)
   } else {
@@ -1077,10 +1079,12 @@ where
           .build()
           .map_err(|e| format!("初始化 HTTP/1.1 API 客户端失败: {e}"))?;
         client = fresh_cli;
-        build_step_req(&client)
-          .send()
-          .await
-          .map_err(|e| format!("请求模型 API 失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+        build_step_req(&client).send().await.map_err(|e| {
+          format!(
+            "请求模型 API 失败: {}",
+            crate::protocol_client::format_reqwest_error(&e)
+          )
+        })?
       }
       Err(e) => {
         return Err(format!(
@@ -1146,12 +1150,14 @@ where
 
     for tc in tool_calls {
       if is_emergency_stopped() {
-        return Ok(format!(
-          "{}\n\n已触发急停，桌面控制任务已中止。",
-          trace_log.join("\n")
-        )
-        .trim()
-        .to_string());
+        return Ok(
+          format!(
+            "{}\n\n已触发急停，桌面控制任务已中止。",
+            trace_log.join("\n")
+          )
+          .trim()
+          .to_string(),
+        );
       }
       let call_id = tc
         .get("id")
@@ -1169,10 +1175,11 @@ where
         .get("arguments")
         .and_then(|v| v.as_str())
         .unwrap_or("{}");
-      let args_val: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| serde_json::json!({}));
+      let args_val: Value =
+        serde_json::from_str(raw_args).unwrap_or_else(|_| serde_json::json!({}));
 
-      let is_extra_tool = on_extra_tool.is_some()
-        && crate::mcp_bridge::is_brain_orchestration_tool(&tool_name);
+      let is_extra_tool =
+        on_extra_tool.is_some() && crate::mcp_bridge::is_brain_orchestration_tool(&tool_name);
       let mcp_binding = if is_extra_tool {
         None
       } else {
@@ -1201,15 +1208,18 @@ where
           !session_allow_high_risk
         }
         (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::Gui) => !session_allow_gui,
-        (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::HighRisk) => {
-          !session_allow_high_risk
-        }
+        (ComputerUseApprovalMode::AlwaysAsk, DesktopToolRisk::HighRisk) => !session_allow_high_risk,
       };
 
       let mut approved = true;
       if need_approval {
         let step_lbl = format_step_label(step, current_limit);
-        on_progress(step_u8, lim_u8, format!("等待确认：{summary}"), trace_log.join("\n"));
+        on_progress(
+          step_u8,
+          lim_u8,
+          format!("等待确认：{summary}"),
+          trace_log.join("\n"),
+        );
         let approval_req = DirectApprovalRequest {
           provider: "desktop".to_string(),
           approval_id: Uuid::new_v4().hyphenated().to_string(),
@@ -1237,7 +1247,12 @@ where
               decision: "deny".to_string(),
               destructive: true,
             },
-          ].into_iter().filter(|option| risk != DesktopToolRisk::SensitiveRead || option.decision != "allow_session").collect(),
+          ]
+          .into_iter()
+          .filter(|option| {
+            risk != DesktopToolRisk::SensitiveRead || option.decision != "allow_session"
+          })
+          .collect(),
         };
         let decision = on_request_approval(approval_req).await?;
         match decision.as_str() {
@@ -1255,12 +1270,14 @@ where
       }
 
       if is_emergency_stopped() {
-        return Ok(format!(
-          "{}\n\n已触发急停，桌面控制任务已中止。",
-          trace_log.join("\n")
-        )
-        .trim()
-        .to_string());
+        return Ok(
+          format!(
+            "{}\n\n已触发急停，桌面控制任务已中止。",
+            trace_log.join("\n")
+          )
+          .trim()
+          .to_string(),
+        );
       }
 
       let compact_summary = {
@@ -1317,25 +1334,24 @@ where
       );
       let exec_res = if is_extra_tool {
         if let Some(ref mut cb) = on_extra_tool {
-          cb(tool_name.clone(), args_val.clone())
-            .await
-            .map(|text| crate::desktop_tools::DesktopToolOutput {
+          cb(tool_name.clone(), args_val.clone()).await.map(|text| {
+            crate::desktop_tools::DesktopToolOutput {
               text,
               screenshot_jpeg_b64: None,
               outbound_file: None,
-            })
+            }
+          })
         } else {
           Err("未挂载内置大脑调度执行器".to_string())
         }
       } else if let Some(ref b) = mcp_binding {
-        mcp_pool
-          .call_tool(b, args_val.clone())
-          .await
-          .map(|text| crate::desktop_tools::DesktopToolOutput {
+        mcp_pool.call_tool(b, args_val.clone()).await.map(|text| {
+          crate::desktop_tools::DesktopToolOutput {
             text,
             screenshot_jpeg_b64: None,
             outbound_file: None,
-          })
+          }
+        })
       } else if include_desktop_tools {
         crate::desktop_tools::execute_desktop_tool_with_caller(
           &tool_name,
@@ -1383,12 +1399,14 @@ where
           consecutive_failures += 1;
           trace_log.push(format!("• [步骤 {step}] 失败：{compact_summary} ({err})"));
           if consecutive_failures >= 5 {
-            return Ok(format!(
-              "{}\n\n连续 5 次工具执行失败（最近一次：{err}），已自动停下等待你的指示。",
-              trace_log.join("\n")
-            )
-            .trim()
-            .to_string());
+            return Ok(
+              format!(
+                "{}\n\n连续 5 次工具执行失败（最近一次：{err}），已自动停下等待你的指示。",
+                trace_log.join("\n")
+              )
+              .trim()
+              .to_string(),
+            );
           }
           messages.push(serde_json::json!({
             "role": "tool",
@@ -1457,13 +1475,9 @@ where
           current_limit = 0;
         }
         _ => {
-          let stopped = format!(
-            "{}\n\n已在第 {} 步暂停任务。",
-            trace_log.join("\n"),
-            step
-          )
-          .trim()
-          .to_string();
+          let stopped = format!("{}\n\n已在第 {} 步暂停任务。", trace_log.join("\n"), step)
+            .trim()
+            .to_string();
           return Ok(append_sent_files_markdown(stopped, &sent_files));
         }
       }
@@ -1657,30 +1671,28 @@ where
   let (kill_tx, kill_rx) = std::sync::mpsc::channel::<()>();
   let tx_done = tx.clone();
   drop(tx);
-  std::thread::spawn(move || {
-    loop {
-      match child.try_wait() {
-        Ok(Some(status)) => {
-          let _ = tx_done.send(CliStreamEvent::Finished(Ok(status.code())));
+  std::thread::spawn(move || loop {
+    match child.try_wait() {
+      Ok(Some(status)) => {
+        let _ = tx_done.send(CliStreamEvent::Finished(Ok(status.code())));
+        return;
+      }
+      Ok(None) => {
+        if kill_rx.try_recv().is_ok() {
+          let _ = child.kill();
+          let _ = child.wait();
+          let _ = tx_done.send(CliStreamEvent::Finished(Err(
+            "本地 CLI 执行超时（120 秒）".to_string(),
+          )));
           return;
         }
-        Ok(None) => {
-          if kill_rx.try_recv().is_ok() {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = tx_done.send(CliStreamEvent::Finished(Err(
-              "本地 CLI 执行超时（120 秒）".to_string(),
-            )));
-            return;
-          }
-          std::thread::sleep(Duration::from_millis(80));
-        }
-        Err(err) => {
-          let _ = tx_done.send(CliStreamEvent::Finished(Err(format!(
-            "等待 CLI 进程退出失败: {err}"
-          ))));
-          return;
-        }
+        std::thread::sleep(Duration::from_millis(80));
+      }
+      Err(err) => {
+        let _ = tx_done.send(CliStreamEvent::Finished(Err(format!(
+          "等待 CLI 进程退出失败: {err}"
+        ))));
+        return;
       }
     }
   });
@@ -1915,18 +1927,23 @@ mod tests {
   #[test]
   fn build_openai_user_content_routes_attachments_by_sniffed_bytes() {
     use base64::Engine as _;
-    let mk = |name: &str, mime: &str, bytes: &[u8]| crate::protocol_client::DirectUploadAttachment {
-      name: name.to_string(),
-      mime_type: mime.to_string(),
-      data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-      size: bytes.len(),
-      local_path: None,
-      extracted_text: None,
-    };
+    let mk =
+      |name: &str, mime: &str, bytes: &[u8]| crate::protocol_client::DirectUploadAttachment {
+        name: name.to_string(),
+        mime_type: mime.to_string(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        size: bytes.len(),
+        local_path: None,
+        extracted_text: None,
+      };
 
     let pdf_out = super::build_openai_user_content(
       "汇总",
-      &[mk("blob", "application/octet-stream", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")],
+      &[mk(
+        "blob",
+        "application/octet-stream",
+        b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n",
+      )],
     );
     assert_eq!(pdf_out[1]["type"].as_str(), Some("file"));
     assert_eq!(pdf_out[1]["file"]["filename"].as_str(), Some("blob.pdf"));
@@ -1937,7 +1954,11 @@ mod tests {
 
     let png_out = super::build_openai_user_content(
       "看图",
-      &[mk("img_blob", "application/octet-stream", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")],
+      &[mk(
+        "img_blob",
+        "application/octet-stream",
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+      )],
     );
     assert_eq!(png_out[1]["type"].as_str(), Some("image_url"));
     assert!(png_out[1]["image_url"]["url"]
@@ -1947,35 +1968,61 @@ mod tests {
 
     let md_out = super::build_openai_user_content(
       "阅读",
-      &[mk("notes_blob", "application/octet-stream", "# 计划\n完成修复".as_bytes())],
+      &[mk(
+        "notes_blob",
+        "application/octet-stream",
+        "# 计划\n完成修复".as_bytes(),
+      )],
     );
     assert_eq!(md_out[1]["type"].as_str(), Some("text"));
     assert!(md_out[1]["text"].as_str().unwrap().contains("完成修复"));
 
     let fake_pdf_out = super::build_openai_user_content(
       "阅读",
-      &[mk("fake.pdf", "application/pdf", "# 其实是Markdown".as_bytes())],
+      &[mk(
+        "fake.pdf",
+        "application/pdf",
+        "# 其实是Markdown".as_bytes(),
+      )],
     );
     assert_eq!(fake_pdf_out[1]["type"].as_str(), Some("text"));
-    assert!(fake_pdf_out[1]["text"].as_str().unwrap().contains("其实是Markdown"));
+    assert!(fake_pdf_out[1]["text"]
+      .as_str()
+      .unwrap()
+      .contains("其实是Markdown"));
 
     let mp3_out = super::build_openai_user_content(
       "检查",
-      &[mk("clip.mp3", "application/octet-stream", b"ID3\x03\x00\x00\x00\x00\x00\x00")],
+      &[mk(
+        "clip.mp3",
+        "application/octet-stream",
+        b"ID3\x03\x00\x00\x00\x00\x00\x00",
+      )],
     );
     assert_eq!(mp3_out[1]["type"].as_str(), Some("text"));
     assert!(mp3_out[1]["text"].as_str().unwrap().contains("audio/mpeg"));
 
     let bin_out = super::build_openai_user_content(
       "检查",
-      &[mk("data.bin", "application/octet-stream", &[0x00, 0x01, 0x02, 0xFF])],
+      &[mk(
+        "data.bin",
+        "application/octet-stream",
+        &[0x00, 0x01, 0x02, 0xFF],
+      )],
     );
     assert_eq!(bin_out[1]["type"].as_str(), Some("text"));
-    assert!(bin_out[1]["text"].as_str().unwrap().contains("application/octet-stream"));
+    assert!(bin_out[1]["text"]
+      .as_str()
+      .unwrap()
+      .contains("application/octet-stream"));
 
     let svg_out = super::build_openai_user_content(
       "检查",
-      &[mk("icon.svg", "image/svg+xml", b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")],
+      &[mk(
+        "icon.svg",
+        "image/svg+xml",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+      )],
     );
     assert_eq!(svg_out[1]["type"].as_str(), Some("text"));
     assert!(svg_out[1]["text"].as_str().unwrap().contains("<svg"));

@@ -98,12 +98,14 @@ impl SessionManager {
     #[cfg(mobile)]
     {
       let _ = hosts;
-      let spec = resolve_provider(&key.provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
+      let spec =
+        resolve_provider(&key.provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
       let urls = Self::collect_provider_cookie_urls(&spec)
         .into_iter()
         .map(|u| u.to_string())
         .collect::<Vec<_>>();
-      let specs = platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
+      let specs =
+        platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
       return Ok(
         specs
           .into_iter()
@@ -120,7 +122,11 @@ impl SessionManager {
     }
   }
 
-  pub(super) async fn read_cue_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
+  pub(super) async fn read_cue_cookie_header_for_key(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<String, String> {
     let base_key = base_account_key(key);
     self
       .read_multi_host_cookie_header(
@@ -135,7 +141,11 @@ impl SessionManager {
       .await
   }
 
-  pub(super) async fn read_xiaodou_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
+  pub(super) async fn read_xiaodou_cookie_header_for_key(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<String, String> {
     self
       .read_multi_host_cookie_header(
         app,
@@ -202,7 +212,15 @@ impl SessionManager {
       return;
     };
     let _ = self
-      .write_imported_cookies_to_store(app, key, &entry_url, &proxy_raw, &profile_dir, &missing, &[])
+      .write_imported_cookies_to_store(
+        app,
+        key,
+        &entry_url,
+        &proxy_raw,
+        &profile_dir,
+        &missing,
+        &[],
+      )
       .await;
   }
 
@@ -257,16 +275,17 @@ impl SessionManager {
     };
 
     let cookie_header = format!("cue_session_id={clean_tok}; session_id={clean_tok}");
-    let identity = match crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await {
-      crate::protocol_client::ProtocolOutcome::Ok(id) => id,
-      crate::protocol_client::ProtocolOutcome::NeedsAuth(msg)
-      | crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
-        return Err(msg);
-      }
-      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
-        return Err(approval.summary);
-      }
-    };
+    let identity =
+      match crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await {
+        crate::protocol_client::ProtocolOutcome::Ok(id) => id,
+        crate::protocol_client::ProtocolOutcome::NeedsAuth(msg)
+        | crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+          return Err(msg);
+        }
+        crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+          return Err(approval.summary);
+        }
+      };
 
     let entry_url = Url::parse("https://cue.im/").map_err(|_| "Cue 入口地址无效".to_string())?;
     let specs = crate::protocol_cue::build_cue_cookie_specs(clean_tok);
@@ -274,7 +293,15 @@ impl SessionManager {
       .map(|s| s.cookie_hosts())
       .unwrap_or_default();
     self
-      .write_imported_cookies_to_store(app, &key, &entry_url, &proxy_raw, &profile_dir, &specs, &clear_hosts)
+      .write_imported_cookies_to_store(
+        app,
+        &key,
+        &entry_url,
+        &proxy_raw,
+        &profile_dir,
+        &specs,
+        &clear_hosts,
+      )
       .await?;
 
     let resolved_id = identity.email.or(identity.name);
@@ -286,13 +313,19 @@ impl SessionManager {
         resolved_id,
         None,
         identity.avatar,
-        Some(identity.quota_text.unwrap_or_else(|| "协议已连接".to_string())),
+        Some(
+          identity
+            .quota_text
+            .unwrap_or_else(|| "协议已连接".to_string()),
+        ),
         identity.quota_percent,
         identity.quota_detail,
       )
       .await;
     #[cfg(target_os = "macos")]
-    self.refresh_account_cookie_expiry(app, key.clone(), true).await;
+    self
+      .refresh_account_cookie_expiry(app, key.clone(), true)
+      .await;
 
     let snap = {
       let mut locked = self.inner.lock().await;
@@ -338,7 +371,9 @@ impl SessionManager {
       let mgr_inner = Arc::clone(&mgr);
       let app_inner = app_handle.clone();
       async move {
-        mgr_inner.handle_cue_desktop_callback(&app_inner, &callback_url).await;
+        mgr_inner
+          .handle_cue_desktop_callback(&app_inner, &callback_url)
+          .await;
       }
     })
     .await
@@ -370,7 +405,11 @@ impl SessionManager {
   }
 
   #[cfg(any(desktop, target_os = "android"))]
-  pub(crate) async fn handle_cue_desktop_callback(self: &Arc<Self>, app: &AppHandle, callback_url: &str) {
+  pub(crate) async fn handle_cue_desktop_callback(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    callback_url: &str,
+  ) {
     let Ok(url) = Url::parse(callback_url.trim()) else {
       return;
     };
@@ -414,7 +453,10 @@ impl SessionManager {
     } else {
       let snap = {
         let mut locked = self.inner.lock().await;
-        locked.notice = Some("收到 Cue 授权回调，但未匹配到待登录账号，请在对应 Cue 账号下重试或粘贴 Token".to_string());
+        locked.notice = Some(
+          "收到 Cue 授权回调，但未匹配到待登录账号，请在对应 Cue 账号下重试或粘贴 Token"
+            .to_string(),
+        );
         Self::snapshot_from_locked(&locked)
       };
       self.emit_snapshot(app, &snap);
@@ -428,7 +470,11 @@ impl SessionManager {
         .resolve_cue_callback_token(&target_uuid, callback_url, expected_nonce.as_deref())
         .await
       {
-        Ok(token) => self.apply_cue_token_and_verify(app, &target_uuid, &token).await,
+        Ok(token) => {
+          self
+            .apply_cue_token_and_verify(app, &target_uuid, &token)
+            .await
+        }
         Err(err) => Err(err),
       }
     };
@@ -493,15 +539,33 @@ impl SessionManager {
       return;
     };
     let entry = self.hark_login_state.lock().unwrap().nonces.remove(nonce);
-    let Some(PendingHarkLogin { uuid, verifier, region, expires_at, .. }) = entry else {
+    let Some(PendingHarkLogin {
+      uuid,
+      verifier,
+      region,
+      expires_at,
+      ..
+    }) = entry
+    else {
       return;
     };
     if expires_at <= std::time::Instant::now() {
-      self.finish_hark_oauth_error(app, &uuid, "等待浏览器授权超过 10 分钟，请重新登录".to_string()).await;
+      self
+        .finish_hark_oauth_error(
+          app,
+          &uuid,
+          "等待浏览器授权超过 10 分钟，请重新登录".to_string(),
+        )
+        .await;
       return;
     }
 
-    if let Some(code) = payload.code.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(code) = payload
+      .code
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
       let proxy_result = {
         let locked = self.inner.lock().await;
         locked
@@ -575,7 +639,12 @@ impl SessionManager {
       return;
     }
 
-    if let Some(raw_cookie) = payload.cookie.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_cookie) = payload
+      .cookie
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
       match self
         .import_account_cookies(app, "hark", &uuid, raw_cookie)
         .await
@@ -663,7 +732,10 @@ impl SessionManager {
 
     let proxy_result = {
       let locked = self.inner.lock().await;
-      let key = AccountKey { provider_id: ProviderId::hark(), uuid: uuid.to_string() };
+      let key = AccountKey {
+        provider_id: ProviderId::hark(),
+        uuid: uuid.to_string(),
+      };
       Self::resolve_account_proxy_for_key(&locked.store, &key)
     };
     let proxy_url = match proxy_result {
@@ -725,7 +797,11 @@ impl SessionManager {
       }
     };
 
-    let (nonce, browser_url) = self.hark_login_state.lock().unwrap().register(uuid, started);
+    let (nonce, browser_url) = self
+      .hark_login_state
+      .lock()
+      .unwrap()
+      .register(uuid, started);
 
     {
       let mut locked = self.inner.lock().await;
@@ -773,12 +849,17 @@ impl SessionManager {
     {
       let proxy = {
         let locked = self.inner.lock().await;
-        let account = locked.store.accounts.iter()
+        let account = locked
+          .store
+          .accounts
+          .iter()
           .find(|account| account.provider_id.is_hark() && account.uuid == uuid)
           .ok_or_else(|| "未找到对应的 Hark 账号".to_string())?;
         Self::resolve_account_effective_proxy(&locked.store, account)?
       };
-      self.authenticate_hark_on_ios(app, &uuid, "google", proxy.as_ref()).await;
+      self
+        .authenticate_hark_on_ios(app, &uuid, "google", proxy.as_ref())
+        .await;
     }
     Ok(self.get_snapshot().await)
   }
@@ -824,7 +905,9 @@ impl SessionManager {
         .trigger_muse_external_google_oauth(app, key, view_instance_id, oauth_url)
         .await;
     } else {
-      self.open_account_login_in_browser(app, &key, view_instance_id).await;
+      self
+        .open_account_login_in_browser(app, &key, view_instance_id)
+        .await;
     }
   }
 
@@ -840,7 +923,9 @@ impl SessionManager {
       .map(|u| u.scheme() == "https")
       .unwrap_or(false);
     if !valid_https {
-      self.open_account_login_in_browser(app, &key, view_instance_id).await;
+      self
+        .open_account_login_in_browser(app, &key, view_instance_id)
+        .await;
       return;
     }
 
@@ -910,9 +995,19 @@ impl SessionManager {
 
     let nonce = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 
-    #[cfg(any(target_os = "macos", windows, target_os = "linux", target_os = "ios", target_os = "android"))]
+    #[cfg(any(
+      target_os = "macos",
+      windows,
+      target_os = "linux",
+      target_os = "ios",
+      target_os = "android"
+    ))]
     let auth_url = {
-      let scheme = if cfg!(desktop) { "maam-taiwan-cue" } else { "cue" };
+      let scheme = if cfg!(desktop) {
+        "maam-taiwan-cue"
+      } else {
+        "cue"
+      };
       format!(
         "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&nonce={nonce}&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3D{scheme}%26nonce%3D{nonce}"
       )
@@ -920,14 +1015,20 @@ impl SessionManager {
 
     #[cfg(target_os = "ios")]
     {
-      let callback_url = platform::mobile::authenticate_web_session(app, &auth_url, "cue", false).await?;
+      let callback_url =
+        platform::mobile::authenticate_web_session(app, &auth_url, "cue", false).await?;
       let token = self
         .resolve_cue_callback_token(&uuid, &callback_url, Some(&nonce))
         .await?;
       return self.apply_cue_token_and_verify(app, &uuid, &token).await;
     }
 
-    #[cfg(any(target_os = "macos", windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(
+      target_os = "macos",
+      windows,
+      target_os = "linux",
+      target_os = "android"
+    ))]
     {
       #[cfg(desktop)]
       self.ensure_cue_listener(app).await?;
@@ -935,18 +1036,24 @@ impl SessionManager {
       {
         let mut state = self.cue_login_state.lock().unwrap();
         let now = std::time::Instant::now();
-        state.nonces.retain(|_, pending| pending.expires_at > now && pending.uuid != uuid);
-        state.nonces.insert(nonce.clone(), PendingCueLogin {
-          uuid: uuid.clone(),
-          expires_at: now + BROWSER_LOGIN_TIMEOUT,
-          waiter,
-        });
+        state
+          .nonces
+          .retain(|_, pending| pending.expires_at > now && pending.uuid != uuid);
+        state.nonces.insert(
+          nonce.clone(),
+          PendingCueLogin {
+            uuid: uuid.clone(),
+            expires_at: now + BROWSER_LOGIN_TIMEOUT,
+            waiter,
+          },
+        );
       }
       #[cfg(desktop)]
-      let open_res = tokio::task::spawn_blocking(move || platform::open_external_browser(&auth_url))
-        .await
-        .map_err(|err| format!("拉起系统浏览器失败: {err}"))
-        .and_then(|r| r);
+      let open_res =
+        tokio::task::spawn_blocking(move || platform::open_external_browser(&auth_url))
+          .await
+          .map_err(|err| format!("拉起系统浏览器失败: {err}"))
+          .and_then(|r| r);
       #[cfg(target_os = "android")]
       let open_res = platform::mobile::open_auth_tab(app, &auth_url).await;
       if let Err(err) = open_res {
@@ -972,7 +1079,12 @@ impl SessionManager {
           tokio::time::timeout(BROWSER_LOGIN_TIMEOUT, receiver).await,
           Err(_)
         );
-        mgr_bg.cue_login_state.lock().unwrap().nonces.remove(&nonce_bg);
+        mgr_bg
+          .cue_login_state
+          .lock()
+          .unwrap()
+          .nonces
+          .remove(&nonce_bg);
         if timed_out {
           let snap = {
             let mut locked = mgr_bg.inner.lock().await;
@@ -994,7 +1106,13 @@ impl SessionManager {
       return Ok(snap);
     }
 
-    #[cfg(not(any(target_os = "macos", windows, target_os = "linux", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(
+      target_os = "macos",
+      windows,
+      target_os = "linux",
+      target_os = "ios",
+      target_os = "android"
+    )))]
     {
       let _ = (app, nonce);
       Err("当前平台请点击「打开系统浏览器登录」，登录后粘贴 Token 或 Cookie".to_string())
@@ -1009,8 +1127,13 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let trimmed = raw_input.trim();
-    if trimmed.starts_with("cue://") || trimmed.starts_with("cuedev://") || trimmed.starts_with("maam-taiwan-cue://") {
-      let tok = self.resolve_cue_callback_token(&uuid, trimmed, None).await?;
+    if trimmed.starts_with("cue://")
+      || trimmed.starts_with("cuedev://")
+      || trimmed.starts_with("maam-taiwan-cue://")
+    {
+      let tok = self
+        .resolve_cue_callback_token(&uuid, trimmed, None)
+        .await?;
       return self.apply_cue_token_and_verify(app, &uuid, &tok).await;
     }
     if let Some(cred) = crate::protocol_cue::extract_cue_credential_from_input(raw_input) {
@@ -1033,7 +1156,11 @@ impl SessionManager {
       };
       return self.apply_cue_token_and_verify(app, &uuid, &tok).await;
     }
-    if raw_input.trim().to_ascii_lowercase().contains("cue.im/login-success") {
+    if raw_input
+      .trim()
+      .to_ascii_lowercase()
+      .contains("cue.im/login-success")
+    {
       return Err("该 login-success 链接本身不包含授权 token 或 login_code，请在页面点「打开 Cue」回传，或粘贴包含 token=/login_code= 的回调地址 / Cookie 中的 cue_session_id".to_string());
     }
 
@@ -1051,15 +1178,16 @@ impl SessionManager {
     let token = specs
       .iter()
       .find(|c| {
-        c.name.eq_ignore_ascii_case("cue_session_id")
-          || c.name.eq_ignore_ascii_case("session_id")
+        c.name.eq_ignore_ascii_case("cue_session_id") || c.name.eq_ignore_ascii_case("session_id")
       })
       .map(|c| c.value.clone())
       .filter(|s| !s.trim().is_empty())
       .ok_or_else(|| "未在导入内容中找到 Cue 的 cue_session_id / session_id".to_string())?;
 
     let _ = key;
-    self.import_account_cookies(app, "cue", &uuid, raw_input).await?;
+    self
+      .import_account_cookies(app, "cue", &uuid, raw_input)
+      .await?;
     self.apply_cue_token_and_verify(app, &uuid, &token).await
   }
 
@@ -1073,7 +1201,10 @@ impl SessionManager {
     false
   }
 
-  pub(crate) async fn acquire_cue_ws_turn(&self, raw_uuid: &str) -> tokio::sync::OwnedMutexGuard<()> {
+  pub(crate) async fn acquire_cue_ws_turn(
+    &self,
+    raw_uuid: &str,
+  ) -> tokio::sync::OwnedMutexGuard<()> {
     let base_uuid = base_account_key(&AccountKey {
       provider_id: ProviderId::cue(),
       uuid: raw_uuid.to_string(),
@@ -1211,7 +1342,11 @@ impl SessionManager {
           .filter_map(|lm| lm.remote_id.clone())
           .collect();
         let total = prepared.len();
-        let start_idx = if local_empty && total > 30 { total - 30 } else { 0 };
+        let start_idx = if local_empty && total > 30 {
+          total - 30
+        } else {
+          0
+        };
         let mut skip_custom_role_reply = false;
 
         for (m, media) in prepared.into_iter().skip(start_idx) {
@@ -1331,7 +1466,11 @@ impl SessionManager {
             notify_msg = Some((format!("Cue · {alias}"), preview));
           }
 
-          let created_at_ms = if m.created_at_ms > 0 { m.created_at_ms } else { now_ms() };
+          let created_at_ms = if m.created_at_ms > 0 {
+            m.created_at_ms
+          } else {
+            now_ms()
+          };
           let local_msg_id = format!("cue-{}", m.id);
           if only_assistant_push
             && m.role == "assistant"
@@ -1386,7 +1525,12 @@ impl SessionManager {
         return;
       }
       self.mark_store_dirty();
-      (Some(Self::snapshot_from_locked(&locked)), notify_msg, desktop_action_target, acc_tz)
+      (
+        Some(Self::snapshot_from_locked(&locked)),
+        notify_msg,
+        desktop_action_target,
+        acc_tz,
+      )
     };
 
     if let Some(snap) = snap_opt {
@@ -1412,13 +1556,7 @@ impl SessionManager {
         tauri::async_runtime::spawn(async move {
           mgr_act
             .handle_direct_reply_desktop_actions(
-              &app_act,
-              &key_act,
-              &proxy_act,
-              &acc_tz,
-              "",
-              &mid,
-              &raw_reply,
+              &app_act, &key_act, &proxy_act, &acc_tz, "", &mid, &raw_reply,
             )
             .await;
         });
@@ -1457,11 +1595,17 @@ impl SessionManager {
         .store
         .cue_direct_chats
         .iter()
-        .find(|c| c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id && c.account_uuid == uuid)
+        .find(|c| {
+          c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
+            && c.account_uuid == uuid
+        })
         .and_then(|c| c.thread_url.clone());
       (proxy, thread)
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    let cookie_header = self
+      .read_cue_cookie_header_for_key(app, &key)
+      .await
+      .unwrap_or_default();
     if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
       return;
     }
@@ -1581,7 +1725,10 @@ impl SessionManager {
           )
         };
 
-        let cookie_header = mgr.read_cue_cookie_header_for_key(&app_h, &key).await.unwrap_or_default();
+        let cookie_header = mgr
+          .read_cue_cookie_header_for_key(&app_h, &key)
+          .await
+          .unwrap_or_default();
         if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
           break;
         }
@@ -1596,7 +1743,9 @@ impl SessionManager {
           });
           (
             chat.and_then(|c| c.thread_url.clone()).or(bound_thread_url),
-            chat.and_then(|c| c.last_remote_event_id.clone()).or(last_remote_event_id),
+            chat
+              .and_then(|c| c.last_remote_event_id.clone())
+              .or(last_remote_event_id),
           )
         };
 
@@ -1726,7 +1875,11 @@ impl SessionManager {
             resolved_id,
             None,
             identity.avatar,
-            Some(identity.quota_text.unwrap_or_else(|| "协议已连接".to_string())),
+            Some(
+              identity
+                .quota_text
+                .unwrap_or_else(|| "协议已连接".to_string()),
+            ),
             identity.quota_percent,
             identity.quota_detail,
           )
@@ -1738,14 +1891,18 @@ impl SessionManager {
         if let crate::protocol_client::ProtocolOutcome::Ok(remote_agents) =
           crate::protocol_cue::list_cue_agents(proxy_url.as_ref(), &cookie_header).await
         {
-          self.apply_remote_cue_agents(app, &uuid, remote_agents).await;
+          self
+            .apply_remote_cue_agents(app, &uuid, remote_agents)
+            .await;
         }
         self.ensure_cue_realtime_listener(app, uuid.clone());
         let mgr_sync = Arc::clone(self);
         let app_sync = app.clone();
         let uuid_sync = uuid.clone();
         tauri::async_runtime::spawn(async move {
-          mgr_sync.sync_cue_direct_messages(&app_sync, &uuid_sync).await;
+          mgr_sync
+            .sync_cue_direct_messages(&app_sync, &uuid_sync)
+            .await;
         });
       }
       crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
@@ -1763,7 +1920,9 @@ impl SessionManager {
           &err,
         );
         let mut locked = self.inner.lock().await;
-        locked.account_page_errors.insert(key, format!("proxy:{err}"));
+        locked
+          .account_page_errors
+          .insert(key, format!("proxy:{err}"));
         locked.notice = Some(err);
         let snap = Self::snapshot_from_locked(&locked);
         drop(locked);
@@ -1824,7 +1983,10 @@ impl SessionManager {
           prof.name, prof.name
         ))
       } else {
-        Some(format!("[角色设定：{}]\n{rp}\n\n[用户消息]\n{content}", prof.name))
+        Some(format!(
+          "[角色设定：{}]\n{rp}\n\n[用户消息]\n{content}",
+          prof.name
+        ))
       }
     } else if !rp.is_empty() {
       Some(format!("[角色设定]\n{rp}\n\n[用户消息]\n{content}"))
@@ -2054,10 +2216,13 @@ impl SessionManager {
       let session_uid = raw_session_uid
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .and_then(|s| crate::protocol_cue::extract_session_uid_from_url(s).or_else(|| Some(s.to_string())))
+        .and_then(|s| {
+          crate::protocol_cue::extract_session_uid_from_url(s).or_else(|| Some(s.to_string()))
+        })
         .or_else(|| {
           acc.active_cue_agent_uid.as_deref().and_then(|aid| {
-            acc.cue_agents
+            acc
+              .cue_agents
               .iter()
               .find(|p| p.agent_uid == aid)
               .map(|p| p.session_uid.clone())
@@ -2071,7 +2236,11 @@ impl SessionManager {
         return Err("请先同步 Cue Agent 或发送一条消息以绑定基础会话 ID".to_string());
       }
 
-      if let Some(existing) = acc.cue_agents.iter_mut().find(|p| p.agent_uid == target_uid) {
+      if let Some(existing) = acc
+        .cue_agents
+        .iter_mut()
+        .find(|p| p.agent_uid == target_uid)
+      {
         existing.name = name;
         existing.session_uid = session_uid;
         existing.role_prompt = role_prompt;
@@ -2113,7 +2282,9 @@ impl SessionManager {
         .find(|a| a.provider_id.is_cue() && a.uuid == uuid)
         .ok_or_else(|| "未找到对应的 Cue 账号".to_string())?;
       let was_active = acc.active_cue_agent_uid.as_deref() == Some(role_id);
-      acc.cue_agents.retain(|p| !(p.is_custom && p.agent_uid == role_id));
+      acc
+        .cue_agents
+        .retain(|p| !(p.is_custom && p.agent_uid == role_id));
       let next_active = if was_active {
         acc.active_cue_agent_uid = acc.cue_agents.first().map(|p| p.agent_uid.clone());
         acc.active_cue_agent_uid.clone()
@@ -2138,8 +2309,12 @@ impl SessionManager {
       };
       for group in &mut locked.store.group_chats {
         group.members.retain(|m| m != &removed_role_key);
-        group.member_roles.retain(|mr| mr.member != removed_role_key);
-        group.thread_bindings.retain(|tb| tb.member != removed_role_key);
+        group
+          .member_roles
+          .retain(|mr| mr.member != removed_role_key);
+        group
+          .thread_bindings
+          .retain(|tb| tb.member != removed_role_key);
         if group.commander.as_ref() == Some(&removed_role_key) {
           group.commander = group.members.first().cloned();
         }
@@ -2239,7 +2414,9 @@ impl SessionManager {
         if crate::protocol_xiaodou::extract_xiaodou_session(&cookie_hdr).is_none() {
           return Ok(XiaodouQrPollResult {
             status: "error".to_string(),
-            message: Some("扫码已确认，但未获取到有效小豆会话 Cookie，请重试或粘贴 Cookie".to_string()),
+            message: Some(
+              "扫码已确认，但未获取到有效小豆会话 Cookie，请重试或粘贴 Cookie".to_string(),
+            ),
             snapshot: None,
           });
         }
@@ -2249,7 +2426,15 @@ impl SessionManager {
           .map(|s| s.cookie_hosts())
           .unwrap_or_default();
         let win_cold_summary = self
-          .write_imported_cookies_to_store(app, &key, &entry_url, &proxy_raw, &profile_dir, &cookies, &clear_hosts)
+          .write_imported_cookies_to_store(
+            app,
+            &key,
+            &entry_url,
+            &proxy_raw,
+            &profile_dir,
+            &cookies,
+            &clear_hosts,
+          )
           .await?;
         #[cfg(desktop)]
         if let Some(summary) = win_cold_summary {
@@ -2257,7 +2442,9 @@ impl SessionManager {
         }
         #[cfg(not(desktop))]
         let _ = win_cold_summary;
-        let snap = self.refresh_lightweight_account_status(app, key, true).await?;
+        let snap = self
+          .refresh_lightweight_account_status(app, key, true)
+          .await?;
         Ok(XiaodouQrPollResult {
           status: "confirmed".to_string(),
           message: None,
@@ -2345,13 +2532,9 @@ impl SessionManager {
         pre,
       )
     };
-    let res = crate::protocol_xiaodou::verify_sms_login(
-      proxy_url.as_ref(),
-      mobile,
-      code,
-      &pre_cookies,
-    )
-    .await?;
+    let res =
+      crate::protocol_xiaodou::verify_sms_login(proxy_url.as_ref(), mobile, code, &pre_cookies)
+        .await?;
     {
       let mut locked = self.inner.lock().await;
       locked.xiaodou_sms_pre_cookies.remove(&uuid);
@@ -2378,7 +2561,9 @@ impl SessionManager {
     }
     #[cfg(not(desktop))]
     let _ = win_cold_summary;
-    self.refresh_lightweight_account_status(app, key, true).await
+    self
+      .refresh_lightweight_account_status(app, key, true)
+      .await
   }
 
   pub async fn open_xiaodou_sso_login(
@@ -2394,8 +2579,8 @@ impl SessionManager {
     };
     let sso_url =
       Url::parse("https://accounts.doubao.com/").map_err(|_| "小豆认证地址无效".to_string())?;
-    let spec = resolve_provider(&key.provider_id)
-      .ok_or_else(|| "未找到对应的服务配置".to_string())?;
+    let spec =
+      resolve_provider(&key.provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
 
     let (proxy_url, timezone, profile_dir, account) = {
       let locked = self.inner.lock().await;
@@ -2424,22 +2609,19 @@ impl SessionManager {
       let _ = std::fs::create_dir_all(&profile_dir);
 
       let spec_nav = spec.clone();
-      let mut builder = tauri::WebviewWindowBuilder::new(
-        app,
-        &label,
-        tauri::WebviewUrl::External(sso_url),
-      )
-      .title("小豆 · 手机号验证码登录")
-      .inner_size(460.0, 660.0)
-      .resizable(true)
-      .center()
-      .disable_drag_drop_handler()
-      .on_navigation(move |nav_url| {
-        matches!(
-          classify_top_level_url(&spec_nav, nav_url, true),
-          NavigationDecision::AllowBlank | NavigationDecision::AllowHttps
-        )
-      });
+      let mut builder =
+        tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(sso_url))
+          .title("小豆 · 手机号验证码登录")
+          .inner_size(460.0, 660.0)
+          .resizable(true)
+          .center()
+          .disable_drag_drop_handler()
+          .on_navigation(move |nav_url| {
+            matches!(
+              classify_top_level_url(&spec_nav, nav_url, true),
+              NavigationDecision::AllowBlank | NavigationDecision::AllowHttps
+            )
+          });
 
       if let Some(ref tz) = timezone {
         builder = builder.initialization_script(platform::build_timezone_override_init_js(tz));
@@ -2471,7 +2653,8 @@ impl SessionManager {
       {
         if let Some(ref upstream) = proxy_url {
           let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-          builder = builder.additional_browser_args(&platform::windows_proxy_browser_args(&effective));
+          builder =
+            builder.additional_browser_args(&platform::windows_proxy_browser_args(&effective));
         } else {
           builder = builder.additional_browser_args(platform::WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS);
         }
@@ -2513,10 +2696,16 @@ impl SessionManager {
               None
             }
           } else {
-            mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok()
+            mgr
+              .read_xiaodou_cookie_header_for_key(&app_bg, &key_bg)
+              .await
+              .ok()
           };
           #[cfg(not(any(windows, target_os = "linux")))]
-          let cookie_hdr_opt = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok();
+          let cookie_hdr_opt = mgr
+            .read_xiaodou_cookie_header_for_key(&app_bg, &key_bg)
+            .await
+            .ok();
 
           if let Some(hdr) = cookie_hdr_opt {
             if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
@@ -2524,7 +2713,9 @@ impl SessionManager {
                 let _ = w.close();
               }
               tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-              let _ = mgr.refresh_lightweight_account_status(&app_bg, key_bg.clone(), true).await;
+              let _ = mgr
+                .refresh_lightweight_account_status(&app_bg, key_bg.clone(), true)
+                .await;
               break;
             }
           }
@@ -2610,11 +2801,16 @@ impl SessionManager {
           if !still_active {
             break;
           }
-          if let Ok(hdr) = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await {
+          if let Ok(hdr) = mgr
+            .read_xiaodou_cookie_header_for_key(&app_bg, &key_bg)
+            .await
+          {
             if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
               let _ = crate::platform::mobile::close_active_session(&app_bg, expected_seq).await;
               tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-              let _ = mgr.refresh_lightweight_account_status(&app_bg, key_bg.clone(), true).await;
+              let _ = mgr
+                .refresh_lightweight_account_status(&app_bg, key_bg.clone(), true)
+                .await;
               break;
             }
           }
@@ -2626,7 +2822,16 @@ impl SessionManager {
 
     #[cfg(not(any(desktop, mobile)))]
     {
-      let _ = (app, parsed_uuid, sso_url, spec, proxy_url, timezone, profile_dir, account);
+      let _ = (
+        app,
+        parsed_uuid,
+        sso_url,
+        spec,
+        proxy_url,
+        timezone,
+        profile_dir,
+        account,
+      );
       Err("当前平台不支持打开小豆认证窗口".to_string())
     }
   }
@@ -2641,7 +2846,9 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid,
     };
-    self.refresh_lightweight_account_status(app, key, true).await
+    self
+      .refresh_lightweight_account_status(app, key, true)
+      .await
   }
 
   pub(super) fn cancel_pending_dot_oauth_for_uuid(&self, uuid: &str) {
@@ -2911,11 +3118,7 @@ impl SessionManager {
         }
 
         if let Some(err_msg) = err_opt {
-          let html = Self::format_dot_oauth_callback_html(
-            false,
-            "OpenAI 授权未完成",
-            &err_msg,
-          );
+          let html = Self::format_dot_oauth_callback_html(false, "OpenAI 授权未完成", &err_msg);
           let resp = format!(
             "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             html.len(),
@@ -2975,26 +3178,20 @@ impl SessionManager {
             let _ = stream.shutdown().await;
             {
               let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
-              if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
+              if guard
+                .as_ref()
+                .is_some_and(|p| p.uuid == uuid_task && p.state == expected_state)
+              {
                 *guard = None;
               }
             }
             let _ = mgr_task
-              .apply_dot_oauth_credentials(
-                &app_task,
-                &uuid_task,
-                creds,
-                "ChatGPT Dot 授权登录成功",
-              )
+              .apply_dot_oauth_credentials(&app_task, &uuid_task, creds, "ChatGPT Dot 授权登录成功")
               .await;
             break;
           }
           Err(err) => {
-            let html = Self::format_dot_oauth_callback_html(
-              false,
-              "换取登录凭据失败",
-              &err,
-            );
+            let html = Self::format_dot_oauth_callback_html(false, "换取登录凭据失败", &err);
             let resp = format!(
               "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
               html.len(),
@@ -3078,24 +3275,26 @@ impl SessionManager {
       crate::protocol_dot::DotManualCallbackInput::AuthCode { code, state } => {
         let pending = {
           let guard = self.dot_oauth_pending.lock().unwrap();
-          guard
-            .as_ref()
-            .filter(|p| p.uuid == uuid)
-            .map(|p| (p.state.clone(), p.code_verifier.clone(), p.redirect_uri.clone()))
+          guard.as_ref().filter(|p| p.uuid == uuid).map(|p| {
+            (
+              p.state.clone(),
+              p.code_verifier.clone(),
+              p.redirect_uri.clone(),
+            )
+          })
         }
-        .ok_or_else(|| "当前没有进行中的 OAuth 授权会话，请先点击「打开系统浏览器登录」".to_string())?;
+        .ok_or_else(|| {
+          "当前没有进行中的 OAuth 授权会话，请先点击「打开系统浏览器登录」".to_string()
+        })?;
         if let Some(ref st) = state {
           if st != &pending.0 {
-            return Err("回调链接中的 state 与当前授权会话不匹配，请使用本次打开的链接".to_string());
+            return Err(
+              "回调链接中的 state 与当前授权会话不匹配，请使用本次打开的链接".to_string(),
+            );
           }
         }
-        crate::protocol_dot::exchange_oauth_code(
-          proxy_url.as_ref(),
-          &code,
-          &pending.1,
-          &pending.2,
-        )
-        .await?
+        crate::protocol_dot::exchange_oauth_code(proxy_url.as_ref(), &code, &pending.1, &pending.2)
+          .await?
       }
     };
     self.cancel_pending_dot_oauth_for_uuid(&uuid);
@@ -3168,8 +3367,9 @@ impl SessionManager {
       self.cancel_pending_gemini_browser_login();
 
       let mut monitor =
-        crate::protocol_gemini::desktop_browser_login::SystemBrowserLoginMonitor::capture_baseline()
-          .await;
+        crate::protocol_gemini::desktop_browser_login::SystemBrowserLoginMonitor::capture_baseline(
+        )
+        .await;
       let login_url =
         crate::protocol_gemini::desktop_browser_login::GEMINI_BROWSER_LOGIN_URL.to_string();
 

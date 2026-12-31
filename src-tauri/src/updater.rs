@@ -12,8 +12,7 @@ const LATEST_COMMUNITY_MANIFEST_URL: &str =
   "https://github.com/alan0830/multi-agent-account-manager/releases/latest/download/latest-community.json";
 const GITHUB_RELEASES_LIST_API_URL: &str =
   "https://api.github.com/repos/alan0830/multi-agent-account-manager/releases?per_page=20";
-const RELEASES_PAGE_URL: &str =
-  "https://github.com/alan0830/multi-agent-account-manager/releases";
+const RELEASES_PAGE_URL: &str = "https://github.com/alan0830/multi-agent-account-manager/releases";
 const WINDOWS_ASSET: &str = "maam-taiwan-community-windows-x64-setup.exe";
 const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
   Some(v) => v,
@@ -172,7 +171,8 @@ fn version_numbers(version: &str) -> Option<[u64; 3]> {
   }
   let mut numbers = [0; 3];
   for (index, part) in parts.into_iter().enumerate() {
-    if part.is_empty() || (part.len() > 1 && part.starts_with('0'))
+    if part.is_empty()
+      || (part.len() > 1 && part.starts_with('0'))
       || !part.bytes().all(|byte| byte.is_ascii_digit())
     {
       return None;
@@ -221,8 +221,12 @@ fn current_update_platform() -> &'static str {
 
 fn validate_download_url(raw: &str, version: &str, platform: &str) -> Result<Url, String> {
   version_numbers(version).ok_or_else(|| "更新版本格式無效".to_string())?;
-  let filename = asset_filename(platform).ok_or_else(|| "目前沒有此平台的獨立社群版更新".to_string())?;
-  let expected = format!("https://github.com/{RELEASE_REPOSITORY}/releases/download/{}/{filename}", release_tag(version));
+  let filename =
+    asset_filename(platform).ok_or_else(|| "目前沒有此平台的獨立社群版更新".to_string())?;
+  let expected = format!(
+    "https://github.com/{RELEASE_REPOSITORY}/releases/download/{}/{filename}",
+    release_tag(version)
+  );
   let parsed = Url::parse(raw.trim()).map_err(|_| "更新套件下載網址無效".to_string())?;
   if parsed.as_str() != expected || raw.trim() != expected {
     return Err("已拒絕非本專案、版本或社群版檔名的更新網址".to_string());
@@ -231,22 +235,32 @@ fn validate_download_url(raw: &str, version: &str, platform: &str) -> Result<Url
 }
 
 fn is_github_update_response_url(url: &Url) -> bool {
-  if url.scheme() != "https" || !url.username().is_empty()
-    || url.password().is_some() || url.port_or_known_default() != Some(443)
+  if url.scheme() != "https"
+    || !url.username().is_empty()
+    || url.password().is_some()
+    || url.port_or_known_default() != Some(443)
   {
     return false;
   }
   match url.host_str() {
-    Some("github.com") => url.path().starts_with("/alan0830/multi-agent-account-manager/releases/"),
+    Some("github.com") => url
+      .path()
+      .starts_with("/alan0830/multi-agent-account-manager/releases/"),
     Some("api.github.com") => url.path() == "/repos/alan0830/multi-agent-account-manager/releases",
     // GitHub redirects release downloads to signed, opaque CDN object URLs.
-    Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com" | "github-releases.githubusercontent.com") => true,
+    Some(
+      "release-assets.githubusercontent.com"
+      | "objects.githubusercontent.com"
+      | "github-releases.githubusercontent.com",
+    ) => true,
     _ => false,
   }
 }
 
 fn select_github_asset<'a>(
-  assets: &'a [GithubAsset], platform: &str, version: &str,
+  assets: &'a [GithubAsset],
+  platform: &str,
+  version: &str,
 ) -> Option<&'a GithubAsset> {
   let expected = asset_filename(platform)?;
   assets.iter().find(|asset| {
@@ -283,7 +297,10 @@ fn build_http_client(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Cli
     .map_err(|e| format!("创建网络客户端失败: {e}"))
 }
 
-fn build_update_http_client(user_agent: &str, timeout_secs: u64) -> Result<reqwest::Client, String> {
+fn build_update_http_client(
+  user_agent: &str,
+  timeout_secs: u64,
+) -> Result<reqwest::Client, String> {
   crate::platform::new_reqwest_client_builder()
     .user_agent(user_agent)
     .connect_timeout(std::time::Duration::from_secs(15))
@@ -407,9 +424,12 @@ fn parse_manifest_update(
 }
 
 fn releases_to_update_result(
-  current_version: &str, platform: &str, releases: Vec<GithubRelease>,
+  current_version: &str,
+  platform: &str,
+  releases: Vec<GithubRelease>,
 ) -> Option<UpdateCheckResult> {
-  let release = releases.iter()
+  let release = releases
+    .iter()
     .filter(|release| !release.draft && !release.prerelease)
     .filter_map(|release| {
       let version = release_tag_version(&release.tag_name)?;
@@ -437,12 +457,20 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
   let current_version = app.package_info().version.to_string();
   let platform = current_update_platform();
   if asset_filename(platform).is_none() {
-    return Ok(no_update(&current_version, "此獨立社群版目前只發行 Windows x64 安裝程式。"));
+    return Ok(no_update(
+      &current_version,
+      "此獨立社群版目前只發行 Windows x64 安裝程式。",
+    ));
   }
   let user_agent = format!("maam-taiwan/{current_version}");
 
-  if let Ok((200..=299, body)) =
-    fetch_text_with_status(app, LATEST_COMMUNITY_MANIFEST_URL, &user_agent, Some("application/json")).await
+  if let Ok((200..=299, body)) = fetch_text_with_status(
+    app,
+    LATEST_COMMUNITY_MANIFEST_URL,
+    &user_agent,
+    Some("application/json"),
+  )
+  .await
   {
     // A reachable, malformed or untrusted manifest is different from a
     // missing manifest. Reject it visibly instead of silently falling back.
@@ -456,17 +484,27 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
     GITHUB_RELEASES_LIST_API_URL,
     &user_agent,
     Some("application/vnd.github+json"),
-  ).await?;
+  )
+  .await?;
   if status == 404 {
-    return Ok(no_update(&current_version, "此儲存庫尚未發行獨立社群版 GitHub Release。"));
+    return Ok(no_update(
+      &current_version,
+      "此儲存庫尚未發行獨立社群版 GitHub Release。",
+    ));
   }
   if !(200..=299).contains(&status) {
     return Err(format!("檢查更新失敗（GitHub API HTTP {status}）"));
   }
   let releases = serde_json::from_str::<Vec<GithubRelease>>(&body)
     .map_err(|err| format!("解析更新資訊失敗：{err}"))?;
-  Ok(releases_to_update_result(&current_version, platform, releases)
-    .unwrap_or_else(|| no_update(&current_version, "尚未發行符合版本、檔名及 SHA-256 校驗要求的 Windows 社群版。")))
+  Ok(
+    releases_to_update_result(&current_version, platform, releases).unwrap_or_else(|| {
+      no_update(
+        &current_version,
+        "尚未發行符合版本、檔名及 SHA-256 校驗要求的 Windows 社群版。",
+      )
+    }),
+  )
 }
 
 #[cfg(desktop)]
@@ -504,7 +542,11 @@ impl PendingUpdateFile {
     match std::fs::remove_file(&path) {
       Ok(()) => {}
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-      Err(error) => return Err(format!("清理暫存更新檔失敗，請關閉占用檔案的程式後重試：{error}")),
+      Err(error) => {
+        return Err(format!(
+          "清理暫存更新檔失敗，請關閉占用檔案的程式後重試：{error}"
+        ))
+      }
     }
     Ok(Self { path })
   }
@@ -564,7 +606,14 @@ async fn download_to_updates_cache(
     }
   }
 
-  emit_progress(app, "downloading", 0, None, Some(0), "正在连接下载服务器...");
+  emit_progress(
+    app,
+    "downloading",
+    0,
+    None,
+    Some(0),
+    "正在连接下载服务器...",
+  );
 
   let client = build_update_http_client(user_agent, 600)?;
   let mut resp = client
@@ -595,14 +644,25 @@ async fn download_to_updates_cache(
     .await
     .map_err(|e| format!("读取下载数据失败: {e}"))?
   {
-    file.write_all(&chunk).map_err(|e| format!("写入临时更新文件失败: {e}"))?;
+    file
+      .write_all(&chunk)
+      .map_err(|e| format!("写入临时更新文件失败: {e}"))?;
     downloaded = downloaded.saturating_add(chunk.len() as u64);
 
     let pct = total.map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
-    if last_emit.elapsed() >= std::time::Duration::from_millis(150) || (pct.is_some() && pct != last_percent) {
+    if last_emit.elapsed() >= std::time::Duration::from_millis(150)
+      || (pct.is_some() && pct != last_percent)
+    {
       last_emit = std::time::Instant::now();
       last_percent = pct;
-      emit_progress(app, "downloading", downloaded, total, pct, "正在下载更新包...");
+      emit_progress(
+        app,
+        "downloading",
+        downloaded,
+        total,
+        pct,
+        "正在下载更新包...",
+      );
     }
   }
 
@@ -737,8 +797,7 @@ async fn install_macos_update(
     if extract_dir_for_task.exists() {
       let _ = std::fs::remove_dir_all(&extract_dir_for_task);
     }
-    std::fs::create_dir_all(&extract_dir_for_task)
-      .map_err(|e| format!("创建解压目录失败: {e}"))?;
+    std::fs::create_dir_all(&extract_dir_for_task).map_err(|e| format!("创建解压目录失败: {e}"))?;
 
     let status = std::process::Command::new("/usr/bin/tar")
       .arg("-xzf")
@@ -916,8 +975,8 @@ async fn install_linux_update(
     .to_ascii_lowercase();
 
   if lower_name.ends_with(".appimage") {
-    let meta = std::fs::metadata(dest_path)
-      .map_err(|e| format!("读取 AppImage 元数据失败: {e}"))?;
+    let meta =
+      std::fs::metadata(dest_path).map_err(|e| format!("读取 AppImage 元数据失败: {e}"))?;
     let mut perms = meta.permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(dest_path, perms)
@@ -1019,8 +1078,14 @@ pub async fn download_and_install_update(
   }
   let expected_sha = extract_sha256_digest(req.sha256.as_deref())
     .ok_or_else(|| "缺少有效的 SHA-256，已拒絕安裝更新".to_string())?;
-  let filename = asset_filename(platform).ok_or_else(|| "沒有此平台的獨立社群版更新".to_string())?.to_string();
-  if req.filename.as_ref().is_some_and(|value| *value != filename) {
+  let filename = asset_filename(platform)
+    .ok_or_else(|| "沒有此平台的獨立社群版更新".to_string())?
+    .to_string();
+  if req
+    .filename
+    .as_ref()
+    .is_some_and(|value| *value != filename)
+  {
     return Err("更新套件檔名不符".to_string());
   }
   let _guard = UpdateLockGuard::try_acquire()?;
@@ -1191,7 +1256,9 @@ fn fallback_community_qr() -> CommunityQrInfo {
     wechat_id: "550964438".to_string(),
     qq_group2: "1138663613".to_string(),
     telegram_url: COMMUNITY_TELEGRAM_URL.to_string(),
-    group_tip: "1/2群已满：QQ 可加 3群 1138663613，微信可扫码加入 4群 / 添加作者 QQ 550964438 或个人微信。".to_string(),
+    group_tip:
+      "1/2群已满：QQ 可加 3群 1138663613，微信可扫码加入 4群 / 添加作者 QQ 550964438 或个人微信。"
+        .to_string(),
     github_url: COMMUNITY_DISCUSSIONS_URL.to_string(),
     updated_at: None,
     source: "fallback".to_string(),
@@ -1230,7 +1297,9 @@ async fn fetch_qr_image_data_url(
   client: &reqwest::Client,
   raw_url: Option<String>,
 ) -> Option<String> {
-  let qr_url_raw = raw_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+  let qr_url_raw = raw_url
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())?;
   let qr_url = Url::parse(&qr_url_raw).ok()?;
   if qr_url.scheme() != "https" {
     return None;
@@ -1265,7 +1334,10 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
     return Err("仅支持 HTTPS 远程配置".to_string());
   }
 
-  let client = build_http_client(&format!("multi-agent-account-manager/{}", env!("CARGO_PKG_VERSION")), 5)?;
+  let client = build_http_client(
+    &format!("multi-agent-account-manager/{}", env!("CARGO_PKG_VERSION")),
+    5,
+  )?;
   let resp = client
     .get(parsed)
     .send()
@@ -1280,16 +1352,32 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
     .map_err(|e| format!("解析交流群配置失败: {e}"))?;
 
   let mut info = fallback_community_qr();
-  if let Some(v) = cfg.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+  if let Some(v) = cfg
+    .title
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
     info.title = v;
   }
-  if let Some(v) = cfg.subtitle.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+  if let Some(v) = cfg
+    .subtitle
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
     info.subtitle = v;
   }
-  if let Some(v) = cfg.wechat_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+  if let Some(v) = cfg
+    .wechat_id
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
     info.wechat_id = v;
   }
-  if let Some(v) = cfg.qq_group2.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+  if let Some(v) = cfg
+    .qq_group2
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
     info.qq_group2 = v;
   }
   if let Some(v) = cfg
@@ -1299,7 +1387,11 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
   {
     info.telegram_url = v;
   }
-  if let Some(v) = cfg.group_tip.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+  if let Some(v) = cfg
+    .group_tip
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
     info.group_tip = v;
   }
   if let Some(v) = cfg
@@ -1309,7 +1401,10 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
   {
     info.github_url = v;
   }
-  info.updated_at = cfg.updated_at.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+  info.updated_at = cfg
+    .updated_at
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
 
   let (qr_data_url, wechat_qr_data_url, qr2_data_url, wechat_qr2_data_url) = tokio::join!(
     fetch_qr_image_data_url(&client, cfg.qr_url),
@@ -1414,7 +1509,9 @@ async fn fetch_avatar_image_data_url(
   client: &reqwest::Client,
   raw_url: Option<String>,
 ) -> Option<String> {
-  let clean = raw_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+  let clean = raw_url
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())?;
   let lower = clean.to_ascii_lowercase();
   if lower.starts_with("data:image/") {
     if clean.len() <= MAX_THANKS_AVATAR_BYTES * 2
@@ -1751,7 +1848,10 @@ mod tests {
   }
 
   fn valid_url(version: &str) -> String {
-    format!("https://github.com/{RELEASE_REPOSITORY}/releases/download/{}/{WINDOWS_ASSET}", release_tag(version))
+    format!(
+      "https://github.com/{RELEASE_REPOSITORY}/releases/download/{}/{WINDOWS_ASSET}",
+      release_tag(version)
+    )
   }
 
   fn fixture_manifest(version: &str) -> LatestManifest {
@@ -1760,12 +1860,15 @@ mod tests {
       edition: Some("community".to_string()),
       notes: "test".to_string(),
       pub_date: None,
-      platforms: HashMap::from([("windows".to_string(), LatestPlatformAsset {
-        url: valid_url(version),
-        sha256: Some("a".repeat(64)),
-        filename: Some(WINDOWS_ASSET.to_string()),
-        size: Some(123),
-      })]),
+      platforms: HashMap::from([(
+        "windows".to_string(),
+        LatestPlatformAsset {
+          url: valid_url(version),
+          sha256: Some("a".repeat(64)),
+          filename: Some(WINDOWS_ASSET.to_string()),
+          size: Some(123),
+        },
+      )]),
     }
   }
 
@@ -1779,20 +1882,32 @@ mod tests {
       good.replace("github.com/", "github.com.evil.test/"),
       good.replace("github.com/", "other@github.com/"),
       good.replace("-community/", "/"),
-      good.replace(WINDOWS_ASSET, "account-manager-community-windows-x64-setup.exe"),
+      good.replace(
+        WINDOWS_ASSET,
+        "account-manager-community-windows-x64-setup.exe",
+      ),
       format!("{good}?download=1"),
       good.replace("1.0.1", "1.0.2"),
     ] {
-      assert!(validate_download_url(&bad, "1.0.1", "windows").is_err(), "{bad}");
+      assert!(
+        validate_download_url(&bad, "1.0.1", "windows").is_err(),
+        "{bad}"
+      );
     }
     assert!(validate_download_url(&good, "1.0.1", "linux").is_err());
   }
 
   #[test]
   fn fork_update_rejects_redirects_to_other_repositories_or_hosts() {
-    assert!(is_github_update_response_url(&Url::parse(&valid_url("1.0.1")).unwrap()));
-    assert!(is_github_update_response_url(&Url::parse(GITHUB_RELEASES_LIST_API_URL).unwrap()));
-    assert!(is_github_update_response_url(&Url::parse("https://release-assets.githubusercontent.com/opaque?token=test").unwrap()));
+    assert!(is_github_update_response_url(
+      &Url::parse(&valid_url("1.0.1")).unwrap()
+    ));
+    assert!(is_github_update_response_url(
+      &Url::parse(GITHUB_RELEASES_LIST_API_URL).unwrap()
+    ));
+    assert!(is_github_update_response_url(
+      &Url::parse("https://release-assets.githubusercontent.com/opaque?token=test").unwrap()
+    ));
     for bad in [
       "https://github.com/ldjx7/multi-agent-account-manager/releases/download/v1.0.1-community/file.exe",
       "https://api.github.com/repos/ldjx7/multi-agent-account-manager/releases?per_page=20",
@@ -1810,7 +1925,11 @@ mod tests {
     assert!(res.has_update);
     assert_eq!(res.sha256, Some("a".repeat(64)));
     assert_eq!(res.release_page_url, release_page("1.0.1"));
-    assert!(!manifest_to_update_result("1.0.2", "windows", fixture_manifest("1.0.1")).unwrap().has_update);
+    assert!(
+      !manifest_to_update_result("1.0.2", "windows", fixture_manifest("1.0.1"))
+        .unwrap()
+        .has_update
+    );
     assert!(manifest_to_update_result("1.0.0", "android", fixture_manifest("1.0.1")).is_none());
     let mut bad = fixture_manifest("1.0.1");
     bad.edition = Some("official".into());
@@ -1831,14 +1950,27 @@ mod tests {
       prerelease: false,
       body: None,
       published_at: None,
-      assets: vec![GithubAsset { name: WINDOWS_ASSET.to_string(), browser_download_url: url, size: 5, digest }],
+      assets: vec![GithubAsset {
+        name: WINDOWS_ASSET.to_string(),
+        browser_download_url: url,
+        size: 5,
+        digest,
+      }],
     };
     let releases = vec![
       fixture("v9.0.0", valid_url("9.0.0"), Some("a".repeat(64))),
-      fixture("v8.0.0-community", valid_url("8.0.0").replace("alan0830", "ldjx7"), Some("a".repeat(64))),
+      fixture(
+        "v8.0.0-community",
+        valid_url("8.0.0").replace("alan0830", "ldjx7"),
+        Some("a".repeat(64)),
+      ),
       fixture("v7.0.0-community", valid_url("7.0.0"), None),
       fixture("v1.0.1-community", valid_url("1.0.1"), Some("b".repeat(64))),
-      fixture("v1.0.2-community", valid_url("1.0.2"), Some(format!("sha256:{}", "c".repeat(64)))),
+      fixture(
+        "v1.0.2-community",
+        valid_url("1.0.2"),
+        Some(format!("sha256:{}", "c".repeat(64))),
+      ),
     ];
     let res = releases_to_update_result("1.0.0", "windows", releases).unwrap();
     assert_eq!(res.latest_version, "1.0.2");
@@ -1859,9 +1991,8 @@ mod tests {
         }
       }
     });
-    let check = |value: &serde_json::Value| {
-      parse_manifest_update("1.1.0", "windows", &value.to_string())
-    };
+    let check =
+      |value: &serde_json::Value| parse_manifest_update("1.1.0", "windows", &value.to_string());
     assert!(check(&fixture).unwrap().has_update);
     assert!(parse_manifest_update("1.1.0", "windows", "not json").is_err());
     let mut version = fixture.clone();
@@ -1945,7 +2076,12 @@ mod tests {
   #[test]
   fn fork_version_comparison_is_strict() {
     assert_eq!(release_tag_version("v1.0.0-community"), Some("1.0.0"));
-    for invalid in ["v1.0.0", "v1.0.0-beta-community", "v01.0.0-community", "v1.0-community"] {
+    for invalid in [
+      "v1.0.0",
+      "v1.0.0-beta-community",
+      "v01.0.0-community",
+      "v1.0-community",
+    ] {
       assert_eq!(release_tag_version(invalid), None);
     }
     assert!(is_newer_version("1.0.9", "1.0.10"));

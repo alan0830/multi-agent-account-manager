@@ -68,7 +68,10 @@ pub trait AgentBackend: Send + Sync {
     &'a self,
     ctx: BackendAuthContext<'a>,
   ) -> BoxFuture<'a, Option<BackendQuotaStatus>>;
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>>;
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>>;
 }
 
 struct MuseBackend;
@@ -119,7 +122,10 @@ impl AgentBackend for MuseBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       crate::protocol_muse::send_and_stream_reply(
         req.proxy_url,
@@ -167,7 +173,10 @@ impl AgentBackend for HarkBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       crate::protocol_hark::send_and_poll_reply(
         req.proxy_url,
@@ -218,7 +227,10 @@ impl AgentBackend for CueBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       crate::protocol_cue::send_and_stream_reply_with_attachments(
         req.proxy_url,
@@ -268,7 +280,10 @@ impl AgentBackend for XiaodouBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       crate::protocol_xiaodou::send_and_stream_reply_with_attachments_in_channel(
         req.proxy_url,
@@ -320,7 +335,10 @@ impl AgentBackend for DotBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       let Some(profile_dir) = req.dot_profile_dir else {
         return ProtocolOutcome::FallbackWebView("Dot 缺少 profile 目录".to_string());
@@ -389,7 +407,10 @@ impl AgentBackend for GeminiBackend {
     Box::pin(async { None })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       let profile_dir = req.app_data_dir.join("profiles").join(req.account_uuid);
       crate::protocol_gemini::send_and_stream_reply(
@@ -449,7 +470,10 @@ impl AgentBackend for PluginBackend {
     })
   }
 
-  fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
+  fn send<'a>(
+    &'a self,
+    req: BackendSendRequest<'a>,
+  ) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
       crate::extensions::send_plugin_protocol_reply(
         req.app_data_dir,
@@ -543,7 +567,10 @@ pub fn uses_cookie_free_auth(provider_id: &ProviderId) -> bool {
   }
   crate::providers::resolve_provider(provider_id).is_some_and(|spec| {
     spec.info.plugin_mode.as_deref() == Some("local_bridge")
-      || matches!(spec.info.plugin_auth_type.as_deref(), Some("api_key" | "none"))
+      || matches!(
+        spec.info.plugin_auth_type.as_deref(),
+        Some("api_key" | "none")
+      )
   })
 }
 
@@ -558,8 +585,14 @@ mod community_tests {
     assert!(resolve_backend(&plugin).is_none());
     assert!(!is_plugin_protocol_capable(&plugin));
     assert!(!uses_cookie_free_auth(&plugin));
-    for provider in [ProviderId::muse(), ProviderId::hark(), ProviderId::cue(),
-      ProviderId::xiaodou(), ProviderId::dot(), ProviderId::gemini()] {
+    for provider in [
+      ProviderId::muse(),
+      ProviderId::hark(),
+      ProviderId::cue(),
+      ProviderId::xiaodou(),
+      ProviderId::dot(),
+      ProviderId::gemini(),
+    ] {
       assert!(resolve_backend(&provider).is_some(), "{provider:?}");
       assert!(is_protocol_capable(&provider), "{provider:?}");
     }
