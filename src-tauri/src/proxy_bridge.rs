@@ -1084,7 +1084,7 @@ pub fn sync_pool_routes(pool_id: &str, proxies: &[url::Url], dynamic_rotating: b
   let Ok(guard) = map.lock() else {
     return;
   };
-  for (_, (_, state_arc, dyn_flag, _, _)) in guard.iter() {
+  for (_, state_arc, dyn_flag, _, _) in guard.values() {
     let pid = pool_id.to_string();
     let list = proxies.to_vec();
     match state_arc.try_write() {

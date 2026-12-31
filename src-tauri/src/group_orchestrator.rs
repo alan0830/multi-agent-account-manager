@@ -747,7 +747,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
       Some((slot, format!("@{label}")))
     })
     .collect();
-  ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+  ordered.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
   let mut out = String::with_capacity(reply.len() + 32);
   let mut idx = 0;
@@ -755,19 +755,17 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
   while idx < bytes.len() {
     let rest = &reply[idx..];
     let mut matched = false;
-    if rest.starts_with('@') {
+    if let Some(after_at) = rest.strip_prefix('@') {
       let prev_ok = reply[..idx]
         .chars()
         .next_back()
         .map(|c| !is_word_boundary_char(c))
         .unwrap_or(true);
       if prev_ok {
-        let after_at = &rest[1..];
         for prefix in ["协作者", ""] {
           if let Some(after_prefix) = after_at.strip_prefix(prefix) {
             for (slot, rep) in &ordered {
-              if after_prefix.starts_with(slot) {
-                let after_slot = &after_prefix[slot.len()..];
+              if let Some(after_slot) = after_prefix.strip_prefix(slot) {
                 let next_ok = after_slot
                   .chars()
                   .next()
@@ -789,8 +787,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
       }
     } else if let Some(after_prefix) = rest.strip_prefix("协作者") {
       for (slot, rep) in &ordered {
-        if after_prefix.starts_with(slot) {
-          let after_slot = &after_prefix[slot.len()..];
+        if let Some(after_slot) = after_prefix.strip_prefix(slot) {
           let next_ok = after_slot
             .chars()
             .next()

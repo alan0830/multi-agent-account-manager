@@ -4596,7 +4596,7 @@ fn is_valid_identity_email_str(s: &str) -> bool {
     return false;
   }
   let mut parts = domain.split('.');
-  let Some(last) = parts.clone().last() else {
+  let Some(last) = parts.clone().next_back() else {
     return false;
   };
   if last.len() < 2 || !last.bytes().all(|b| b.is_ascii_alphabetic()) {
@@ -7732,10 +7732,7 @@ pub fn assign_child_to_kill_on_close_job(child: &std::process::Child) {
   });
   if job_addr != 0 {
     unsafe {
-      let _ = AssignProcessToJobObject(
-        job_addr as *mut c_void,
-        child.as_raw_handle() as *mut c_void,
-      );
+      let _ = AssignProcessToJobObject(job_addr as *mut c_void, child.as_raw_handle());
     }
   }
 }

@@ -2083,7 +2083,7 @@ fn resolve_external_target_account<'a>(
       || p.eq_ignore_ascii_case("cli")
       || p.eq_ignore_ascii_case("external")
     {
-      return externals.iter().filter(eligible).next();
+      return externals.iter().find(eligible);
     }
   }
   None

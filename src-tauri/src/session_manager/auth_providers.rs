@@ -1075,10 +1075,9 @@ impl SessionManager {
       let uuid_bg = uuid.clone();
       let nonce_bg = nonce.clone();
       tauri::async_runtime::spawn(async move {
-        let timed_out = matches!(
-          tokio::time::timeout(BROWSER_LOGIN_TIMEOUT, receiver).await,
-          Err(_)
-        );
+        let timed_out = tokio::time::timeout(BROWSER_LOGIN_TIMEOUT, receiver)
+          .await
+          .is_err();
         mgr_bg
           .cue_login_state
           .lock()

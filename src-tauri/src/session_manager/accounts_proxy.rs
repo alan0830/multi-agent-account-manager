@@ -4477,7 +4477,7 @@ impl SessionManager {
     }
 
     let previous = locked.store.accounts.clone();
-    for (slot_idx, record) in slot_indices.into_iter().zip(reordered.into_iter()) {
+    for (slot_idx, record) in slot_indices.into_iter().zip(reordered) {
       locked.store.accounts[slot_idx] = record;
     }
     if let Err(err) = locked.persist_metadata() {

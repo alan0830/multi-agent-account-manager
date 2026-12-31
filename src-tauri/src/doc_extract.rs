@@ -566,16 +566,22 @@ fn decode_plain_text(bytes: &[u8]) -> Option<String> {
   }
   if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 4 {
     let units: Vec<u16> = bytes[2..]
-      .chunks_exact(2)
-      .map(|c| u16::from_le_bytes([c[0], c[1]]))
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .copied()
+      .map(u16::from_le_bytes)
       .collect();
     let s = String::from_utf16_lossy(&units).trim().to_string();
     return if s.is_empty() { None } else { Some(s) };
   }
   if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 4 {
     let units: Vec<u16> = bytes[2..]
-      .chunks_exact(2)
-      .map(|c| u16::from_be_bytes([c[0], c[1]]))
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .copied()
+      .map(u16::from_be_bytes)
       .collect();
     let s = String::from_utf16_lossy(&units).trim().to_string();
     return if s.is_empty() { None } else { Some(s) };
@@ -646,8 +652,11 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
       }
       let txt = if raw.starts_with(&[0xFE, 0xFF]) && raw.len() >= 4 {
         let units: Vec<u16> = raw[2..]
-          .chunks_exact(2)
-          .map(|c| u16::from_be_bytes([c[0], c[1]]))
+          .as_chunks::<2>()
+          .0
+          .iter()
+          .copied()
+          .map(u16::from_be_bytes)
           .collect();
         String::from_utf16_lossy(&units)
       } else {
@@ -666,7 +675,7 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
           .collect();
         if hex_bytes.len() >= 4 && hex_bytes.len() % 2 == 0 {
           let mut raw = Vec::with_capacity(hex_bytes.len() / 2);
-          for pair in hex_bytes.chunks_exact(2) {
+          for pair in hex_bytes.as_chunks::<2>().0.iter() {
             if let Ok(s) = std::str::from_utf8(pair) {
               if let Ok(v) = u8::from_str_radix(s, 16) {
                 raw.push(v);
@@ -681,8 +690,11 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
                 &raw[..]
               };
               let units: Vec<u16> = body
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_be_bytes)
                 .collect();
               String::from_utf16_lossy(&units)
             } else {

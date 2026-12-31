@@ -2105,10 +2105,10 @@ impl SessionManager {
           }
         } else if starts_commander {
           Some("指挥拆解".to_string())
-        } else if let Some(ref tpl) = active_template {
-          Some(format!("模板·{} 1/{}", tpl.name, tpl.steps.len()))
         } else {
-          None
+          active_template
+            .as_ref()
+            .map(|tpl| format!("模板·{} 1/{}", tpl.name, tpl.steps.len()))
         };
         let reply_msg_id = Uuid::new_v4().hyphenated().to_string();
         let mut task_obj = GroupReplyTask::new(
@@ -4887,7 +4887,7 @@ impl SessionManager {
         })
         .map(|(mk, alias)| (mk, Self::format_safe_speaker_label(alias, Some(mk))))
         .collect();
-      candidates.sort_by(|a, b| b.1.chars().count().cmp(&a.1.chars().count()));
+      candidates.sort_by_key(|a| std::cmp::Reverse(a.1.chars().count()));
       let mut seen_speakers: HashSet<AccountKey> = HashSet::new();
       for (mk, safe_alias) in candidates {
         if mentioned_blocks.len() >= 2 {
@@ -5776,7 +5776,7 @@ impl SessionManager {
       by_id.insert(m.id.clone(), m);
     }
     let mut merged: Vec<GroupChatMessage> = by_id.into_values().collect();
-    merged.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    merged.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
     merged.truncate(cap);
     Ok(merged)
   }

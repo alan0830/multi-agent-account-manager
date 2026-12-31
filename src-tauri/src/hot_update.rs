@@ -471,9 +471,7 @@ fn has_valid_local_blob(blobs_dir: &Path, sha: &str, expected_size: u64) -> bool
 
 pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpdateCheck> {
   let server_base = server_base_url()?;
-  if parse_verifying_key().is_none() {
-    return None;
-  }
+  parse_verifying_key()?;
   let app_data_dir = app.path().app_data_dir().ok()?;
   let active_ver = active_hot_bundle_version(app);
   let manifest = fetch_verified_manifest(&server_base).await.ok().flatten()?;

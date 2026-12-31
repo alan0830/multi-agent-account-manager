@@ -1286,12 +1286,10 @@ pub(crate) fn requires_native_desktop_approval(
   risk: DesktopToolRisk,
 ) -> bool {
   use crate::storage::ComputerUseApprovalMode::*;
-  match (mode, risk) {
-    (_, DesktopToolRisk::ReadOnly) | (AutoAll, _) | (AutoGuiAskShell, DesktopToolRisk::Gui) => {
-      false
-    }
-    _ => true,
-  }
+  !matches!(
+    (mode, risk),
+    (_, DesktopToolRisk::ReadOnly) | (AutoAll, _) | (AutoGuiAskShell, DesktopToolRisk::Gui)
+  )
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]

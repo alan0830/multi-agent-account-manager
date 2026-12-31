@@ -1143,7 +1143,7 @@ fn encrypt_noise_request(
   }
   let service_req = sr_writer.bytes(2, &service_frame).finish();
 
-  let total = ((service_req.len() + MAX_NOISE_CHUNK - 1) / MAX_NOISE_CHUNK).max(1);
+  let total = service_req.len().div_ceil(MAX_NOISE_CHUNK).max(1);
   let chunk_id: u64 = rand::random();
   let mut frames = Vec::with_capacity(total);
   for i in 0..total {
@@ -1790,9 +1790,7 @@ impl MuseNoiseConn {
     max_bytes: usize,
     allow_thumbnail: bool,
   ) -> Option<(Vec<u8>, Option<String>)> {
-    let Some(rel) = normalize_muse_daemon_rel_path(raw_path) else {
-      return None;
-    };
+    let rel = normalize_muse_daemon_rel_path(raw_path)?;
     let mut cand_paths = Vec::new();
     cand_paths.push(rel.clone());
     if !rel.starts_with("workspace/") {
@@ -4374,7 +4372,7 @@ fn collect_muse_media_recursive(
         let dedup_key = format!(
           "b64:{}:{}",
           data_url.len(),
-          &data_url.chars().take(64).collect::<String>()
+          data_url.chars().take(64).collect::<String>()
         );
         push_or_update_muse_candidate(
           out,
@@ -4399,7 +4397,7 @@ fn collect_muse_media_recursive(
             let dedup_key = format!(
               "data:{}:{}",
               u.len(),
-              &u.chars().take(64).collect::<String>()
+              u.chars().take(64).collect::<String>()
             );
             push_or_update_muse_candidate(
               out,
@@ -4613,7 +4611,6 @@ fn collect_markdown_relative_daemon_images(text: &str) -> Vec<MuseMediaCandidate
           let url_start = label_start + close_bracket + 2;
           if let Some(close_paren) = text[url_start..].find(')') {
             let target = text[url_start..url_start + close_paren]
-              .trim()
               .split_whitespace()
               .next()
               .unwrap_or("")
@@ -5097,8 +5094,7 @@ fn muse_history_turn_window<'a>(
     .iter()
     .copied()
     .enumerate()
-    .filter(|(_, entry)| history_entry_role(entry) == "user" && muse_user_matches(entry, node))
-    .last()?;
+    .rfind(|(_, entry)| history_entry_role(entry) == "user" && muse_user_matches(entry, node))?;
   let end_rel = entries[idx + 1..]
     .iter()
     .position(|e| history_entry_role(e) == "user")
@@ -5160,7 +5156,7 @@ fn muse_studio_history_turn<'a>(hist_val: &'a Value, sent_node_id: &str) -> Vec<
     .unwrap_or_default()
 }
 
-fn muse_studio_latest_history_turn<'a>(hist_val: &'a Value) -> Vec<&'a Value> {
+fn muse_studio_latest_history_turn(hist_val: &Value) -> Vec<&Value> {
   let entries = muse_history_entries_sorted(hist_val);
   let Some(idx) = entries
     .iter()
@@ -5788,7 +5784,7 @@ async fn poll_studio_history_into_stream_state(
   }
 }
 
-fn muse_history_entries_after_seq<'a>(hist_val: &'a Value, min_seq: i64) -> Vec<&'a Value> {
+fn muse_history_entries_after_seq(hist_val: &Value, min_seq: i64) -> Vec<&Value> {
   muse_history_entries_sorted(hist_val)
     .into_iter()
     .filter(|e| {

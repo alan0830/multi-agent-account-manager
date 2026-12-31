@@ -325,11 +325,11 @@ impl SessionManager {
           .store
           .cue_direct_chats
           .iter()
-          .cloned()
           .filter(|c| {
             let pid = c.provider_id.clone().unwrap_or_else(ProviderId::cue);
             pid.is_external() || kept_keys.contains(&(pid, c.account_uuid.to_ascii_lowercase()))
           })
+          .cloned()
           .collect::<Vec<_>>()
       } else {
         locked.store.cue_direct_chats.clone()
@@ -1206,7 +1206,7 @@ impl SessionManager {
               .copied()
               .unwrap_or(usize::MAX)
           });
-          for (slot_idx, acc) in slot_indices.into_iter().zip(prov_accounts.into_iter()) {
+          for (slot_idx, acc) in slot_indices.into_iter().zip(prov_accounts) {
             locked.store.accounts[slot_idx] = acc;
           }
         }

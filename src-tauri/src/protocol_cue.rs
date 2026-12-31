@@ -2291,7 +2291,7 @@ fn scan_session_view_node(
         .map(str::trim)
         .filter(|s| !s.is_empty())
       {
-        if ev_type != "chatDelta" && ev_ts >= *latest_ts && ev_type != "" {
+        if ev_type != "chatDelta" && ev_ts >= *latest_ts && !ev_type.is_empty() {
           *latest_ts = ev_ts;
           *latest_event_id = Some(id.to_string());
         }

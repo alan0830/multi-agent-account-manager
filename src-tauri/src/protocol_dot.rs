@@ -3124,10 +3124,8 @@ fn format_dot_plan_pretty(plan_type: Option<&str>) -> Option<String> {
     "free" => "Free".to_string(),
     other => {
       let mut chars = other.chars();
-      match chars.next() {
-        Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
-        None => return None,
-      }
+      let c = chars.next()?;
+      format!("{}{}", c.to_ascii_uppercase(), chars.as_str())
     }
   };
   Some(label)
@@ -4378,7 +4376,7 @@ async fn send_and_stream_via_asb(
   let mut accumulated = assemble_asb_turn_text(&completed_items, &current_delta);
   if accumulated.trim().is_empty() {
     if let ProtocolOutcome::Ok(read_val) = asb_unary_rpc(
-      &client,
+      client,
       proxy_url,
       session,
       "ReadThread",

@@ -143,7 +143,7 @@ fn redact_prefixed_tokens(input: &str) -> String {
   let mut i = 0usize;
   while i < bytes.len() {
     let rest = &input[i..];
-    if rest.as_bytes().len() >= 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"bearer ") {
+    if rest.len() >= 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"bearer ") {
       let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
       if boundary_ok {
         out.push_str(&input[i..i + 7]);
