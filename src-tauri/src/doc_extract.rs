@@ -90,11 +90,8 @@ fn load_attachment_bytes(att: &DirectUploadAttachment) -> Option<Vec<u8>> {
   None
 }
 
-fn local_name_of(raw: &[u8]) -> &[u8] {
-  match raw.iter().rposition(|&b| b == b':') {
-    Some(idx) => &raw[idx + 1..],
-    None => raw,
-  }
+fn local_name_of(raw: &str) -> &[u8] {
+  raw.rsplit(':').next().unwrap_or(raw).as_bytes()
 }
 
 fn parse_docx_xml_part(xml: &[u8]) -> String {
@@ -167,22 +164,47 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
       }
       Ok(Event::Text(e)) => {
         if in_text {
-          if let Ok(decoded) = e.unescape() {
-            if in_cell {
-              cell_buf.push_str(decoded.as_ref());
-            } else {
-              out.push_str(decoded.as_ref());
-            }
+          let decoded = e.xml10_content();
+          if in_cell {
+            cell_buf.push_str(decoded.as_ref());
+          } else {
+            out.push_str(decoded.as_ref());
           }
         }
       }
+      Ok(Event::GeneralRef(e)) => {
+        // quick-xml >= 0.38 emits references separately from text. Resolve
+        // only XML's predefined entities and legal XML 1.0 char references;
+        // never recursively expand a named entity or load a DTD.
+        let target = if in_cell { &mut cell_buf } else { &mut out };
+        match e.resolve_char_ref() {
+          Ok(Some(ch)) if matches!(
+            ch,
+            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}'
+              | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
+          ) => {
+            if in_text {
+              target.push(ch);
+            }
+          }
+          Ok(None) => {
+            let Some(decoded) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) else {
+              return String::new();
+            };
+            if in_text {
+              target.push_str(decoded);
+            }
+          }
+          _ => return String::new(),
+        }
+      }
+      Ok(Event::DocType(_)) => return String::new(),
       Ok(Event::CData(e)) => {
         if in_text {
-          let s = String::from_utf8_lossy(e.as_ref());
           if in_cell {
-            cell_buf.push_str(&s);
+            cell_buf.push_str(e.as_ref());
           } else {
-            out.push_str(&s);
+            out.push_str(e.as_ref());
           }
         }
       }
@@ -229,7 +251,8 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
           _ => {}
         }
       }
-      Ok(Event::Eof) | Err(_) => break,
+      Ok(Event::Eof) => break,
+      Err(_) => return String::new(),
       _ => {}
     }
     buf.clear();
@@ -822,6 +845,32 @@ mod tests {
       writer.finish().expect("finish zip");
     }
     cursor.into_inner()
+  }
+
+  #[test]
+  fn xml_entities_and_cdata() {
+    let xml = "<w:p><w:t>臺灣 &amp; &lt; &gt; &quot; &apos; &#x1F600; &#65; <![CDATA[<&]]> &amp;amp;</w:t></w:p>";
+    assert_eq!(parse_docx_xml_part(xml.as_bytes()), "臺灣 & < > \" ' 😀 A <& &amp;");
+    assert_eq!(
+      parse_docx_xml_part(b"<w:tbl><w:tr><w:tc><w:p><w:t>A &amp; B</w:t></w:p></w:tc></w:tr></w:tbl>"),
+      "| A & B |"
+    );
+  }
+
+  #[test]
+  fn xml_rejects_dtd_unknown_entities_and_illegal_characters() {
+    for xml in [
+      "<w:p><w:t>prefix &unknown;</w:t></w:p>",
+      "<w:p>&unknown;<w:t>known</w:t></w:p>",
+      "<!DOCTYPE doc [<!ENTITY bad 'x'>]><w:p><w:t>&bad;</w:t></w:p>",
+      "<!DOCTYPE doc SYSTEM 'https://invalid.example/never-request'><w:p><w:t>known</w:t></w:p>",
+      "<w:p><w:t>prefix &#1;</w:t></w:p>",
+      "<w:p><w:t>prefix &#x0;</w:t></w:p>",
+      "<w:p><w:t>prefix &amp</w:t></w:p>",
+      "<w:p><w:t>prefix</w:p></w:t>",
+    ] {
+      assert_eq!(parse_docx_xml_part(xml.as_bytes()), "", "fixture: {xml}");
+    }
   }
 
   #[test]

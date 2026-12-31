@@ -1615,7 +1615,7 @@ impl BrowserBridgeRuntime {
       // authentication headers, cookies, page contents or task strings.
       match &msg {
         ClientIncomingMsg::ListAccounts => bridge_audit("list_accounts"),
-        ClientIncomingMsg::ListNotes => bridge_audit("list_notes"),
+        ClientIncomingMsg::ListNotes { .. } => bridge_audit("list_notes"),
         ClientIncomingMsg::SaveNote { .. } => bridge_audit("save_note"),
         ClientIncomingMsg::ResolveNoteAction { .. } => bridge_audit("resolve_note"),
         ClientIncomingMsg::UndoNoteAction { .. } => bridge_audit("undo_note"),

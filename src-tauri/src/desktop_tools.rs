@@ -3342,6 +3342,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     run_desktop_tool_inner(name, args, settings).await
   }
 
+  #[cfg(has_local_extensions)]
   pub async fn execute_desktop_tool(
     name: &str,
     args: &Value,
@@ -3353,9 +3354,12 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
 
 #[cfg(desktop)]
 pub use desktop_impl::{
-  check_permissions, execute_desktop_tool, execute_desktop_tool_with_caller,
+  check_permissions, execute_desktop_tool_with_caller,
   get_desktop_queue_status, open_permission_settings,
 };
+
+#[cfg(all(desktop, has_local_extensions))]
+pub use desktop_impl::execute_desktop_tool;
 
 #[cfg(not(desktop))]
 pub fn get_desktop_queue_status() -> DesktopQueueStatus {

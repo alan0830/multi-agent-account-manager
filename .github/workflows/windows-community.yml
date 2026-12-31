@@ -89,6 +89,7 @@ jobs:
             'proxy_bridge::tests',
             'welfare::tests',
             'local_mcp_security',
+            'doc_extract::tests',
             'classify_risk_matches_safety_policy',
             'browser_bridge::',
             'storage::database::tests',
@@ -368,20 +369,33 @@ jobs:
       - name: Prepare quality evidence
         shell: pwsh
         run: New-Item -ItemType Directory -Path quality-evidence -Force | Out-Null
-      - name: Rustfmt check (report existing format debt)
+      - name: Rustfmt check (public community source)
         id: format
         continue-on-error: true
         shell: pwsh
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --all --check *> quality-evidence/rustfmt.txt
-          exit $LASTEXITCODE
+          $formatExitCode = $LASTEXITCODE
+          if ($formatExitCode -ne 0) {
+            # Make a bounded diagnostic readable in the run log as well as the
+            # full uploaded report. Never dump environment variables or fixtures.
+            Get-Content quality-evidence/rustfmt.txt -TotalCount 150 | Write-Host
+          }
+          exit $formatExitCode
       - name: Clippy all targets (warnings fail)
         id: clippy
         continue-on-error: true
         shell: pwsh
         run: |
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --all-targets -- -D warnings *> quality-evidence/clippy.txt
-          exit $LASTEXITCODE
+          $clippyExitCode = $LASTEXITCODE
+          if ($clippyExitCode -ne 0) {
+            # Include diagnostic headings and source locations, not full source
+            # bodies, build environment, credentials, or arbitrary tool logs.
+            Select-String -Path quality-evidence/clippy.txt -Pattern '^error(?:\[[A-Z0-9]+\])?:', '^warning:', '^\s*--> .+?:[0-9]+:[0-9]+$' |
+              Select-Object -First 250 | ForEach-Object { Write-Host $_.Line }
+          }
+          exit $clippyExitCode
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
