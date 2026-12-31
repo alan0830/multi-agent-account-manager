@@ -8,7 +8,20 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const read = (name) => readFileSync(join(root, name), "utf8");
+// Git for Windows may check text files out with CRLF. Normalize only line
+// endings before structural assertions; the authorization checks are unchanged.
+const normalizeText = (source) => source.replace(/\r\n/g, "\n");
+const read = (name) => normalizeText(readFileSync(join(root, name), "utf8"));
+
+test("Windows CRLF workflow text preserves the same security assertions as LF", () => {
+  const lf = read(".github/workflows/windows-community.yml");
+  const crlf = lf.replace(/\n/g, "\r\n");
+  assert.equal(normalizeText(crlf), lf);
+  const publish = normalizeText(crlf).match(/\n  publish:\n([\s\S]*?)(?:\n  [a-z-]+:\n)/)?.[1];
+  assert.ok(publish);
+  assert.match(publish, /github\.ref_name != 'alan\/security-validation'/);
+  assert.match(publish, /needs: \[windows, smoke, dependency-audit, rust-quality\]/);
+});
 
 test("all workflow action references use full immutable commits; upstream repo jobs remain guarded", () => {
   for (const name of readdirSync(join(root, ".github", "workflows")).filter(x => x.endsWith(".yml"))) {
