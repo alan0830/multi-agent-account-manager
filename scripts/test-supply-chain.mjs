@@ -39,6 +39,20 @@ test("all workflow action references use full immutable commits; upstream repo j
   }
 });
 
+test("community Rust toolchain is an exact version aligned with every CI job", () => {
+  const toolchain = read("rust-toolchain.toml");
+  const channel = toolchain.match(/^channel = "(\d+\.\d+\.\d+)"$/m)?.[1];
+  assert.ok(channel, "rustup channel must be an exact release, not stable/nightly");
+  assert.match(toolchain, /^profile = "minimal"$/m);
+  assert.match(toolchain, /^components = \["rustfmt", "clippy"\]$/m);
+  const workflow = read(".github/workflows/windows-community.yml");
+  const actionRefs = [...workflow.matchAll(/^\s*- uses: dtolnay\/rust-toolchain@[a-f0-9]{40}[^\n]*$/gm)];
+  const versions = [...workflow.matchAll(/^      - uses: dtolnay\/rust-toolchain@[a-f0-9]{40}[^\n]*\n        with:\n          toolchain: "([^"]+)"$/gm)];
+  assert.equal(actionRefs.length, 3, "build/validation, dependency-audit and rust-quality");
+  assert.equal(versions.length, actionRefs.length, "each Rust setup has an explicit version");
+  assert.ok(versions.every((match) => match[1] === channel), "CI must match the repository toolchain");
+});
+
 test("validation artifact copies bytes but is not updater-compatible", () => {
   const dir = mkdtempSync(join(tmpdir(), "maam-validation-artifact-"));
   try {
