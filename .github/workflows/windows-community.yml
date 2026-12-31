@@ -231,6 +231,7 @@ jobs:
           path: release-assets
       - name: Run disposable silent install / launch / uninstall smoke
         shell: pwsh
+        timeout-minutes: 12
         env:
           INSTALLER_NAME: ${{ needs.windows.outputs.installer_name }}
           HASH_NAME: ${{ needs.windows.outputs.hash_name }}

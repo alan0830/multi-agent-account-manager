@@ -29,9 +29,17 @@ $evidence = [ordered]@{
     checks = [ordered]@{}
     completed = $false
 }
+function Save-SmokeEvidence {
+    $parent = Split-Path -Parent $EvidencePath
+    if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    $tmpEvidence = "$EvidencePath.tmp"
+    $evidence | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $tmpEvidence -Encoding utf8NoBOM
+    Move-Item -LiteralPath $tmpEvidence -Destination $EvidencePath -Force
+}
 function Assert-Check([string]$Name, [bool]$Passed) {
     $evidence.checks[$Name] = $Passed
     Write-Host "$Name = $Passed"
+    Save-SmokeEvidence
     if (-not $Passed) { throw "Smoke assertion failed: $Name" }
 }
 function Wait-Condition([scriptblock]$Condition, [int]$Seconds) {
@@ -42,13 +50,37 @@ function Wait-Condition([scriptblock]$Condition, [int]$Seconds) {
     } while ((Get-Date) -lt $until)
     return $false
 }
+function Start-DirectChild([string]$Path, [string[]]$Arguments = @()) {
+    # Do not use ShellExecute or RunAs: an elevation prompt can block before
+    # Start-Process returns on an unattended hosted runner. A missing elevated
+    # token is an explicit failed prerequisite, never an auto-elevation bypass.
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = (Resolve-Path -LiteralPath $Path).Path
+    $psi.WorkingDirectory = [IO.Path]::GetDirectoryName($psi.FileName)
+    $psi.UseShellExecute = $false
+    foreach ($argument in $Arguments) { [void]$psi.ArgumentList.Add($argument) }
+    $evidence.lastPhase = 'starting ' + [IO.Path]::GetFileName($Path)
+    Write-Host $evidence.lastPhase
+    Save-SmokeEvidence
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if ($null -eq $proc) { throw 'Direct process start returned no child.' }
+    $evidence.lastPhase = 'started ' + [IO.Path]::GetFileName($Path)
+    Write-Host "$($evidence.lastPhase); PID $($proc.Id)"
+    Save-SmokeEvidence
+    return $proc
+}
 function Start-Bounded([string]$Path, [string[]]$Arguments, [int]$Seconds) {
-    $proc = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
-    if (-not $proc.WaitForExit($Seconds * 1000)) {
-        $proc | Stop-Process -Force -ErrorAction SilentlyContinue
-        throw "Installer or uninstaller timed out after $Seconds seconds."
+    $proc = Start-DirectChild $Path $Arguments
+    try {
+        if (-not $proc.WaitForExit($Seconds * 1000)) {
+            try { $proc.Kill($true) } catch { Write-Warning 'Could not stop the disposable process tree.' }
+            throw "Installer or uninstaller timed out after $Seconds seconds."
+        }
+        Write-Host "Child exited with code $($proc.ExitCode)"
+        return $proc.ExitCode
+    } finally {
+        $proc.Dispose()
     }
-    return $proc.ExitCode
 }
 function Get-UninstallRecords([string]$RegistryRoot) {
     @(
@@ -90,7 +122,17 @@ $app = $null
 $originalFixtureCreated = $false
 $fixtureCommand = '"C:\MAAM-smoke-fixture-not-an-app.exe" "%1"'
 try {
-    $os = Get-CimInstance Win32_OperatingSystem
+    $evidence.lastPhase = 'runner privilege preflight'
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $evidence.elevatedAdministrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Write-Host "Elevated administrator token: $($evidence.elevatedAdministrator)"
+    Save-SmokeEvidence
+    if ($Scope -eq 'allUsers') {
+        Assert-Check 'all-users-requires-existing-elevated-token' ($evidence.elevatedAdministrator)
+    }
+    $evidence.lastPhase = 'OS information'
+    Save-SmokeEvidence
+    $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 15
     $evidence.os = @{ caption=$os.Caption; version=$os.Version; build=$os.BuildNumber; architecture=$os.OSArchitecture }
     Assert-Check 'clean-installed-files' (-not (Test-Path $currentDir) -and -not (Test-Path $unexpectedProgramsDir) -and -not (Test-Path $allDir))
     Assert-Check 'clean-install-records' (@(Get-UninstallRecords 'HKCU:').Count -eq 0 -and @(Get-UninstallRecords 'HKLM:').Count -eq 0)
@@ -123,7 +165,7 @@ try {
         Assert-Check 'previous-installer-exit-zero' ((Start-Bounded $PreviousInstaller @('/S') 240) -eq 0)
         $previousRecords = @(Get-UninstallRecords 'HKCU:')
         Assert-Check 'previous-version-installed' ($previousRecords.Count -eq 1 -and $previousRecords[0].DisplayVersion -eq $previousVersion -and (Test-Path $exe))
-        $app = Start-Process -FilePath $exe -PassThru
+        $app = Start-DirectChild $exe
         Assert-Check 'previous-version-launched' (Wait-Condition { $app.Refresh(); (Test-Path (Join-Path $appData 'accounts.db') -PathType Leaf) -and -not $app.HasExited -and $app.MainWindowHandle -ne [IntPtr]::Zero } 60)
         $app | Stop-Process -Force
         $app.WaitForExit(15000) | Out-Null
@@ -150,7 +192,7 @@ try {
     Assert-Check 'start-menu-shortcut-correct-scope' (@(Find-Shortcuts $menuRoot $exe).Count -gt 0)
 
     # Never use real accounts or invoke an OAuth flow.
-    $app = Start-Process -FilePath $exe -PassThru
+    $app = Start-DirectChild $exe
     $evidence.launchPidObserved = $true
     Assert-Check 'app-data-created-at-fork-path' (Wait-Condition { Test-Path (Join-Path $appData 'accounts.db') -PathType Leaf } 60)
     Assert-Check 'app-process-survives-startup' (-not $app.HasExited)
@@ -211,7 +253,5 @@ try {
         $actual = (Get-Item "$originalKey\shell\open\command").GetValue('')
         if ($actual -ceq $fixtureCommand) { Remove-Item -LiteralPath $originalKey -Recurse -Force }
     }
-    $parent = Split-Path -Parent $EvidencePath
-    if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    $evidence | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $EvidencePath -Encoding utf8NoBOM
+    Save-SmokeEvidence
 }
