@@ -542,6 +542,11 @@ type ReviewPipelineJob = (
   Option<ProviderId>,
 );
 
+struct MuseSendInput<'a> {
+  prompt: &'a str,
+  attachments: &'a [crate::protocol_client::DirectUploadAttachment],
+}
+
 pub(crate) struct InnerState {
   storage: AccountStorage,
   pub(crate) app_data_dir: PathBuf,
@@ -1638,11 +1643,14 @@ impl SessionManager {
     key: &AccountKey,
     proxy_url: Option<&Url>,
     cookie_header: &str,
-    prompt: &str,
-    attachments: &[crate::protocol_client::DirectUploadAttachment],
+    input: MuseSendInput<'_>,
     progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     checkpoint: Option<crate::protocol_client::SubmissionCheckpoint<'_, bool>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
+    let MuseSendInput {
+      prompt,
+      attachments,
+    } = input;
     let base_key = base_account_key(key);
     let _in_flight_guard =
       MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());

@@ -650,8 +650,10 @@ impl SessionManager {
               &active_muse_key,
               active_proxy_url.as_ref(),
               &active_cookie_header,
-              &prompt,
-              &user_uploads,
+              MuseSendInput {
+                prompt: &prompt,
+                attachments: &user_uploads,
+              },
               Some(prog_tx.clone()),
               Some(&checkpoint),
             ))

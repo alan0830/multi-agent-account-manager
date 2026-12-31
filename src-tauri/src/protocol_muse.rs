@@ -7886,17 +7886,25 @@ async fn drain_muse_queued_sub_lines(
   .await
 }
 
+struct MuseRequestAuth<'a> {
+  proxy_url: Option<&'a url::Url>,
+  cookie_header: &'a str,
+}
+
 #[allow(dead_code)]
 async fn stream_muse_reply(
   conn: &mut MuseNoiseConn,
-  proxy_url: Option<&url::Url>,
-  cookie_header: &str,
+  auth: MuseRequestAuth<'_>,
   sent_node_id: String,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   ignored_approval_ids: HashSet<String>,
   chat_stream_id: Option<u64>,
   auto_approve: Option<&MuseInlineAutoApprove<'_>>,
 ) -> ProtocolOutcome<ProtocolReply> {
+  let MuseRequestAuth {
+    proxy_url,
+    cookie_header,
+  } = auth;
   stream_muse_reply_with_session(
     conn,
     proxy_url,
@@ -9220,8 +9228,10 @@ pub async fn send_and_stream_reply_with_auto_approve(
   checkpoint: Option<SubmissionCheckpoint<'_, bool>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   send_and_stream_reply_in_session(
-    proxy_url,
-    cookie_header,
+    MuseRequestAuth {
+      proxy_url,
+      cookie_header,
+    },
     None,
     prompt,
     attachments,
@@ -9855,8 +9865,7 @@ pub async fn send_side_chat_stream_reply(
 }
 
 async fn send_and_stream_reply_in_session(
-  proxy_url: Option<&url::Url>,
-  cookie_header: &str,
+  auth: MuseRequestAuth<'_>,
   session_id: Option<&str>,
   prompt: &str,
   attachments: &[DirectUploadAttachment],
@@ -9864,6 +9873,10 @@ async fn send_and_stream_reply_in_session(
   auto_approve: Option<&MuseInlineAutoApprove<'_>>,
   checkpoint: Option<SubmissionCheckpoint<'_, bool>>,
 ) -> ProtocolOutcome<ProtocolReply> {
+  let MuseRequestAuth {
+    proxy_url,
+    cookie_header,
+  } = auth;
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
   }

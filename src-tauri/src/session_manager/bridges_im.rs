@@ -240,8 +240,7 @@ impl SessionManager {
                 &key,
                 proxy_url.as_ref(),
                 &cookie_header,
-                prompt,
-                attachments,
+                MuseSendInput { prompt, attachments },
                 progress_tx.clone(),
                 None,
               )

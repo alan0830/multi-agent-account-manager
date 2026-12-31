@@ -3349,8 +3349,10 @@ impl SessionManager {
             target_key,
             proxy_url.as_ref(),
             &cookie_header,
-            prompt_for_proto,
-            attachments,
+            MuseSendInput {
+              prompt: prompt_for_proto,
+              attachments,
+            },
             Some(prog_tx.clone()),
             None,
           )
@@ -4241,8 +4243,7 @@ impl SessionManager {
                 &effective_key,
                 effective_proxy_url.as_ref(),
                 &effective_cookie_header,
-                prompt_to_send,
-                &attachments,
+                MuseSendInput { prompt: prompt_to_send, attachments: &attachments },
                 Some(prog_tx.clone()),
                 None,
               )
@@ -4336,8 +4337,7 @@ impl SessionManager {
                   &effective_key,
                   effective_proxy_url.as_ref(),
                   &effective_cookie_header,
-                  prompt_to_send,
-                  &attachments,
+                  MuseSendInput { prompt: prompt_to_send, attachments: &attachments },
                   Some(prog_tx.clone()),
                   None,
                 )
