@@ -145,7 +145,7 @@ MAAM Taiwan 的 Windows x64 安裝檔為 `maam-taiwan-community-windows-x64-setu
 
 ## 本地开发
 
-环境：Node.js 22+、Rust 1.85+、Go 1.25+（移动端 sing-box）、Android SDK/NDK 26+（Android）、macOS + Xcode（iOS）。
+环境：Node.js 22+、Rust stable（Tauri 需 ≥1.90）、Go 1.25+（移动端 sing-box）、Android SDK/NDK 26+（Android）、macOS + Xcode（iOS）。
 
 ```bash
 npm ci

@@ -1,7 +1,7 @@
 use super::{
-  build_manual_proxy_outbound, build_singbox_config_full,
-  build_singbox_config_with_bypass, collect_active_pool_nodes_owned, resolve_relay_outbound,
-  ChainedAccountSpec, PoolLocalNode, RelayOutboundSpec, SingboxBypassTarget,
+  build_manual_proxy_outbound, build_singbox_config_full, build_singbox_config_with_bypass,
+  collect_active_pool_nodes_owned, resolve_relay_outbound, ChainedAccountSpec, PoolLocalNode,
+  RelayOutboundSpec, SingboxBypassTarget,
 };
 use crate::storage::{AccountRecord, ProxyPool, RelayProxyConfig, SubscriptionNode};
 use futures_util::{stream, StreamExt};
@@ -17,7 +17,8 @@ use url::Url;
 type Start = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> usize;
 type Stop = unsafe extern "C" fn(usize);
 type ValidateOutbound = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> i32;
-type DelayTest = unsafe extern "C" fn(usize, *const c_char, *const c_char, i32, *mut c_char, usize) -> i32;
+type DelayTest =
+  unsafe extern "C" fn(usize, *const c_char, *const c_char, i32, *mut c_char, usize) -> i32;
 #[cfg(target_os = "android")]
 type SetBypassNetwork = unsafe extern "C" fn(u64);
 #[cfg(target_os = "android")]
@@ -32,7 +33,11 @@ type NodeProbe = (String, String, Result<(u64, String), String>);
 extern "C" {
   fn DiehaoSingBoxStart(config: *const c_char, error: *mut c_char, capacity: usize) -> usize;
   fn DiehaoSingBoxStop(handle: usize);
-  fn DiehaoSingBoxValidateOutbound(config: *const c_char, error: *mut c_char, capacity: usize) -> i32;
+  fn DiehaoSingBoxValidateOutbound(
+    config: *const c_char,
+    error: *mut c_char,
+    capacity: usize,
+  ) -> i32;
   fn DiehaoSingBoxDelayTest(
     handle: usize,
     outbound_tag: *const c_char,
@@ -79,51 +84,54 @@ fn android_engine_api() -> Result<&'static AndroidEngineApi, String> {
   use libloading::Library;
   use std::sync::OnceLock;
   static API: OnceLock<Result<AndroidEngineApi, String>> = OnceLock::new();
-  API.get_or_init(|| unsafe {
-    let load_error = |error| format!("加载移动端 sing-box 失败: {error}");
-    let library = Library::new("libdiehao_sing_box.so").map_err(load_error)?;
-    let start = *library
-      .get::<Start>(b"DiehaoSingBoxStart\0")
-      .map_err(load_error)?;
-    let stop = *library.get::<Stop>(b"DiehaoSingBoxStop\0").map_err(load_error)?;
-    let validate_outbound = library
-      .get::<ValidateOutbound>(b"DiehaoSingBoxValidateOutbound\0")
-      .ok()
-      .map(|s| *s);
-    let delay_test = library
-      .get::<DelayTest>(b"DiehaoSingBoxDelayTest\0")
-      .ok()
-      .map(|s| *s);
-    let set_bypass_network = library
-      .get::<SetBypassNetwork>(b"DiehaoSingBoxSetBypassNetwork\0")
-      .ok()
-      .map(|s| *s);
-    let ensure_protect_server = library
-      .get::<EnsureProtectServer>(b"DiehaoSingBoxEnsureProtectServer\0")
-      .ok()
-      .map(|s| *s);
-    let protect_fail_count = library
-      .get::<ProtectFailCount>(b"DiehaoSingBoxProtectFailCount\0")
-      .ok()
-      .map(|s| *s);
-    let probe_protect = library
-      .get::<ProbeProtect>(b"DiehaoSingBoxProbeProtect\0")
-      .ok()
-      .map(|s| *s);
-    Ok(AndroidEngineApi {
-      _library: library,
-      start,
-      stop,
-      validate_outbound,
-      delay_test,
-      set_bypass_network,
-      ensure_protect_server,
-      protect_fail_count,
-      probe_protect,
+  API
+    .get_or_init(|| unsafe {
+      let load_error = |error| format!("加载移动端 sing-box 失败: {error}");
+      let library = Library::new("libdiehao_sing_box.so").map_err(load_error)?;
+      let start = *library
+        .get::<Start>(b"DiehaoSingBoxStart\0")
+        .map_err(load_error)?;
+      let stop = *library
+        .get::<Stop>(b"DiehaoSingBoxStop\0")
+        .map_err(load_error)?;
+      let validate_outbound = library
+        .get::<ValidateOutbound>(b"DiehaoSingBoxValidateOutbound\0")
+        .ok()
+        .map(|s| *s);
+      let delay_test = library
+        .get::<DelayTest>(b"DiehaoSingBoxDelayTest\0")
+        .ok()
+        .map(|s| *s);
+      let set_bypass_network = library
+        .get::<SetBypassNetwork>(b"DiehaoSingBoxSetBypassNetwork\0")
+        .ok()
+        .map(|s| *s);
+      let ensure_protect_server = library
+        .get::<EnsureProtectServer>(b"DiehaoSingBoxEnsureProtectServer\0")
+        .ok()
+        .map(|s| *s);
+      let protect_fail_count = library
+        .get::<ProtectFailCount>(b"DiehaoSingBoxProtectFailCount\0")
+        .ok()
+        .map(|s| *s);
+      let probe_protect = library
+        .get::<ProbeProtect>(b"DiehaoSingBoxProbeProtect\0")
+        .ok()
+        .map(|s| *s);
+      Ok(AndroidEngineApi {
+        _library: library,
+        start,
+        stop,
+        validate_outbound,
+        delay_test,
+        set_bypass_network,
+        ensure_protect_server,
+        protect_fail_count,
+        probe_protect,
+      })
     })
-  })
-  .as_ref()
-  .map_err(Clone::clone)
+    .as_ref()
+    .map_err(Clone::clone)
 }
 
 #[cfg(target_os = "android")]
@@ -134,7 +142,9 @@ fn engine_api() -> Result<(Start, Stop), String> {
 
 #[cfg(target_os = "android")]
 fn validate_outbound_fn() -> Option<ValidateOutbound> {
-  android_engine_api().ok().and_then(|api| api.validate_outbound)
+  android_engine_api()
+    .ok()
+    .and_then(|api| api.validate_outbound)
 }
 
 #[cfg(target_os = "android")]
@@ -154,7 +164,9 @@ fn protect_fail_count_fn() -> u64 {
 
 #[cfg(target_os = "android")]
 fn probe_protect_fn(path: &str) -> Option<bool> {
-  let f = android_engine_api().ok().and_then(|api| api.probe_protect)?;
+  let f = android_engine_api()
+    .ok()
+    .and_then(|api| api.probe_protect)?;
   let c = CString::new(path).ok()?;
   Some(unsafe { f(c.as_ptr()) } == 0)
 }
@@ -172,7 +184,9 @@ async fn prepare_mobile_bypass_protect_path(app: &AppHandle) -> Option<String> {
   #[cfg(target_os = "android")]
   {
     use tauri::Manager;
-    let info = crate::platform::mobile::get_bypass_network(app).await.ok()?;
+    let info = crate::platform::mobile::get_bypass_network(app)
+      .await
+      .ok()?;
     if !info.vpn_active || info.network_handle == 0 {
       return None;
     }
@@ -190,7 +204,7 @@ async fn prepare_mobile_bypass_protect_path(app: &AppHandle) -> Option<String> {
       Some(sock_str)
     } else {
       let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }.to_string_lossy();
-      eprintln!("[sing-box-mobile] protect socket failed: {msg}");
+      crate::safe_runtime_eprintln!("[sing-box-mobile] protect socket failed: {msg}");
       None
     }
   }
@@ -338,10 +352,7 @@ fn standalone_node(node: &SubscriptionNode) -> SubscriptionNode {
   node
 }
 
-fn check_nodes_subset_mobile(
-  nodes: &[&SubscriptionNode],
-  enable_ipv6: bool,
-) -> Result<(), String> {
+fn check_nodes_subset_mobile(nodes: &[&SubscriptionNode], enable_ipv6: bool) -> Result<(), String> {
   if nodes.is_empty() {
     return Ok(());
   }
@@ -385,20 +396,8 @@ fn partition_valid_nodes_mobile_recursive(
         invalid.push((indices[0], err));
       } else {
         let mid = indices.len() / 2;
-        partition_valid_nodes_mobile_recursive(
-          nodes,
-          &indices[..mid],
-          enable_ipv6,
-          valid,
-          invalid,
-        );
-        partition_valid_nodes_mobile_recursive(
-          nodes,
-          &indices[mid..],
-          enable_ipv6,
-          valid,
-          invalid,
-        );
+        partition_valid_nodes_mobile_recursive(nodes, &indices[..mid], enable_ipv6, valid, invalid);
+        partition_valid_nodes_mobile_recursive(nodes, &indices[mid..], enable_ipv6, valid, invalid);
       }
     }
   }
@@ -428,14 +427,13 @@ pub fn get_pool_local_nodes(pool_id: &str) -> Vec<PoolLocalNode> {
 }
 
 pub fn get_skipped_pool_node_reason(pool_id: &str, node_id: &str) -> Option<String> {
-  MOBILE_POOL_SKIPPED_NODES
-    .lock()
-    .ok()
-    .and_then(|guard| {
-      guard
-        .as_ref()
-        .and_then(|map| map.get(&(pool_id.to_string(), node_id.to_string())).cloned())
+  MOBILE_POOL_SKIPPED_NODES.lock().ok().and_then(|guard| {
+    guard.as_ref().and_then(|map| {
+      map
+        .get(&(pool_id.to_string(), node_id.to_string()))
+        .cloned()
     })
+  })
 }
 
 pub fn get_pool_local_proxies(pool_id: &str) -> Vec<Url> {
@@ -614,7 +612,11 @@ pub async fn sync_runtime_with_options(
 
   let mut hasher = Sha256::new();
   hasher.update(if enable_ipv6 { b"v6:1" } else { b"v6:0" });
-  hasher.update(if super::has_ipv4_route() { b"v4:1" } else { b"v4:0" });
+  hasher.update(if super::has_ipv4_route() {
+    b"v4:1"
+  } else {
+    b"v4:0"
+  });
   hasher.update(bypass_protect_path.as_deref().unwrap_or("").as_bytes());
   for (pool_id, node, bypass) in &entries {
     hasher.update(serde_json::to_vec(&(pool_id, node)).map_err(|error| error.to_string())?);
@@ -644,7 +646,11 @@ pub async fn sync_runtime_with_options(
     if state.closed {
       return Ok(());
     }
-    if entries.is_empty() && relay_spec.is_none() && chained_specs.is_empty() && state.current.is_none() {
+    if entries.is_empty()
+      && relay_spec.is_none()
+      && chained_specs.is_empty()
+      && state.current.is_none()
+    {
       return Ok(());
     }
     if !force_restart
@@ -689,9 +695,11 @@ pub async fn sync_runtime_with_options(
           let (valid_idx, invalid_idx) = partition_valid_nodes_mobile(&node_refs, enable_ipv6);
           for (idx, reason) in &invalid_idx {
             let (pid, n, _) = &active_entries[*idx];
-            eprintln!(
+            crate::safe_runtime_eprintln!(
               "[sing-box-mobile] skipped invalid node {} ({}): {}",
-              n.name, n.protocol, reason
+              n.name,
+              n.protocol,
+              reason
             );
             next_skipped.insert((pid.clone(), n.id.clone()), reason.clone());
           }
@@ -707,16 +715,17 @@ pub async fn sync_runtime_with_options(
               .first()
               .map(|(_, r)| r.as_str())
               .unwrap_or("节点配置无效");
-            return Err(format!("订阅节点均未通过移动端 sing-box 校验: {first_reason}"));
+            return Err(format!(
+              "订阅节点均未通过移动端 sing-box 校验: {first_reason}"
+            ));
           }
         }
       }
       if let Ok(mut guard) = MOBILE_POOL_SKIPPED_NODES.lock() {
         *guard = Some(next_skipped);
       }
-      let total_ports = active_entries.len()
-        + if relay_spec.is_some() { 1 } else { 0 }
-        + chained_specs.len();
+      let total_ports =
+        active_entries.len() + if relay_spec.is_some() { 1 } else { 0 } + chained_specs.len();
       let mut last_err = None;
       let mut started = None;
       for _ in 0..3 {
@@ -851,7 +860,9 @@ pub async fn evaluate_bypass_diag(
       (None, "tun_not_bypassed")
     } else {
       let path = prepare_mobile_bypass_protect_path(app).await;
-      let probe_ok = path.as_deref().is_some_and(|p| probe_protect_fn(p).unwrap_or(true));
+      let probe_ok = path
+        .as_deref()
+        .is_some_and(|p| probe_protect_fn(p).unwrap_or(true));
       if path.is_some() && probe_ok {
         (path, "bypassed")
       } else {
@@ -904,7 +915,10 @@ fn emit_mobile_pool_node_item(
     return;
   };
   use tauri::Emitter;
-  let done = ctx.completed.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+  let done = ctx
+    .completed
+    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    + 1;
   let out_node_id = if node_id.starts_with("manual:") {
     Value::Null
   } else {
@@ -954,7 +968,13 @@ async fn run_mobile_delay_test_batch(
         for (idx, reason) in invalid_idx {
           let n = &batch[idx];
           let outcome = Err(format!("节点配置无效: {reason}"));
-          emit_mobile_pool_node_item(&app_clone, progress_clone.as_ref(), &n.id, &n.name, &outcome);
+          emit_mobile_pool_node_item(
+            &app_clone,
+            progress_clone.as_ref(),
+            &n.id,
+            &n.name,
+            &outcome,
+          );
           invalid_probes.push((n.id.clone(), n.name.clone(), outcome));
         }
         valid_idx.into_iter().map(|i| batch[i].clone()).collect()
@@ -963,22 +983,26 @@ async fn run_mobile_delay_test_batch(
       return Ok::<_, String>((None, Vec::new(), invalid_probes));
     }
     let use_bypass = protect_owned.is_some();
-    let start_entries: Vec<(u16, &SubscriptionNode, bool)> = valid_batch
-      .iter()
-      .map(|n| (0, n, use_bypass))
-      .collect();
+    let start_entries: Vec<(u16, &SubscriptionNode, bool)> =
+      valid_batch.iter().map(|n| (0, n, use_bypass)).collect();
     let mut cfg = build_singbox_config_with_bypass(
       &start_entries,
       None,
       None,
       &[],
-      protect_owned.as_deref().map(SingboxBypassTarget::ProtectPath),
+      protect_owned
+        .as_deref()
+        .map(SingboxBypassTarget::ProtectPath),
       enable_ipv6,
     );
     cfg["inbounds"] = json!([]);
     cfg["route"]["rules"] = json!([]);
     let engine = Engine::start_config(cfg)?;
-    Ok::<_, String>((Some(std::sync::Arc::new(engine)), valid_batch, invalid_probes))
+    Ok::<_, String>((
+      Some(std::sync::Arc::new(engine)),
+      valid_batch,
+      invalid_probes,
+    ))
   })
   .await
   .map_err(|e| format!("移动端延迟测速任务失败: {e}"))??;
@@ -1028,7 +1052,13 @@ async fn run_mobile_delay_test_batch(
           })
           .await
           .unwrap_or_else(|e| Err(format!("测速异常: {e}")));
-          emit_mobile_pool_node_item(&app_item, progress_item.as_ref(), &node.id, &node.name, &outcome);
+          emit_mobile_pool_node_item(
+            &app_item,
+            progress_item.as_ref(),
+            &node.id,
+            &node.name,
+            &outcome,
+          );
           (node.id, node.name, outcome)
         }
       })
@@ -1049,7 +1079,12 @@ async fn run_mobile_subscription_test_batches(
   target_url: Option<&str>,
   progress: Option<&super::PoolTestProgressCtx>,
 ) -> Result<Vec<NodeProbe>, String> {
-  if target_url.map(str::trim).filter(|s| !s.is_empty()).is_none() && delay_test_fn().is_some() {
+  if target_url
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .is_none()
+    && delay_test_fn().is_some()
+  {
     return run_mobile_delay_test_batch(app, nodes, protect_path, enable_ipv6, progress).await;
   }
   #[cfg(target_os = "ios")]
@@ -1077,7 +1112,13 @@ async fn run_mobile_subscription_test_batches(
           for (idx, reason) in invalid_idx {
             let n = &batch[idx];
             let outcome = Err(format!("节点配置无效: {reason}"));
-            emit_mobile_pool_node_item(&app_clone, progress_clone.as_ref(), &n.id, &n.name, &outcome);
+            emit_mobile_pool_node_item(
+              &app_clone,
+              progress_clone.as_ref(),
+              &n.id,
+              &n.name,
+              &outcome,
+            );
             invalid_probes.push((n.id.clone(), n.name.clone(), outcome));
           }
           valid_idx.into_iter().map(|i| batch[i].clone()).collect()
@@ -1131,7 +1172,13 @@ async fn run_mobile_subscription_test_batches(
                   Err(result.message)
                 }
               });
-              emit_mobile_pool_node_item(&app_item, progress_item.as_ref(), &node.id, &node.name, &outcome);
+              emit_mobile_pool_node_item(
+                &app_item,
+                progress_item.as_ref(),
+                &node.id,
+                &node.name,
+                &outcome,
+              );
               (node.id, node.name, outcome)
             }
           })
@@ -1215,7 +1262,10 @@ fn emit_mobile_pool_test_item(
     return;
   };
   use tauri::Emitter;
-  let done = ctx.completed.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+  let done = ctx
+    .completed
+    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    + 1;
   let (ok, ms, msg) = match outcome {
     Ok((latency, m)) => (true, *latency, m.as_str()),
     Err(err) => (false, 0u64, err.as_str()),
@@ -1263,17 +1313,16 @@ async fn run_mobile_chained_test_batch(
         relay_override: None,
       })
       .collect();
-    let chained_entries: Vec<(u16, &ChainedAccountSpec)> = ports
-      .iter()
-      .copied()
-      .zip(chain_specs.iter())
-      .collect();
+    let chained_entries: Vec<(u16, &ChainedAccountSpec)> =
+      ports.iter().copied().zip(chain_specs.iter()).collect();
     let cfg = build_singbox_config_with_bypass(
       &[],
       Some(&relay_cloned),
       None,
       &chained_entries,
-      protect_owned.as_deref().map(SingboxBypassTarget::ProtectPath),
+      protect_owned
+        .as_deref()
+        .map(SingboxBypassTarget::ProtectPath),
       enable_ipv6,
     );
     let engine = Engine::start_config(cfg)?;
@@ -1304,7 +1353,10 @@ async fn run_mobile_chained_test_batch(
         .await
         .and_then(|res| {
           if res.ok {
-            Ok((res.latency_ms, format!("{} · 经前置({label_ref})", res.message)))
+            Ok((
+              res.latency_ms,
+              format!("{} · 经前置({label_ref})", res.message),
+            ))
           } else {
             Err(format!("{} · 经前置({label_ref})", res.message))
           }
@@ -1343,7 +1395,10 @@ pub async fn test_chained_proxies_temp_with_diag(
   for (raw, resolved) in proxies {
     let is_local = Url::parse(resolved)
       .ok()
-      .and_then(|u| u.host_str().map(crate::proxy_bridge::is_loopback_or_private_host))
+      .and_then(|u| {
+        u.host_str()
+          .map(crate::proxy_bridge::is_loopback_or_private_host)
+      })
       .unwrap_or(false);
     let is_self_relay = super::proxy_matches_relay_endpoint(resolved, relay_spec);
     if !is_local
@@ -1355,18 +1410,18 @@ pub async fn test_chained_proxies_temp_with_diag(
       direct_items.push((raw.clone(), resolved.clone()));
     }
   }
-  let mut results: Vec<(String, Result<(u64, String), String>)> =
-    Vec::with_capacity(proxies.len());
+  let mut results: Vec<(String, Result<(u64, String), String>)> = Vec::with_capacity(proxies.len());
   for (raw, resolved) in direct_items {
-    let outcome = crate::platform::test_proxy_node_for_target_with_options(&resolved, target_url, false)
-      .await
-      .and_then(|res| {
-        if res.ok {
-          Ok((res.latency_ms, res.message))
-        } else {
-          Err(res.message)
-        }
-      });
+    let outcome =
+      crate::platform::test_proxy_node_for_target_with_options(&resolved, target_url, false)
+        .await
+        .and_then(|res| {
+          if res.ok {
+            Ok((res.latency_ms, res.message))
+          } else {
+            Err(res.message)
+          }
+        });
     emit_mobile_pool_test_item(app, progress, &raw, &outcome);
     results.push((raw, outcome));
   }
@@ -1387,15 +1442,16 @@ pub async fn test_chained_proxies_temp_with_diag(
       Err(_) => {
         let mut direct_batch_res = Vec::with_capacity(batch.len());
         for (raw, resolved) in batch {
-          let outcome = crate::platform::test_proxy_node_for_target_with_options(resolved, target_url, false)
-            .await
-            .and_then(|res| {
-              if res.ok {
-                Ok((res.latency_ms, res.message))
-              } else {
-                Err(res.message)
-              }
-            });
+          let outcome =
+            crate::platform::test_proxy_node_for_target_with_options(resolved, target_url, false)
+              .await
+              .and_then(|res| {
+                if res.ok {
+                  Ok((res.latency_ms, res.message))
+                } else {
+                  Err(res.message)
+                }
+              });
           emit_mobile_pool_test_item(app, progress, raw, &outcome);
           direct_batch_res.push((raw.clone(), outcome));
         }
@@ -1463,7 +1519,9 @@ pub async fn probe_chained_proxy_temp_with_guard(
       Some(&relay_cloned),
       None,
       &chained,
-      protect_owned.as_deref().map(SingboxBypassTarget::ProtectPath),
+      protect_owned
+        .as_deref()
+        .map(SingboxBypassTarget::ProtectPath),
       enable_ipv6,
     );
     let engine = Engine::start_config(cfg)?;
@@ -1478,7 +1536,11 @@ pub async fn probe_chained_proxy_temp_with_guard(
   result.route_label = Some(route_tag.clone());
   result.relay_label = Some(relay_spec.label.clone());
   result.message = format!("{route_tag} · {}", result.message);
-  let guard = if result.ok { Some(ChildGuard::new(engine)) } else { None };
+  let guard = if result.ok {
+    Some(ChildGuard::new(engine))
+  } else {
+    None
+  };
   Ok((result, local_proxy, guard))
 }
 
@@ -1534,7 +1596,9 @@ pub async fn probe_subscription_node_temp_with_guard(
       None,
       None,
       &[],
-      protect_owned.as_deref().map(SingboxBypassTarget::ProtectPath),
+      protect_owned
+        .as_deref()
+        .map(SingboxBypassTarget::ProtectPath),
       enable_ipv6,
     );
     let engine = Engine::start_config(cfg)?;
@@ -1548,7 +1612,11 @@ pub async fn probe_subscription_node_temp_with_guard(
   result.route_label = Some(route_tag.to_string());
   result.landing_label = Some(node.name.clone());
   result.message = format!("{route_tag} · {}", result.message);
-  let guard = if result.ok { Some(ChildGuard::new(engine)) } else { None };
+  let guard = if result.ok {
+    Some(ChildGuard::new(engine))
+  } else {
+    None
+  };
   Ok((result, local_proxy, guard))
 }
 

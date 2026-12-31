@@ -39,8 +39,15 @@ impl SessionManager {
     None
   }
 
-  pub(super) fn safe_media_cache_ext(mime: Option<&str>, name: Option<&str>, url: &str) -> &'static str {
-    for raw in [name.unwrap_or(""), url.split(['?', '#']).next().unwrap_or("")] {
+  pub(super) fn safe_media_cache_ext(
+    mime: Option<&str>,
+    name: Option<&str>,
+    url: &str,
+  ) -> &'static str {
+    for raw in [
+      name.unwrap_or(""),
+      url.split(['?', '#']).next().unwrap_or(""),
+    ] {
       if let Some((_, ext)) = raw.trim().rsplit_once('.') {
         let e = ext.to_ascii_lowercase();
         let matched = match e.as_str() {
@@ -190,9 +197,8 @@ impl SessionManager {
       "flac" => "audio/flac",
       "aac" => "audio/aac",
       "pdf" => "application/pdf",
-      "txt" | "log" | "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "sql" | "sh" | "toml" | "ini" | "tsv" => {
-        "text/plain; charset=utf-8"
-      }
+      "txt" | "log" | "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "sql" | "sh" | "toml"
+      | "ini" | "tsv" => "text/plain; charset=utf-8",
       "md" | "markdown" => "text/markdown; charset=utf-8",
       "csv" => "text/csv; charset=utf-8",
       "json" => "application/json; charset=utf-8",
@@ -239,8 +245,14 @@ impl SessionManager {
       let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)?;
-      let rest = trimmed.trim_start_matches('~').trim_start_matches(['/', '\\']);
-      return Some(if rest.is_empty() { home } else { home.join(rest) });
+      let rest = trimmed
+        .trim_start_matches('~')
+        .trim_start_matches(['/', '\\']);
+      return Some(if rest.is_empty() {
+        home
+      } else {
+        home.join(rest)
+      });
     }
     let bytes = trimmed.as_bytes();
     let is_win_abs = bytes.len() >= 3
@@ -277,7 +289,11 @@ impl SessionManager {
       };
       let bracket_start = cursor + open_rel;
       let is_image = bracket_start > 0 && text.as_bytes()[bracket_start - 1] == b'!';
-      let prefix_start = if is_image { bracket_start - 1 } else { bracket_start };
+      let prefix_start = if is_image {
+        bracket_start - 1
+      } else {
+        bracket_start
+      };
       cleaned.push_str(&text[cursor..prefix_start]);
 
       let after_open = &text[bracket_start + 1..];
@@ -351,8 +367,12 @@ impl SessionManager {
                 if std::fs::write(cache_dir.join(&cache_name), &bytes).is_ok() {
                   seen_paths.insert(canonical);
                   let resolved_mime = Self::mime_from_cache_filename(&cache_name).to_string();
-                  let text_preview =
-                    Self::extract_utf8_text_preview(&bytes, Some(&resolved_mime), Some(&file_name), "");
+                  let text_preview = Self::extract_utf8_text_preview(
+                    &bytes,
+                    Some(&resolved_mime),
+                    Some(&file_name),
+                    "",
+                  );
                   let inline_url = if kind == "image" && bytes.len() <= 256 * 1024 {
                     format!(
                       "data:{};base64,{}",
@@ -500,7 +520,10 @@ impl SessionManager {
   }
 
   #[cfg(test)]
-  pub(super) fn should_send_cookie_for_media_url(provider_id: &ProviderId, target_url: &str) -> bool {
+  pub(super) fn should_send_cookie_for_media_url(
+    provider_id: &ProviderId,
+    target_url: &str,
+  ) -> bool {
     crate::protocol_client::is_provider_first_party_media_url(provider_id, target_url)
   }
 
@@ -629,11 +652,8 @@ impl SessionManager {
         if item.kind == "file" || refined_kind != "file" {
           item.kind = refined_kind.to_string();
         }
-        let ext = Self::safe_media_cache_ext(
-          fetched_mime.as_deref(),
-          item.name.as_deref(),
-          raw_tmp,
-        );
+        let ext =
+          Self::safe_media_cache_ext(fetched_mime.as_deref(), item.name.as_deref(), raw_tmp);
         let cache_name = format!("{}.{}", Uuid::new_v4().simple(), ext);
         let cache_path = cache_dir.join(&cache_name);
         let moved = std::fs::rename(&tmp_path, &cache_path).or_else(|_| {
@@ -659,15 +679,14 @@ impl SessionManager {
         if bytes.len() <= max_data_bytes {
           bytes_opt = Some(bytes);
         }
-      } else if let Some(mut response) =
-        crate::protocol_client::fetch_media_response_with_timeout(
-          proxy_url,
-          provider_id,
-          cookie_header,
-          &trimmed_url,
-          if item.kind == "video" { 180 } else { 45 },
-        )
-        .await
+      } else if let Some(mut response) = crate::protocol_client::fetch_media_response_with_timeout(
+        proxy_url,
+        provider_id,
+        cookie_header,
+        &trimmed_url,
+        if item.kind == "video" { 180 } else { 45 },
+      )
+      .await
       {
         if let Some(content_type) = response
           .headers()
@@ -724,21 +743,19 @@ impl SessionManager {
           fetched_mime.as_deref(),
           item.name.as_deref(),
         );
-        let mime_is_non_media = fetched_mime
-          .as_deref()
-          .is_some_and(|m| {
-            let low = m.trim().to_ascii_lowercase();
-            low.starts_with("text/")
-              || (!low.starts_with("image/") && !low.starts_with("video/") && !low.starts_with("audio/") && low != "application/octet-stream")
-          });
+        let mime_is_non_media = fetched_mime.as_deref().is_some_and(|m| {
+          let low = m.trim().to_ascii_lowercase();
+          low.starts_with("text/")
+            || (!low.starts_with("image/")
+              && !low.starts_with("video/")
+              && !low.starts_with("audio/")
+              && low != "application/octet-stream")
+        });
         if item.kind == "file" || refined_kind != "file" || mime_is_non_media {
           item.kind = refined_kind.to_string();
         }
-        let ext = Self::safe_media_cache_ext(
-          fetched_mime.as_deref(),
-          item.name.as_deref(),
-          &trimmed_url,
-        );
+        let ext =
+          Self::safe_media_cache_ext(fetched_mime.as_deref(), item.name.as_deref(), &trimmed_url);
         let cache_name = format!("{}.{}", Uuid::new_v4().simple(), ext);
         let cache_path = cache_dir.join(&cache_name);
         if std::fs::write(&cache_path, &bytes).is_ok() {
@@ -764,7 +781,9 @@ impl SessionManager {
               mime,
               base64::engine::general_purpose::STANDARD.encode(&bytes)
             );
-          } else if trimmed_url.starts_with("data:") && (item.kind != "image" || bytes.len() > 256 * 1024) {
+          } else if trimmed_url.starts_with("data:")
+            && (item.kind != "image" || bytes.len() > 256 * 1024)
+          {
             item.url.clear();
           }
         }
@@ -846,7 +865,12 @@ impl SessionManager {
       };
       let kind = crate::protocol_client::classify_media_kind("", mime_opt, Some(&att.name));
       if att.data_base64.trim().is_empty() {
-        if let Some(ref abs_path) = att.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(ref abs_path) = att
+          .local_path
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+        {
           if let Some(raw_cache) = abs_path.strip_prefix("cache:") {
             let safe_name = Self::validate_media_cache_filename(raw_cache)?;
             let path = cache_dir.join(safe_name);
@@ -876,9 +900,9 @@ impl SessionManager {
             continue;
           }
           let fallback_ext = Self::safe_media_cache_ext(mime_opt, Some(&att.name), &att.name);
-          let resolved_mime = mime_opt
-            .map(ToString::to_string)
-            .unwrap_or_else(|| Self::mime_from_cache_filename(&format!("file.{fallback_ext}")).to_string());
+          let resolved_mime = mime_opt.map(ToString::to_string).unwrap_or_else(|| {
+            Self::mime_from_cache_filename(&format!("file.{fallback_ext}")).to_string()
+          });
           out.push(GroupMediaAttachment {
             kind: kind.to_string(),
             url: String::new(),
@@ -898,7 +922,8 @@ impl SessionManager {
       let ext = Self::safe_media_cache_ext(mime_opt, Some(&att.name), &att.name);
       let cache_name = format!("{}.{}", Uuid::new_v4().simple(), ext);
       let cache_path = cache_dir.join(&cache_name);
-      std::fs::write(&cache_path, &bytes).map_err(|e| format!("缓存上传附件「{}」失败: {e}", att.name))?;
+      std::fs::write(&cache_path, &bytes)
+        .map_err(|e| format!("缓存上传附件「{}」失败: {e}", att.name))?;
       let text_preview = att
         .extracted_text
         .as_deref()
@@ -989,12 +1014,7 @@ impl SessionManager {
           format!("abs:{raw_abs}")
         } else if !m.url.trim().is_empty() {
           format!("url:{}", m.url.trim())
-        } else if let Some(name) = m
-          .name
-          .as_deref()
-          .map(str::trim)
-          .filter(|s| !s.is_empty())
-        {
+        } else if let Some(name) = m.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
           format!("name:{name}")
         } else {
           continue;
@@ -1018,7 +1038,10 @@ impl SessionManager {
     app_data_dir: &std::path::Path,
     items: &[GroupMediaAttachment],
     load_bytes: bool,
-  ) -> Vec<(crate::protocol_client::DirectUploadAttachment, std::path::PathBuf)> {
+  ) -> Vec<(
+    crate::protocol_client::DirectUploadAttachment,
+    std::path::PathBuf,
+  )> {
     use base64::Engine as _;
     const MAX_SINGLE_BYTES: u64 = 50 * 1024 * 1024;
     const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
@@ -1045,7 +1068,11 @@ impl SessionManager {
               let name = item
                 .name
                 .clone()
-                .or_else(|| abs_path.file_name().map(|s| s.to_string_lossy().to_string()))
+                .or_else(|| {
+                  abs_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                })
                 .unwrap_or_else(|| "file.bin".to_string());
               let mime_type = item
                 .mime_type
@@ -1078,7 +1105,9 @@ impl SessionManager {
         continue;
       }
       let (size, data_base64) = if load_bytes {
-        if meta.len() <= MAX_SINGLE_BYTES && total_bytes.saturating_add(meta.len()) <= MAX_TOTAL_BYTES {
+        if meta.len() <= MAX_SINGLE_BYTES
+          && total_bytes.saturating_add(meta.len()) <= MAX_TOTAL_BYTES
+        {
           let Ok(bytes) = std::fs::read(&path) else {
             continue;
           };
@@ -1113,10 +1142,7 @@ impl SessionManager {
       } else {
         (meta.len() as usize, String::new())
       };
-      let name = item
-        .name
-        .clone()
-        .unwrap_or_else(|| local_name.clone());
+      let name = item.name.clone().unwrap_or_else(|| local_name.clone());
       let mime_type = item
         .mime_type
         .clone()
@@ -1148,7 +1174,10 @@ impl SessionManager {
     user_msg_id: &str,
     hop_depth: u8,
     load_bytes: bool,
-  ) -> Vec<(crate::protocol_client::DirectUploadAttachment, std::path::PathBuf)> {
+  ) -> Vec<(
+    crate::protocol_client::DirectUploadAttachment,
+    std::path::PathBuf,
+  )> {
     let (app_data_dir, collected) = {
       let locked = self.inner.lock().await;
       let Some(grp) = locked.store.group_chats.iter().find(|g| g.id == group_id) else {
@@ -1162,9 +1191,7 @@ impl SessionManager {
         .and_then(|m| m.reply_to_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-      let task_kind = msg_opt
-        .and_then(|m| m.task.as_deref())
-        .map(|t| t.kind);
+      let task_kind = msg_opt.and_then(|m| m.task.as_deref()).map(|t| t.kind);
       let effective_hop = msg_opt.map(|m| m.hop_depth).unwrap_or(hop_depth);
 
       if effective_hop == 0 {
@@ -1242,10 +1269,9 @@ impl SessionManager {
               }
               for m in &grp.messages {
                 if m.hop_depth == 0
-                  && m
-                    .task
-                    .as_deref()
-                    .is_some_and(|t| t.user_msg_id == user_msg_id && t.kind == GroupTaskKind::CommanderPlan)
+                  && m.task.as_deref().is_some_and(|t| {
+                    t.user_msg_id == user_msg_id && t.kind == GroupTaskKind::CommanderPlan
+                  })
                 {
                   Self::collect_message_chain_media(grp, &m.id, &mut out, &mut seen);
                 }
@@ -1438,11 +1464,17 @@ impl SessionManager {
         .find_map(|g| find_sha(&g.messages))
         .or_else(|| {
           locked.store.cue_direct_chats.iter().find_map(|dc| {
-            find_sha(&dc.messages)
-              .or_else(|| dc.archived_topics.iter().find_map(|t| find_sha(&t.messages)))
+            find_sha(&dc.messages).or_else(|| {
+              dc.archived_topics
+                .iter()
+                .find_map(|t| find_sha(&t.messages))
+            })
           })
-        })
-        .or_else(|| locked.storage.find_sync_blob_sha256(safe_name));
+        });
+      let sha = match sha {
+        Some(sha) => Some(sha),
+        None => locked.storage.find_sync_blob_sha256(safe_name)?,
+      };
       (
         locked.app_data_dir.clone(),
         sha,
@@ -1530,7 +1562,10 @@ impl SessionManager {
   ) -> Result<String, String> {
     let safe_cache = Self::validate_media_cache_filename(&cache_file)?;
     let src_path = self.ensure_media_cache_file_local(app, safe_cache).await?;
-    let ext = safe_cache.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("bin");
+    let ext = safe_cache
+      .rsplit_once('.')
+      .map(|(_, ext)| ext)
+      .unwrap_or("bin");
     let desired_name = suggested_name
       .as_deref()
       .map(str::trim)
@@ -1604,6 +1639,13 @@ impl SessionManager {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(ProviderId::parse);
+      if account_uuid
+        .as_deref()
+        .is_some_and(|uuid| !uuid.trim().is_empty())
+        && resolved_pid.is_none()
+      {
+        return Err("無法確認附件所屬帳號，已停止下載".to_string());
+      }
       let mut proxy_url: Option<Url> = None;
       let mut base_key: Option<AccountKey> = None;
       if let (Some(pid), Some(uid)) = (
@@ -1614,30 +1656,36 @@ impl SessionManager {
           .filter(|s| !s.is_empty()),
       ) {
         let locked = self.inner.lock().await;
-        if let Some(acc) = locked
-          .store
-          .accounts
-          .iter()
-          .find(|a| a.provider_id == pid && a.uuid == uid)
-          .cloned()
-        {
-          proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)
-            .ok()
-            .flatten();
-          base_key = Some(base_account_key(&AccountKey {
+        // External agents have no account proxy settings; preserve public
+        // downloads for them, but do not treat missing built-in accounts as
+        // intentionally proxy-less.
+        if !pid.is_external() {
+          let key = base_account_key(&AccountKey {
             provider_id: pid,
             uuid: uid.to_string(),
-          }));
+          });
+          proxy_url = Self::resolve_account_proxy_for_key(&locked.store, &key)
+            .map_err(|_| "帳號或代理無法使用，已停止附件下載".to_string())?;
+          base_key = Some(key);
         }
       }
       let cookie_header = if let Some(ref key) = base_key {
         let pid = &key.provider_id;
         if pid.is_cue() {
-          self.read_cue_cookie_header_for_key(app, key).await.unwrap_or_default()
+          self
+            .read_cue_cookie_header_for_key(app, key)
+            .await
+            .unwrap_or_default()
         } else if pid.is_xiaodou() {
-          self.read_xiaodou_cookie_header_for_key(app, key).await.unwrap_or_default()
+          self
+            .read_xiaodou_cookie_header_for_key(app, key)
+            .await
+            .unwrap_or_default()
         } else {
-          self.read_protocol_cookie_header_for_key(app, key).await.unwrap_or_default()
+          self
+            .read_protocol_cookie_header_for_key(app, key)
+            .await
+            .unwrap_or_default()
         }
       } else {
         String::new()
@@ -1688,14 +1736,9 @@ impl SessionManager {
       return Err("不支持的媒体链接协议".to_string());
     };
 
-    let ext = Self::safe_media_cache_ext(
-      fetched_mime.as_deref(),
-      desired_name.as_deref(),
-      &trimmed,
-    );
-    let raw_filename = desired_name
-      .as_deref()
-      .unwrap_or("media");
+    let ext =
+      Self::safe_media_cache_ext(fetched_mime.as_deref(), desired_name.as_deref(), &trimmed);
+    let raw_filename = desired_name.as_deref().unwrap_or("media");
     let mut filename = Self::sanitize_download_filename(raw_filename);
     if !filename.contains('.') {
       filename.push('.');
@@ -1766,7 +1809,11 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  pub(super) fn copy_download_file(source: &Path, directory: &Path, filename: &str) -> std::io::Result<PathBuf> {
+  pub(super) fn copy_download_file(
+    source: &Path,
+    directory: &Path,
+    filename: &str,
+  ) -> std::io::Result<PathBuf> {
     let mut input = std::fs::File::open(source)?;
     Self::write_download_file(directory, filename, |output| {
       std::io::copy(&mut input, output).map(|_| ())
@@ -1795,7 +1842,11 @@ impl SessionManager {
       } else {
         directory.join(format!("{stem} ({counter}){suffix}"))
       };
-      match std::fs::OpenOptions::new().write(true).create_new(true).open(&destination) {
+      match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&destination)
+      {
         Ok(mut output) => {
           if let Err(err) = write_contents(&mut output) {
             drop(output);
@@ -1822,7 +1873,13 @@ impl SessionManager {
     if let Ok(mut map) = self.dot_followup_watchers.lock() {
       let keys_to_remove: Vec<String> = map
         .iter()
-        .filter_map(|(k, (scope, _))| if scope == group_id { Some(k.clone()) } else { None })
+        .filter_map(|(k, (scope, _))| {
+          if scope == group_id {
+            Some(k.clone())
+          } else {
+            None
+          }
+        })
         .collect();
       for k in keys_to_remove {
         if let Some((_, tx)) = map.remove(&k) {
@@ -1837,8 +1894,8 @@ impl SessionManager {
       let suffix = format!(":{uuid}");
       let direct_key = format!("direct:{uuid}");
       let keys_to_remove: Vec<String> = map
-        .iter()
-        .filter_map(|(k, _)| {
+        .keys()
+        .filter_map(|k| {
           if k == &direct_key || k.ends_with(&suffix) {
             Some(k.clone())
           } else {
@@ -1870,7 +1927,10 @@ impl SessionManager {
     let watcher_key = format!("direct:{}", key.uuid);
     let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
     if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      if let Some((_, old_tx)) = map.insert(watcher_key.clone(), (watcher_key.clone(), cancel_tx.clone())) {
+      if let Some((_, old_tx)) = map.insert(
+        watcher_key.clone(),
+        (watcher_key.clone(), cancel_tx.clone()),
+      ) {
         let _ = old_tx.send(true);
       }
     }
@@ -1927,7 +1987,8 @@ impl SessionManager {
         };
 
         if snap.in_progress {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
+          idle_deadline =
+            (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
         }
 
         let mut any_new_or_grown = false;
@@ -1974,8 +2035,8 @@ impl SessionManager {
           let mut locked = mgr.inner.lock().await;
           let app_data_dir = locked.app_data_dir.clone();
           let webdav_cfg = locked.store.settings.webdav.clone();
-          let alias = Self::resolve_member_alias_locked(&locked, &key)
-            .unwrap_or_else(|| "Dot".to_string());
+          let alias =
+            Self::resolve_member_alias_locked(&locked, &key).unwrap_or_else(|| "Dot".to_string());
           if let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|c| {
             c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
               && c.account_uuid == key.uuid
@@ -2078,22 +2139,20 @@ impl SessionManager {
                 mutated = true;
                 any_new_or_grown = true;
               }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "direct_message_upsert",
-                      format!("{}:{}:{}", key.provider_id.as_str(), key.uuid, mid),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
+              if mutated && locked.persist().is_ok() {
+                mgr.mark_store_dirty();
+                for (mid, payload) in push_events {
+                  Self::spawn_self_hosted_event_push_with_media(
+                    &app_h,
+                    &webdav_cfg,
+                    &mgr.self_hosted_rt,
+                    Some(app_data_dir.clone()),
+                    "direct_message_upsert",
+                    format!("{}:{}:{}", key.provider_id.as_str(), key.uuid, mid),
+                    payload,
+                  );
                 }
+                emitted_snap = Some(Self::snapshot_from_locked(&locked));
               }
             }
           } else {
@@ -2102,7 +2161,8 @@ impl SessionManager {
         }
 
         if any_new_or_grown {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
+          idle_deadline =
+            (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
         }
         if let Some(snap_out) = emitted_snap {
           mgr.emit_snapshot(&app_h, &snap_out);
@@ -2137,8 +2197,8 @@ impl SessionManager {
               remaining.push((mid, txt));
               continue;
             }
-            let has_desktop_actions =
-              !desktop_handled_ids.contains(&mid) && !crate::desktop_tools::parse_desktop_action_blocks(&txt).is_empty();
+            let has_desktop_actions = !desktop_handled_ids.contains(&mid)
+              && !crate::desktop_tools::parse_desktop_action_blocks(&txt).is_empty();
             if !note_handled_ids.contains(&mid)
               && !crate::note_agent::parse_note_actions(&txt).is_empty()
             {
@@ -2212,7 +2272,9 @@ impl SessionManager {
     let watcher_key = format!("group:{group_id}:{initial_msg_id}:{account_uuid}");
     let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
     if let Ok(mut map) = self.dot_followup_watchers.lock() {
-      if let Some((_, old_tx)) = map.insert(watcher_key.clone(), (group_id.clone(), cancel_tx.clone())) {
+      if let Some((_, old_tx)) =
+        map.insert(watcher_key.clone(), (group_id.clone(), cancel_tx.clone()))
+      {
         let _ = old_tx.send(true);
       }
     }
@@ -2271,7 +2333,8 @@ impl SessionManager {
         }
 
         if snap.in_progress {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
+          idle_deadline =
+            (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
         }
 
         let mut any_new_or_grown = false;
@@ -2319,7 +2382,12 @@ impl SessionManager {
           let webdav_cfg = locked.store.settings.webdav.clone();
           let alias = Self::resolve_member_alias_locked(&locked, &member_key)
             .unwrap_or_else(|| member_key.uuid.chars().take(6).collect());
-          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+          if let Some(g) = locked
+            .store
+            .group_chats
+            .iter_mut()
+            .find(|g| g.id == group_id)
+          {
             if !g.messages.iter().any(|gm| gm.id == initial_msg_id) {
               should_stop = true;
             } else {
@@ -2423,22 +2491,20 @@ impl SessionManager {
                 mutated = true;
                 any_new_or_grown = true;
               }
-              if mutated {
-                if locked.persist().is_ok() {
-                  mgr.mark_store_dirty();
-                  for (mid, payload) in push_events {
-                    Self::spawn_self_hosted_event_push_with_media(
-                      &app_h,
-                      &webdav_cfg,
-                      &mgr.self_hosted_rt,
-                      Some(app_data_dir.clone()),
-                      "group_message_upsert",
-                      format!("{group_id}:{mid}"),
-                      payload,
-                    );
-                  }
-                  emitted_snap = Some(Self::snapshot_from_locked(&locked));
+              if mutated && locked.persist().is_ok() {
+                mgr.mark_store_dirty();
+                for (mid, payload) in push_events {
+                  Self::spawn_self_hosted_event_push_with_media(
+                    &app_h,
+                    &webdav_cfg,
+                    &mgr.self_hosted_rt,
+                    Some(app_data_dir.clone()),
+                    "group_message_upsert",
+                    format!("{group_id}:{mid}"),
+                    payload,
+                  );
                 }
+                emitted_snap = Some(Self::snapshot_from_locked(&locked));
               }
             }
           } else {
@@ -2447,7 +2513,8 @@ impl SessionManager {
         }
 
         if any_new_or_grown {
-          idle_deadline = (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
+          idle_deadline =
+            (tokio::time::Instant::now() + std::time::Duration::from_secs(600)).min(hard_deadline);
         }
         if let Some(snap_out) = emitted_snap {
           mgr.emit_snapshot(&app_h, &snap_out);
@@ -2554,11 +2621,8 @@ impl SessionManager {
 
   pub(super) fn cancel_group_cue_watcher_for_account(&self, cue_uuid: &str) -> bool {
     if let Ok(mut map) = self.group_cue_watchers.lock() {
-      let keys_to_remove: Vec<(String, String)> = map
-        .keys()
-        .filter(|(u, _)| u == cue_uuid)
-        .cloned()
-        .collect();
+      let keys_to_remove: Vec<(String, String)> =
+        map.keys().filter(|(u, _)| u == cue_uuid).cloned().collect();
       let mut removed = false;
       for k in keys_to_remove {
         if let Some(tx) = map.remove(&k) {
@@ -2690,7 +2754,12 @@ impl SessionManager {
             let mut msg_missing = false;
             {
               let mut locked = mgr.inner.lock().await;
-              if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+              if let Some(g) = locked
+                .store
+                .group_chats
+                .iter_mut()
+                .find(|g| g.id == group_id)
+              {
                 if let Some(existing) = g.messages.iter_mut().find(|gm| gm.id == initial_msg_id) {
                   let mut mutated = false;
                   if !clean_text.trim().is_empty() && clean_text.trim() != existing.content.trim() {
@@ -3030,7 +3099,12 @@ impl SessionManager {
     }
     let snap = {
       let mut locked = self.inner.lock().await;
-      let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) else {
+      let Some(g) = locked
+        .store
+        .group_chats
+        .iter_mut()
+        .find(|g| g.id == group_id)
+      else {
         return;
       };
       let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) else {

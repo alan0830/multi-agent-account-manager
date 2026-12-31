@@ -33,6 +33,7 @@
     },
     "windows": {
       "nsis": {
+        "installMode": "both",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "template": "nsis/installer.nsi",

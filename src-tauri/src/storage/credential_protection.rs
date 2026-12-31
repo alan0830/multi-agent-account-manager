@@ -27,7 +27,7 @@ pub(crate) fn protect_for_disk(plaintext: &[u8]) -> Result<Vec<u8>, String> {
   #[cfg(windows)]
   {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let ciphertext = dpapi::transform(plaintext, true)?;
+    let ciphertext = dpapi::transform(plaintext, true, dpapi::CRYPTPROTECT_UI_FORBIDDEN)?;
     let mut out = PREFIX.to_vec();
     out.extend_from_slice(STANDARD.encode(ciphertext).as_bytes());
     Ok(out)
@@ -50,13 +50,20 @@ pub(crate) fn unprotect_from_disk(stored: &[u8]) -> Result<Vec<u8>, String> {
     let bytes = STANDARD
       .decode(ciphertext)
       .map_err(|_| "本機憑據加密格式無效".to_string())?;
-    dpapi::transform(&bytes, false)
+    dpapi::transform(&bytes, false, dpapi::CRYPTPROTECT_UI_FORBIDDEN)
   }
   #[cfg(not(windows))]
   {
     let _ = ciphertext;
     Err("本機憑據受 Windows DPAPI 保護，請在原 Windows 使用者下解鎖或使用加密同步".to_string())
   }
+}
+
+/// Decrypt an existing browser-provided raw DPAPI blob without interpreting
+/// the MAAM persistence envelope. Preserve the browser caller's flags.
+#[cfg(windows)]
+pub(crate) fn unprotect_raw_dpapi(bytes: &[u8]) -> Result<Vec<u8>, String> {
+  dpapi::transform(bytes, false, 0)
 }
 
 fn replace_file(path: &Path, plaintext: &[u8]) -> Result<(), String> {
@@ -152,7 +159,7 @@ mod dpapi {
     data: *mut u8,
   }
 
-  const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+  pub(super) const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
   #[link(name = "crypt32")]
   extern "system" {
     fn CryptProtectData(
@@ -179,7 +186,7 @@ mod dpapi {
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
   }
 
-  pub(super) fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+  pub(super) fn transform(bytes: &[u8], protect: bool, flags: u32) -> Result<Vec<u8>, String> {
     let size = u32::try_from(bytes.len()).map_err(|_| "本機憑據資料過大".to_string())?;
     let input = DataBlob {
       size,
@@ -199,7 +206,7 @@ mod dpapi {
           ptr::null(),
           ptr::null_mut(),
           ptr::null(),
-          CRYPTPROTECT_UI_FORBIDDEN,
+          flags,
           &mut output,
         )
       } else {
@@ -209,7 +216,7 @@ mod dpapi {
           ptr::null(),
           ptr::null_mut(),
           ptr::null(),
-          CRYPTPROTECT_UI_FORBIDDEN,
+          flags,
           &mut output,
         )
       }
@@ -246,6 +253,18 @@ mod tests {
   #[test]
   fn rejects_corrupt_envelope_instead_of_falling_back_to_plaintext() {
     assert!(unprotect_from_disk(b"MAAM-DPAPI-V1:!invalid").is_err());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_raw_blob_roundtrip_rejects_invalid_input() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let plaintext = b"fictional-dpapi-key";
+    let disk = protect_for_disk(plaintext).unwrap();
+    let ciphertext = STANDARD.decode(disk.strip_prefix(PREFIX).unwrap()).unwrap();
+    assert_eq!(unprotect_raw_dpapi(&ciphertext).unwrap(), plaintext);
+    assert!(unprotect_raw_dpapi(b"invalid-test").is_err());
   }
 
   #[cfg(windows)]

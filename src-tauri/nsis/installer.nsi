@@ -121,8 +121,12 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !else if "${ARCH}" == "arm64"
     !define MULTIUSER_USE_PROGRAMFILES64
   !endif
+  ; Keep the old current-user installation default, even when an elevated
+  ; updater launches with no mode flag. All prior and new uninstall records
+  ; include DisplayVersion; old currentUser releases lack a CurrentUser flag.
+  !define MULTIUSER_INSTALLMODE_DEFAULT_CURRENTUSER
   !define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_KEY "${UNINSTKEY}"
-  !define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME "CurrentUser"
+  !define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME "DisplayVersion"
   !define MULTIUSER_INSTALLMODEPAGE_SHOWUSERNAME
   !define MULTIUSER_INSTALLMODE_FUNCTION RestorePreviousInstallLocation
   !define MULTIUSER_EXECUTIONLEVEL Highest
@@ -484,7 +488,7 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
   IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(maamDeleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
   Pop $DeleteAppDataCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
   SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
@@ -514,6 +518,9 @@ LangString choowHowToInstall 0 ""
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+; Make the retention default explicit; checkbox remains unchecked by default.
+LangString maamDeleteAppData ${LANG_TRADCHINESE} "刪除本機資料（未勾選即保留）"
+LangString maamDeleteAppData ${LANG_ENGLISH} "Delete local data (otherwise keep it)"
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -1021,8 +1028,26 @@ SectionEnd
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  StrCmp $4 "" +2 0
+  ${If} $4 != ""
     StrCpy $INSTDIR $4
+  ${Else}
+    ; MultiUser normally chooses LocalAppData\Programs for a first per-user
+    ; install. Preserve the fork's existing LocalAppData\MAAM Taiwan default.
+    ; Only replace the mode-generated default, not a custom selected path.
+    !if "${INSTALLMODE}" == "both"
+      ${If} $MultiUser.InstallMode == "CurrentUser"
+        Push $5
+        GetKnownFolderPath $5 {5CD7AEE2-2219-4A67-B85D-6C9CE15660CB}
+        ${If} $5 == ""
+          StrCpy $5 "$LOCALAPPDATA\Programs"
+        ${EndIf}
+        ${If} $INSTDIR == "$5\${INSTALLDIRNAME}"
+          StrCpy $INSTDIR "$LOCALAPPDATA\${INSTALLDIRNAME}"
+        ${EndIf}
+        Pop $5
+      ${EndIf}
+    !endif
+  ${EndIf}
 FunctionEnd
 
 Function Skip

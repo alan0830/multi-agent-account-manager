@@ -1,5 +1,6 @@
 #[cfg(has_local_extensions)]
 #[path = "extensions_local/mod.rs"]
+#[rustfmt::skip]
 mod local;
 
 #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -34,7 +35,9 @@ pub async fn verify_remote_control_sync_access(
   #[cfg(not(has_local_extensions))]
   {
     let _ = (app, sync_url);
-    Err("当前同步服务暂不支持远程指令控制电脑，仅支持同步账号、Cookie、代理池与聊天记录".to_string())
+    Err(
+      "当前同步服务暂不支持远程指令控制电脑，仅支持同步账号、Cookie、代理池与聊天记录".to_string(),
+    )
   }
 }
 
@@ -49,7 +52,14 @@ pub fn spawn_inbound_remote_tool_call(
 ) {
   #[cfg(has_local_extensions)]
   {
-    local::remote_control::spawn_inbound_tool_call(app, webdav, rt, cu_settings, local_dev_id, call);
+    local::remote_control::spawn_inbound_tool_call(
+      app,
+      webdav,
+      rt,
+      cu_settings,
+      local_dev_id,
+      call,
+    );
   }
   #[cfg(not(has_local_extensions))]
   {
@@ -184,7 +194,10 @@ pub struct SyncPluginReconcileSummary {
   pub pending_manual: Vec<String>,
 }
 
-#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+#[cfg_attr(
+  not(all(has_local_extensions, feature = "pro-plugins")),
+  allow(dead_code)
+)]
 pub fn has_plugin_runtime() -> bool {
   cfg!(all(has_local_extensions, feature = "pro-plugins"))
 }
@@ -544,10 +557,7 @@ pub async fn ensure_fingerprint_tab_mode(port: u16, tab_id: &str, mode: &str) {
 }
 
 #[cfg_attr(not(all(desktop, has_local_extensions)), allow(dead_code))]
-pub fn is_fp_browser_recently_opened(
-  key: &crate::storage::AccountKey,
-  within_ms: u64,
-) -> bool {
+pub fn is_fp_browser_recently_opened(key: &crate::storage::AccountKey, within_ms: u64) -> bool {
   #[cfg(all(desktop, has_local_extensions))]
   {
     local::fp_group::is_fp_browser_recently_opened(key, within_ms)
@@ -560,10 +570,7 @@ pub fn is_fp_browser_recently_opened(
 }
 
 #[cfg_attr(not(all(desktop, has_local_extensions)), allow(dead_code))]
-pub fn take_fp_browser_recently_opened(
-  key: &crate::storage::AccountKey,
-  within_ms: u64,
-) -> bool {
+pub fn take_fp_browser_recently_opened(key: &crate::storage::AccountKey, within_ms: u64) -> bool {
   #[cfg(all(desktop, has_local_extensions))]
   {
     local::fp_group::take_fp_browser_recently_opened(key, within_ms)
@@ -575,7 +582,10 @@ pub fn take_fp_browser_recently_opened(
   }
 }
 
-#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+#[cfg_attr(
+  not(all(has_local_extensions, feature = "pro-plugins")),
+  allow(dead_code)
+)]
 pub fn invalidate_plugin_session_tokens(
   app_data_dir: &std::path::Path,
   provider_id: &crate::providers::ProviderId,

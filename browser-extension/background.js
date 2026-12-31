@@ -1,4 +1,10 @@
-importScripts("cdp_engine.js");
+importScripts("browser_security.js");
+const security = self.MaamBrowserSecurity;
+const SESSION_TOKEN_KEY = "maam_bridge_token_session";
+let authChallenge = null;
+let authTimeout = null;
+let geminiLoginTabs = new Set();
+
 
 const DEFAULT_CONFIG = {
   port: 17865,
@@ -15,18 +21,18 @@ const DNR_RULE_IDS = [101, 102, 103];
 let currentLang = /^zh(?:[-_]|$)/i.test(
   (chrome.i18n?.getUILanguage?.() || navigator.language || "").trim()
 )
-  ? "zh"
+  ? (/zh[-_](?:TW|HK|MO|Hant)/i.test(navigator.language || "") ? "zh-TW" : "zh")
   : "en";
 
-function trBg(zh, en) {
-  return currentLang === "en" ? en : zh;
+function trBg(zh, en, tw) {
+  return currentLang === "en" ? en : currentLang === "zh-TW" ? tw : zh;
 }
 
 void chrome.storage.local
   .get(PANEL_LANG_KEY)
   .then((res) => {
     const l = res?.[PANEL_LANG_KEY];
-    if (l === "zh" || l === "en") {
+    if (l === "zh" || l === "zh-TW" || l === "en") {
       currentLang = l;
     }
   })
@@ -35,7 +41,7 @@ void chrome.storage.local
 chrome.storage?.onChanged?.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   const nextLang = changes?.[PANEL_LANG_KEY]?.newValue;
-  if (nextLang === "zh" || nextLang === "en") {
+  if (nextLang === "zh" || nextLang === "zh-TW" || nextLang === "en") {
     currentLang = nextLang;
   }
 });
@@ -63,20 +69,20 @@ const pendingNoteRpc = new Map();
 function callNoteRpc(payload, timeoutMs = 12000) {
   if (connectionStatus !== "connected") {
     return Promise.reject(
-      new Error(trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop"))
+      new Error(trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop", "尚未連線至本機 MAAM Taiwan 桌面端"))
     );
   }
   const requestId = `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingNoteRpc.delete(requestId);
-      reject(new Error(trBg("请求叠号笔记本超时", "Notebook request timed out")));
+      reject(new Error(trBg("请求叠号笔记本超时", "Notebook request timed out", "MAAM Taiwan 筆記本請求逾時")));
     }, timeoutMs);
     pendingNoteRpc.set(requestId, { resolve, reject, timer });
     if (!sendWs({ ...payload, requestId })) {
       clearTimeout(timer);
       pendingNoteRpc.delete(requestId);
-      reject(new Error(trBg("WebSocket 未连接", "WebSocket not connected")));
+      reject(new Error(trBg("WebSocket 未连接", "WebSocket not connected", "WebSocket 未連線")));
     }
   });
 }
@@ -106,31 +112,66 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Keep the token in the extension's session-only trusted storage. Existing
+// persisted bearer tokens are removed on migration, not silently reused.
 async function loadConfig() {
   try {
+    if (chrome.storage.local.setAccessLevel) {
+      await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    }
+    if (chrome.storage.session?.setAccessLevel) {
+      await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    }
     const res = await chrome.storage.local.get(STORAGE_CONFIG_KEY);
     const saved = res?.[STORAGE_CONFIG_KEY];
-    if (saved && typeof saved === "object") {
-      currentConfig = {
-        port: Number(saved.port) >= 1024 && Number(saved.port) <= 65535 ? Number(saved.port) : 17865,
-        token: typeof saved.token === "string" ? saved.token.trim() : "",
-      };
+    if (saved && Object.hasOwn(saved, "token")) {
+      await chrome.storage.local.set({ [STORAGE_CONFIG_KEY]: { port: saved.port } });
     }
+    const session = await chrome.storage.session.get(SESSION_TOKEN_KEY);
+    currentConfig = {
+      port: Number(saved?.port) >= 1024 && Number(saved?.port) <= 65535 ? Number(saved.port) : 17865,
+      token: security.isPairToken(session?.[SESSION_TOKEN_KEY]) ? session[SESSION_TOKEN_KEY] : "",
+    };
   } catch {
     currentConfig = { ...DEFAULT_CONFIG };
   }
   return currentConfig;
 }
 
+function publicConfig() {
+  return { port: currentConfig.port, hasToken: Boolean(currentConfig.token) };
+}
+
 async function saveConfig(next) {
   const port = Number(next?.port);
-  currentConfig = {
+  const token = typeof next?.token === "string" ? next.token.trim() : "";
+  if (token && !security.isPairToken(token)) throw new Error(trBg("配对密钥格式无效", "Invalid pair token format", "配對金鑰格式無效"));
+  const cfg = {
     port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 17865,
-    token: typeof next?.token === "string" ? next.token.trim() : "",
+    token,
   };
-  await chrome.storage.local.set({ [STORAGE_CONFIG_KEY]: currentConfig });
-  return currentConfig;
+  try {
+    await chrome.storage.local.set({ [STORAGE_CONFIG_KEY]: { port: cfg.port } });
+    if (token) await chrome.storage.session.set({ [SESSION_TOKEN_KEY]: token });
+    else await chrome.storage.session.remove(SESSION_TOKEN_KEY);
+    currentConfig = cfg;
+  } catch {
+    // Never keep a token in memory after failure to store/clear the session.
+    currentConfig = { ...DEFAULT_CONFIG };
+    await chrome.storage.session?.remove(SESSION_TOKEN_KEY).catch(() => {});
+    const old = ws;
+    ws = null;
+    authChallenge = null;
+    geminiLoginTabs.clear();
+    accounts = [];
+    if (old) old.close();
+    connectionStatus = "disconnected";
+    await cleanupAutomationSession();
+    throw new Error(trBg("无法保存安全配对会话", "Unable to save secure pairing session", "無法儲存安全配對工作階段"));
+  }
+  return publicConfig();
 }
+
 
 function broadcastToUi(payload) {
   chrome.runtime.sendMessage(payload).catch(() => {});
@@ -295,7 +336,7 @@ function broadcastState() {
     type: "bridge_state",
     connectionStatus,
     lastError,
-    config: currentConfig,
+    config: publicConfig(),
     accounts,
     activeTask,
     activeEngine,
@@ -357,6 +398,10 @@ async function connectWs(force = false) {
     reconnectTimer = null;
   }
   if (!currentConfig.token) {
+    authChallenge = null;
+    geminiLoginTabs.clear();
+    accounts = [];
+    await cancelCurrentTask();
     if (ws) {
       try {
         ws.close();
@@ -376,7 +421,14 @@ async function connectWs(force = false) {
       ws.close();
     } catch {}
     ws = null;
+    accounts = [];
+    if (isTaskBusy()) {
+      activeTask = { ...activeTask, status: "cancelled", pendingApproval: null, pendingUserPrompt: null };
+      await cleanupAutomationSession();
+    }
   }
+  authChallenge = null;
+  geminiLoginTabs.clear();
 
   const reachable = await probeBridgeHealth(currentConfig.port);
   if (mySeq !== connectSeq) return;
@@ -415,11 +467,17 @@ async function connectWs(force = false) {
     if (ws !== socket) return;
     connectionStatus = "authenticating";
     broadcastState();
-    sendWs({
-      type: "auth",
-      token: currentConfig.token,
-      extensionVersion: chrome.runtime.getManifest()?.version || "0.2.0",
-    });
+    authChallenge = { clientNonce: security.nonce(), verified: false, processing: false, socket };
+    clearTimeout(authTimeout);
+    authTimeout = setTimeout(() => {
+      if (ws === socket && connectionStatus === "authenticating") {
+        connectionStatus = "auth_failed";
+        lastError = trBg("本地服务验证超时，请重新配对。", "Local service authentication timed out. Pair again.", "本機服務驗證逾時，請重新配對。");
+        broadcastState();
+        socket.close();
+      }
+    }, 6000);
+    sendWs({ type: "auth_begin", clientNonce: authChallenge.clientNonce });
   });
 
   socket.addEventListener("message", (event) => {
@@ -436,13 +494,16 @@ async function connectWs(force = false) {
   socket.addEventListener("close", (ev) => {
     if (ws !== socket) return;
     ws = null;
+    clearTimeout(authTimeout);
+    authChallenge = null;
+    geminiLoginTabs.clear();
     if (connectionStatus !== "auth_failed") {
       connectionStatus = "disconnected";
     }
     for (const entry of pendingNoteRpc.values()) {
       clearTimeout(entry.timer);
       entry.reject(
-        new Error(trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop"))
+        new Error(trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop", "與 MAAM Taiwan 桌面端的連線已中斷"))
       );
     }
     pendingNoteRpc.clear();
@@ -459,7 +520,7 @@ async function connectWs(force = false) {
         pendingUserPrompt: null,
         error:
           ev?.reason ||
-          trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop"),
+          trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop", "與 MAAM Taiwan 桌面端的連線已中斷"),
       };
     }
     void cleanupAutomationSession();
@@ -472,7 +533,7 @@ async function connectWs(force = false) {
   socket.addEventListener("error", () => {
     if (ws !== socket) return;
     if (connectionStatus === "connecting") {
-      lastError = trBg("无法连接到本地叠号桌面端", "Unable to connect to Diehao Desktop");
+      lastError = trBg("无法连接到本地叠号桌面端", "Unable to connect to Diehao Desktop", "無法連線至本機 MAAM Taiwan 桌面端");
     }
   });
 }
@@ -483,6 +544,8 @@ async function resolveTargetTab(preferredTabId) {
       const tab = await chrome.tabs.get(preferredTabId);
       if (tab && tab.id) return tab;
     } catch {}
+    // A closed task tab must not redirect the task to an unrelated active tab.
+    return null;
   }
   if (typeof activeAgentTabId === "number") {
     try {
@@ -497,8 +560,19 @@ async function resolveTargetTab(preferredTabId) {
 }
 
 function isScriptableUrl(url) {
-  return typeof url === "string" && (url.startsWith("http://") || url.startsWith("https://"));
+  return security.sitePattern(url) !== null;
 }
+
+async function requireSiteGrant(url) {
+  if (!await security.granted(security.sitePattern(url))) {
+    throw new Error(trBg(
+      "未授权目标网站，请在侧栏设置明确授权网站后重试。",
+      "Site access is not granted. Authorize this site in the side panel first.",
+      "尚未授權目標網站，請在側欄設定明確授權網站後重試。"
+    ));
+  }
+}
+
 
 function syncManagedTabNetworkGuard() {
   if (!chrome.declarativeNetRequest?.updateSessionRules) return Promise.resolve();
@@ -561,14 +635,17 @@ async function syncTabOverlay(tabId, stateOpts) {
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!tab || !isScriptableUrl(tab.url || "")) return;
+    await requireSiteGrant(tab.url);
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ["takeover_overlay.js"],
     });
     await chrome.scripting.executeScript({
       target: { tabId },
-      func: (opts) => window.__diehaoOverlay?.show(opts),
-      args: [{ ...stateOpts, lang: stateOpts?.lang || currentLang }],
+      func: (opts, origin) => {
+        if (location.origin === origin) window.__diehaoOverlay?.show(opts);
+      },
+      args: [{ ...stateOpts, lang: stateOpts?.lang || currentLang }, new URL(tab.url).origin],
     });
   } catch {}
 }
@@ -590,7 +667,6 @@ async function cleanupAutomationSession() {
   takeoverPaused = false;
   activeEngine = "";
   await Promise.allSettled([
-    self.DiehaoCdpEngine ? self.DiehaoCdpEngine.detachAll() : Promise.resolve(),
     syncManagedTabNetworkGuard(),
     ...ids.map((id) => hideTabOverlay(id)),
   ]);
@@ -603,26 +679,28 @@ function currentOverlayLabel(actionDetail) {
   const who = acc ? acc.alias : "AI";
   const engineTag = activeEngine === "cdp" ? "CDP" : "DOM";
   return actionDetail
-    ? trBg(`叠号 (${engineTag}) · ${who}：${actionDetail}`, `Diehao (${engineTag}) · ${who}: ${actionDetail}`)
-    : trBg(`叠号 (${engineTag}) · ${who} 正在操控页面…`, `Diehao (${engineTag}) · ${who} controlling page…`);
+    ? trBg(`叠号 (${engineTag}) · ${who}：${actionDetail}`, `Diehao (${engineTag}) · ${who}: ${actionDetail}`, `MAAM Taiwan (${engineTag}) · ${who}：${actionDetail}`)
+    : trBg(`叠号 (${engineTag}) · ${who} 正在操控页面…`, `Diehao (${engineTag}) · ${who} controlling page…`, `MAAM Taiwan (${engineTag}) · ${who} 正在操控網頁…`);
 }
 
-chrome.webNavigation?.onCommitted?.addListener((details) => {
-  if (details.frameId !== 0) return;
+// Tab updates replace the broad webNavigation permission. Host metadata is
+// available only for granted sites (or the user-invoked activeTab).
+chrome.tabs?.onUpdated?.addListener((tabId, change, tab) => {
+  if (!change.url && change.status !== "complete") return;
   if (!activeTask || activeTask.mode !== "agent") return;
   const st = activeTask.status;
   if (st !== "running" && st !== "waiting_user" && st !== "waiting_approval") return;
-  if (!controlledTabIds.has(details.tabId) || !isScriptableUrl(details.url || "")) return;
-  void syncTabOverlay(details.tabId, {
+  if (!controlledTabIds.has(tabId) || !isScriptableUrl(tab.url || "")) return;
+  void syncTabOverlay(tabId, {
     mode: takeoverPaused || st === "waiting_user" ? "takeover" : "running",
-    label:
-      takeoverPaused || st === "waiting_user"
-        ? trBg("已暂停 AI · 人工接管中，操作完成后点恢复", "AI Paused · Manual takeover active")
-        : currentOverlayLabel(trBg("页面导航加载中…", "Navigating…")),
+    label: takeoverPaused || st === "waiting_user"
+      ? trBg("已暂停 AI · 人工接管中，操作完成后点恢复", "AI Paused · Manual takeover active", "已暫停 AI · 人工接管中，操作完成後點選恢復")
+      : currentOverlayLabel(trBg("页面导航加载中…", "Navigating…", "網頁載入中…")),
   });
 });
 
 chrome.tabs?.onRemoved?.addListener((tabId) => {
+  geminiLoginTabs.delete(tabId);
   if (controlledTabIds.delete(tabId)) {
     void syncManagedTabNetworkGuard();
   }
@@ -639,13 +717,16 @@ async function collectDomSnapshot(tab, opts = {}) {
 
   const execRes = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    func: (options) => window.__diehaoBridge?.collectSnapshot(options),
-    args: [{ maxTextChars: opts.maxTextChars || 6000, maxElements: opts.maxElements || 80 }],
+    func: (options, origin) => {
+      if (location.origin !== origin) return null;
+      return window.__diehaoBridge?.collectSnapshot(options);
+    },
+    args: [{ maxTextChars: opts.maxTextChars || 6000, maxElements: opts.maxElements || 80 }, new URL(tab.url).origin],
   });
 
   const snapshot = execRes?.[0]?.result;
   if (!snapshot) {
-    throw new Error(trBg("未能提取当前页面内容", "Failed to extract page content"));
+    throw new Error(trBg("未能提取当前页面内容", "Failed to extract page content", "無法擷取目前網頁內容"));
   }
 
   let screenshotBase64 = null;
@@ -654,13 +735,21 @@ async function collectDomSnapshot(tab, opts = {}) {
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: () => window.__diehaoBridge?.setRedaction?.(true),
+        func: (origin) => {
+          if (location.origin === origin) window.__diehaoBridge?.setRedaction?.(true);
+        },
+        args: [new URL(tab.url).origin],
       });
       await delay(40);
+      const before = (await chrome.tabs.query({ windowId: tab.windowId, active: true }))[0];
+      if (before?.id !== tab.id || before.url !== tab.url) throw new Error("Active tab changed");
+      await requireSiteGrant(before.url);
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
         format: "jpeg",
         quality: 68,
       });
+      const after = (await chrome.tabs.query({ windowId: tab.windowId, active: true }))[0];
+      if (after?.id !== tab.id || after.url !== tab.url) throw new Error("Active tab changed");
       if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
         const comma = dataUrl.indexOf(",");
         if (comma > 0) {
@@ -691,34 +780,26 @@ async function collectDomSnapshot(tab, opts = {}) {
 async function collectTabSnapshot(tabId, opts = {}) {
   const tab = await resolveTargetTab(tabId);
   if (!tab || !tab.id) {
-    throw new Error(trBg("未找到可读取的浏览器标签页", "No readable browser tab found"));
+    throw new Error(trBg("未找到可读取的浏览器标签页", "No readable browser tab found", "找不到可讀取的瀏覽器分頁"));
   }
   if (!isScriptableUrl(tab.url || "")) {
     throw new Error(
       trBg(
-        `当前页面不支持读取或操作 (${tab.url || "restricted"})`,
-        `This page does not allow reading or automation (${tab.url || "restricted"})`
+        "当前页面不支持读取或操作",
+        "This page does not allow reading or automation",
+        "目前網頁不支援讀取或操作"
       )
     );
   }
 
-  const preferCdp = Boolean(opts.preferCdp) && !takeoverPaused;
-  let snapshot = null;
-  if (preferCdp && self.DiehaoCdpEngine) {
-    try {
-      snapshot = await self.DiehaoCdpEngine.collectSnapshotCdp(tab.id, opts);
-    } catch {
-      snapshot = null;
-    }
-  }
-  if (!snapshot) {
-    snapshot = await collectDomSnapshot(tab, opts);
-  }
+  await requireSiteGrant(tab.url);
+  const agentMode = Boolean(opts.preferCdp) && !takeoverPaused;
+  const snapshot = await collectDomSnapshot(tab, opts);
 
   if (opts.updateGlobalEngine !== false) {
     activeEngine = snapshot.engine || "dom";
   }
-  if (preferCdp) {
+  if (agentMode) {
     activeAgentTabId = tab.id;
     trackControlledTab(tab.id);
     void syncTabOverlay(tab.id, {
@@ -728,12 +809,13 @@ async function collectTabSnapshot(tabId, opts = {}) {
   }
 
   const allTabs = await chrome.tabs.query({ windowId: tab.windowId });
-  const tabsSummary = allTabs.slice(0, 12).map((t) => ({
-    id: t.id,
-    title: t.title || "",
-    url: t.url || "",
-    active: Boolean(t.active),
-  }));
+  // Do not expose the URL/title of pages that have not been explicitly granted.
+  const tabsSummary = [];
+  for (const t of allTabs) {
+    if (tabsSummary.length >= 12) break;
+    if (!await security.granted(security.sitePattern(t.url))) continue;
+    tabsSummary.push({ id: t.id, title: t.title || "", url: t.url || "", active: Boolean(t.active) });
+  }
 
   broadcastState();
 
@@ -777,9 +859,11 @@ async function executeBrowserAction(tabId, action, opts = {}) {
   if (kind === "open_tab") {
     const targetUrl = String(action?.url || "").trim();
     if (!isScriptableUrl(targetUrl)) {
-      return { ok: false, error: trBg("仅允许打开 http/https 链接", "Only http/https URLs are allowed") };
+      return { ok: false, error: trBg("仅允许打开 http/https 链接", "Only http/https URLs are allowed", "僅允許開啟 http/https 連結") };
     }
+    await requireSiteGrant(targetUrl);
     const cur = await resolveTargetTab(tabId);
+    if (!cur) return { ok: false, error: trBg("任务标签页已关闭", "Task tab was closed", "任務分頁已關閉") };
     const created = await chrome.tabs.create({
       url: targetUrl,
       active: true,
@@ -793,26 +877,28 @@ async function executeBrowserAction(tabId, action, opts = {}) {
       const snap = await collectTabSnapshot(created.id, { includeScreenshot, preferCdp });
       return { ok: true, detail: `opened tab ${created.id}`, snapshot: snap };
     }
-    return { ok: false, error: trBg("打开新标签页失败", "Failed to open new tab") };
+    return { ok: false, error: trBg("打开新标签页失败", "Failed to open new tab", "開啟新分頁失敗") };
   }
 
   if (kind === "switch_tab") {
     const targetId = Number(action?.tabId ?? action?.tab_id);
     if (!Number.isInteger(targetId)) {
-      return { ok: false, error: trBg("无效的标签页 ID", "Invalid tab ID") };
+      return { ok: false, error: trBg("无效的标签页 ID", "Invalid tab ID", "無效的分頁 ID") };
     }
     const cur = await resolveTargetTab(tabId);
     const targetTab = await chrome.tabs.get(targetId).catch(() => null);
     if (!targetTab) {
-      return { ok: false, error: trBg("目标标签页不存在或已关闭", "Target tab does not exist or was closed") };
+      return { ok: false, error: trBg("目标标签页不存在或已关闭", "Target tab does not exist or was closed", "目標分頁不存在或已關閉") };
     }
     if (
       cur &&
       targetTab.windowId !== cur.windowId &&
       !controlledTabIds.has(targetId)
     ) {
-      return { ok: false, error: trBg("不允许切换到未授权窗口的标签页", "Cannot switch to a tab in an unauthorized window") };
+      return { ok: false, error: trBg("不允许切换到未授权窗口的标签页", "Cannot switch to a tab in an unauthorized window", "不允許切換至未授權視窗的分頁") };
     }
+    if (!cur) return { ok: false, error: trBg("任务标签页已关闭", "Task tab was closed", "任務分頁已關閉") };
+    await requireSiteGrant(targetTab.url);
     await chrome.tabs.update(targetId, { active: true });
     activeAgentTabId = targetId;
     await delay(250);
@@ -822,14 +908,16 @@ async function executeBrowserAction(tabId, action, opts = {}) {
 
   const tab = await resolveTargetTab(tabId);
   if (!tab || !tab.id) {
-    return { ok: false, error: trBg("未找到当前活动标签页", "No active browser tab found") };
+    return { ok: false, error: trBg("未找到当前活动标签页", "No active browser tab found", "找不到目前使用中的分頁") };
   }
 
   if (kind === "navigate") {
     const targetUrl = String(action?.url || "").trim();
     if (!isScriptableUrl(targetUrl)) {
-      return { ok: false, error: trBg("仅允许导航到 http/https 网页", "Only http/https URLs are allowed") };
+      return { ok: false, error: trBg("仅允许导航到 http/https 网页", "Only http/https URLs are allowed", "僅允許前往 http/https 網頁") };
     }
+    await requireSiteGrant(tab.url);
+    await requireSiteGrant(targetUrl);
     trackControlledTab(tab.id);
     await chrome.tabs.update(tab.id, { url: targetUrl });
     await waitForTabLoad(tab.id, 9000);
@@ -839,6 +927,7 @@ async function executeBrowserAction(tabId, action, opts = {}) {
   }
 
   if (kind === "go_back") {
+    await requireSiteGrant(tab.url);
     await chrome.tabs.goBack(tab.id).catch(() => {});
     await delay(600);
     const snap = await collectTabSnapshot(tab.id, { includeScreenshot, preferCdp });
@@ -846,7 +935,7 @@ async function executeBrowserAction(tabId, action, opts = {}) {
   }
 
   if (!isScriptableUrl(tab.url || "")) {
-    return { ok: false, error: trBg("当前页面不支持执行页面操作", "Actions are not supported on this page") };
+    return { ok: false, error: trBg("当前页面不支持执行页面操作", "Actions are not supported on this page", "目前網頁不支援網頁操作") };
   }
 
   void syncTabOverlay(tab.id, {
@@ -854,35 +943,20 @@ async function executeBrowserAction(tabId, action, opts = {}) {
     label: currentOverlayLabel(`${kind} ${action?.elementId || action?.key || ""}`.trim()),
   });
 
-  let actRes = null;
-  const usesElementId = Boolean(action?.elementId || action?.element_id);
-  const cdpActive =
-    preferCdp &&
-    self.DiehaoCdpEngine &&
-    (activeEngine === "cdp" || self.DiehaoCdpEngine.isAttached(tab.id));
-  if (cdpActive) {
-    try {
-      actRes = await self.DiehaoCdpEngine.performActionCdp(tab.id, action);
-    } catch (err) {
-      actRes = usesElementId ? { ok: false, error: String(err?.message || err) } : null;
-    }
-  }
-
-  if (!actRes && !(cdpActive && usesElementId)) {
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ["content_bridge.js"],
-    });
-    const resList = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: (act) => window.__diehaoBridge?.performAction(act),
-      args: [action],
-    });
-    actRes = resList?.[0]?.result || { ok: false, error: trBg("页面脚本未返回结果", "Page script returned no result") };
-  }
-  if (!actRes) {
-    actRes = { ok: false, error: trBg("CDP 元素操作未能完成，请重试或重新读取页面", "CDP action did not complete; retry or refresh snapshot") };
-  }
+  await requireSiteGrant(tab.url);
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    files: ["content_bridge.js"],
+  });
+  const resList = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: (act, origin, lang) => {
+      if (location.origin !== origin) return { ok: false, error: lang === "zh-TW" ? "網頁來源已切換" : lang === "zh" ? "网页来源已切换" : "Page origin changed" };
+      return window.__diehaoBridge?.performAction(act, lang);
+    },
+    args: [action, new URL(tab.url).origin, currentLang],
+  });
+  const actRes = resList?.[0]?.result || { ok: false, error: trBg("页面脚本未返回结果", "Page script returned no result", "網頁指令碼未傳回結果") };
 
   await delay(kind === "click" || action?.pressEnter ? 650 : 250);
 
@@ -909,17 +983,13 @@ async function triggerUserTakeover() {
   if (activeTask.status !== "running" && activeTask.status !== "waiting_approval") return;
 
   takeoverPaused = true;
-  if (typeof activeAgentTabId === "number" && self.DiehaoCdpEngine) {
-    await self.DiehaoCdpEngine.detach(activeAgentTabId);
-  }
   activeTask = {
     ...activeTask,
     status: "waiting_user",
     pendingApproval: null,
     pendingUserPrompt: trBg(
       "已切换为人工接管。请直接在网页完成登录/验证或操作，完成后点击「继续执行」。",
-      "Switched to manual takeover. Complete sign-in, CAPTCHA, or steps in the page, then click Continue."
-    ),
+      "Switched to manual takeover. Complete sign-in, CAPTCHA, or steps in the page, then click Continue.", "已切換為人工接管。請直接在網頁完成登入／驗證或操作，完成後點選「繼續執行」。"),
   };
   broadcastState();
   if (typeof activeAgentTabId === "number") {
@@ -927,8 +997,7 @@ async function triggerUserTakeover() {
       mode: "takeover",
       label: trBg(
         "已暂停 AI · 人工接管中，操作完成后点「交还 AI 继续」",
-        "AI Paused · Manual takeover active — click Hand Back when done"
-      ),
+        "AI Paused · Manual takeover active — click Hand Back when done", "已暫停 AI · 人工接管中，操作完成後點選「交還 AI 繼續」"),
     });
   }
   sendWs({
@@ -949,7 +1018,7 @@ async function resumeFromUserStep(note = "") {
   if (typeof activeAgentTabId === "number") {
     void syncTabOverlay(activeAgentTabId, {
       mode: "running",
-      label: currentOverlayLabel(trBg("恢复执行中…", "Resuming…")),
+      label: currentOverlayLabel(trBg("恢复执行中…", "Resuming…", "恢復執行中…")),
     });
   }
   sendWs({
@@ -978,7 +1047,26 @@ async function cancelCurrentTask() {
 
 async function handleServerMessage(msg) {
   const type = msg?.type;
-  if (type === "auth_ok") {
+  if (type === "auth_challenge" && connectionStatus === "authenticating" && authChallenge && !authChallenge.processing) {
+    const challenge = authChallenge;
+    challenge.processing = true;
+    try {
+      const proof = await security.verifyServerAndProof(currentConfig.token, challenge.clientNonce, msg.serverNonce, msg.serverProof);
+      if (authChallenge !== challenge || ws !== challenge.socket) return;
+      challenge.verified = true;
+      sendWs({ type: "auth_proof", proof });
+    } catch {
+      if (authChallenge !== challenge || ws !== challenge.socket) return;
+      connectionStatus = "auth_failed";
+      lastError = trBg("本地服务验证失败；请检查桌面端并重新配对。", "Local service authentication failed. Check Desktop and pair again.", "本機服務驗證失敗，請檢查桌面端並重新配對。");
+      broadcastState();
+      ws?.close();
+    }
+    return;
+  }
+  if (type === "auth_ok" && connectionStatus === "authenticating" && authChallenge?.verified && authChallenge.socket === ws) {
+    clearTimeout(authTimeout);
+    authChallenge = null;
     reconnectAttempt = 0;
     connectionStatus = "connected";
     lastError = "";
@@ -991,10 +1079,13 @@ async function handleServerMessage(msg) {
   }
   if (type === "auth_error") {
     connectionStatus = "auth_failed";
-    lastError = msg.error || trBg("密钥校验失败", "Invalid pair token");
+    lastError = trBg("配对失败：请确认桌面端密钥及扩展版本。", "Pairing failed; verify Desktop token and extension version.", "配對失敗：請確認桌面端金鑰及擴充功能版本。");
     broadcastState();
+    ws?.close();
     return;
   }
+  // No browser actions, secret reads or data sharing from an unverified server.
+  if (connectionStatus !== "connected") return;
   if (type === "accounts_list") {
     accounts = Array.isArray(msg.accounts) ? msg.accounts : [];
     broadcastState();
@@ -1017,14 +1108,15 @@ async function handleServerMessage(msg) {
     const requestId = msg.requestId;
     const reqTaskId = msg.taskId;
     if (
-      (reqTaskId && cancelledTaskIds.has(reqTaskId)) ||
-      (reqTaskId && (!activeTask || activeTask.taskId !== reqTaskId || activeTask.status === "cancelled"))
+      !reqTaskId || cancelledTaskIds.has(reqTaskId) ||
+      !activeTask || activeTask.mode !== "agent" || activeTask.taskId !== reqTaskId ||
+      activeTask.status === "cancelled" || (typeof msg.tabId === "number" && msg.tabId !== activeAgentTabId)
     ) {
       sendWs({
         type: "snapshot_result",
         requestId,
         ok: false,
-        error: trBg("任务已取消", "Task cancelled"),
+        error: trBg("任务已取消", "Task cancelled", "任務已取消"),
       });
       return;
     }
@@ -1036,7 +1128,7 @@ async function handleServerMessage(msg) {
       });
       if (reqTaskId && cancelledTaskIds.has(reqTaskId)) {
         await cleanupAutomationSession();
-        sendWs({ type: "snapshot_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled") });
+        sendWs({ type: "snapshot_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled", "任務已取消") });
         return;
       }
       sendWs({ type: "snapshot_result", requestId, ok: true, snapshot: snap });
@@ -1055,17 +1147,18 @@ async function handleServerMessage(msg) {
     const requestId = msg.requestId;
     const reqTaskId = msg.taskId;
     if (
-      (reqTaskId && cancelledTaskIds.has(reqTaskId)) ||
+      !reqTaskId || cancelledTaskIds.has(reqTaskId) ||
       !activeTask ||
       activeTask.mode !== "agent" ||
       activeTask.status === "cancelled" ||
-      (reqTaskId && activeTask.taskId !== reqTaskId)
+      activeTask.taskId !== reqTaskId ||
+      (typeof msg.tabId === "number" && msg.tabId !== activeAgentTabId)
     ) {
       sendWs({
         type: "action_result",
         requestId,
         ok: false,
-        error: trBg("任务已取消", "Task cancelled"),
+        error: trBg("任务已取消", "Task cancelled", "任務已取消"),
       });
       return;
     }
@@ -1076,7 +1169,7 @@ async function handleServerMessage(msg) {
       });
       if (reqTaskId && cancelledTaskIds.has(reqTaskId)) {
         await cleanupAutomationSession();
-        sendWs({ type: "action_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled") });
+        sendWs({ type: "action_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled", "任務已取消") });
         return;
       }
       sendWs({ type: "action_result", requestId, ...result });
@@ -1130,7 +1223,8 @@ async function handleServerMessage(msg) {
           mode: "takeover",
           label: trBg(
             `高危操作待确认：${msg.approval?.actionLabel || ""}`,
-            `Approval needed: ${msg.approval?.actionLabel || ""}`
+            `Approval needed: ${msg.approval?.actionLabel || ""}`,
+            `高風險操作待確認：${msg.approval?.actionLabel || ""}`
           ),
         });
       }
@@ -1142,9 +1236,6 @@ async function handleServerMessage(msg) {
   if (type === "user_intervention_required") {
     if (activeTask && activeTask.taskId === msg.taskId) {
       takeoverPaused = true;
-      if (typeof activeAgentTabId === "number" && self.DiehaoCdpEngine) {
-        await self.DiehaoCdpEngine.detach(activeAgentTabId);
-      }
       activeTask = {
         ...activeTask,
         status: "waiting_user",
@@ -1152,16 +1243,14 @@ async function handleServerMessage(msg) {
           msg.message ||
           trBg(
             "请在浏览器完成当前操作后点击继续。",
-            "Complete the step in the browser and click Continue."
-          ),
+            "Complete the step in the browser and click Continue.", "請在瀏覽器完成目前操作後點選繼續。"),
       };
       if (typeof activeAgentTabId === "number") {
         void syncTabOverlay(activeAgentTabId, {
           mode: "takeover",
           label: trBg(
             "已暂停 AI · 人工接管中，操作完成后点「交还 AI 继续」",
-            "AI Paused · Manual takeover active — click Hand Back when done"
-          ),
+            "AI Paused · Manual takeover active — click Hand Back when done", "已暫停 AI · 人工接管中，操作完成後點選「交還 AI 繼續」"),
         });
       }
       broadcastToUi({ type: "task_event", event: msg, activeTask, activeEngine });
@@ -1191,7 +1280,7 @@ async function handleServerMessage(msg) {
       activeTask = {
         ...activeTask,
         status: msg.cancelled ? "cancelled" : "error",
-        error: msg.error || trBg("执行失败", "Execution failed"),
+        error: msg.error || trBg("执行失败", "Execution failed", "執行失敗"),
         pendingApproval: null,
         pendingUserPrompt: null,
       };
@@ -1203,28 +1292,18 @@ async function handleServerMessage(msg) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender?.id && sender.id !== chrome.runtime.id) {
-    return false;
-  }
   const kind = message?.type;
-  const isOverlayAction =
-    kind === "overlay_takeover" || kind === "overlay_resume" || kind === "overlay_stop";
-  if (isOverlayAction) {
-    const tabId = sender?.tab?.id;
-    if (typeof tabId !== "number" || !controlledTabIds.has(tabId)) {
-      sendResponse({ ok: false, error: "Forbidden" });
-      return false;
-    }
-  } else if (sender?.tab) {
+  const isOverlayAction = kind === "overlay_takeover" || kind === "overlay_resume" || kind === "overlay_stop";
+  if (!security.trustedSender(sender, chrome.runtime.id, chrome.runtime.getURL("sidepanel.html"), isOverlayAction, controlledTabIds)) {
     sendResponse({ ok: false, error: "Forbidden" });
     return false;
   }
   if (kind === "get_state") {
-    void loadConfig().then((cfg) => {
+    void loadConfig().then(() => {
       sendResponse({
         connectionStatus,
         lastError,
-        config: cfg,
+        config: publicConfig(),
         accounts,
         activeTask,
         activeEngine,
@@ -1259,7 +1338,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       connectionStatus = "disconnected";
       await connectWs(true);
       sendResponse({ ok: true, config: cfg, connectionStatus });
-    });
+    }).catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
 
@@ -1277,7 +1356,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (connectionStatus !== "connected") {
       sendResponse({
         ok: false,
-        error: trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop"),
+        error: trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop", "尚未連線至本機 MAAM Taiwan 桌面端"),
       });
       return false;
     }
@@ -1289,7 +1368,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ) {
       sendResponse({
         ok: false,
-        error: trBg("当前已有执行中的任务，请等待完成或先停止", "Another task is running; wait or stop it first"),
+        error: trBg("当前已有执行中的任务，请等待完成或先停止", "Another task is running; wait or stop it first", "目前已有執行中的任務，請等待完成或先停止"),
       });
       return false;
     }
@@ -1297,6 +1376,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void (async () => {
       await cleanupAutomationSession();
       const tab = await resolveTargetTab();
+      if (message.mode === "agent" || (message.mode === "chat" && message.includePageContext)) {
+        try { await requireSiteGrant(tab?.url); }
+        catch (err) { sendResponse({ ok: false, error: String(err?.message || err) }); return; }
+      }
       let initialSnapshot = null;
       if (message.mode === "chat" && message.includePageContext) {
         try {
@@ -1382,7 +1465,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.approved && typeof activeAgentTabId === "number") {
         void syncTabOverlay(activeAgentTabId, {
           mode: "running",
-          label: currentOverlayLabel(trBg("已允许，继续执行…", "Approved, continuing…")),
+          label: currentOverlayLabel(trBg("已允许，继续执行…", "Approved, continuing…", "已允許，繼續執行…")),
         });
       }
       broadcastState();
@@ -1446,24 +1529,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!bodyText) {
           sendResponse({
             ok: false,
-            error: trBg("当前网页未能提取到有效正文", "Could not extract readable text from this page"),
+            error: trBg("当前网页未能提取到有效正文", "Could not extract readable text from this page", "目前網頁無法擷取有效正文"),
           });
           return;
         }
         const customTitle = String(message.title || "").trim();
-        const noteTitle = customTitle || snap.title || snap.url || trBg("网页剪藏", "Web Clip");
-        const contentMd = `${bodyText}\n\n---\n${trBg("来源", "Source")}: [${snap.title || snap.url}](${snap.url})`;
+        const noteTitle = customTitle || snap.title || snap.url || trBg("网页剪藏", "Web Clip", "網頁剪藏");
+        const contentMd = `${bodyText}\n\n---\n${trBg("来源", "Source", "來源")}: [${snap.title || snap.url}](${snap.url})`;
         const isAppend = message.mode === "append" && Boolean(message.noteId);
         const res = await callNoteRpc({
           type: "save_note",
           noteId: isAppend ? message.noteId : null,
           title: noteTitle,
           content: contentMd,
-          tags: [trBg("网页剪藏", "Web Clip")],
+          tags: [trBg("网页剪藏", "Web Clip", "網頁剪藏")],
           append: isAppend,
           sourceLabel: trBg(
             `浏览器 · ${String(snap.title || "").slice(0, 28) || "剪藏"}`,
-            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`
+            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`,
+            `瀏覽器 · ${String(snap.title || "").slice(0, 28) || "剪藏"}`
           ),
         });
         sendResponse(res);
@@ -1480,29 +1564,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const tab = await resolveTargetTab();
         const text = String(message.text || "").trim();
         if (!text) {
-          sendResponse({ ok: false, error: trBg("回复内容为空", "Reply is empty") });
+          sendResponse({ ok: false, error: trBg("回复内容为空", "Reply is empty", "回覆內容為空白") });
           return;
         }
-        const pageTitle = String(tab?.title || "").trim();
-        const pageUrl = String(tab?.url || "").trim();
+        const authorized = await security.granted(security.sitePattern(tab?.url));
+        const pageTitle = authorized ? String(tab?.title || "").trim() : "";
+        const pageUrl = authorized ? String(tab?.url || "").trim() : "";
         const firstLine =
           text.split("\n").map((l) => l.trim()).find(Boolean) ||
           pageTitle ||
-          trBg("网页问答摘录", "Page Q&A Note");
+          trBg("网页问答摘录", "Page Q&A Note", "網頁問答摘錄");
         const title =
           firstLine.replace(/^[#*\-\s]+/, "").slice(0, 40) ||
-          trBg("网页问答摘录", "Page Q&A Note");
+          trBg("网页问答摘录", "Page Q&A Note", "網頁問答摘錄");
         const content = isScriptableUrl(pageUrl)
-          ? `${text}\n\n---\n${trBg("来源", "Source")}: [${pageTitle || pageUrl}](${pageUrl})`
+          ? `${text}\n\n---\n${trBg("来源", "Source", "來源")}: [${pageTitle || pageUrl}](${pageUrl})`
           : text;
         const res = await callNoteRpc({
           type: "save_note",
           noteId: null,
           title,
           content,
-          tags: [trBg("网页问答", "Web Q&A")],
+          tags: [trBg("网页问答", "Web Q&A", "網頁問答")],
           append: false,
-          sourceLabel: message.label || trBg("浏览器伴侣", "Browser Companion"),
+          sourceLabel: message.label || trBg("浏览器伴侣", "Browser Companion", "瀏覽器伴侶"),
         });
         sendResponse(res);
       } catch (err) {
@@ -1541,7 +1626,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 function isGeminiPageUrl(raw) {
   try {
-    return new URL(String(raw || "")).hostname.toLowerCase() === "gemini.google.com";
+    const u = new URL(String(raw || ""));
+    return u.protocol === "https:" && !u.port && u.hostname.toLowerCase() === "gemini.google.com" && !u.username && !u.password;
   } catch {
     return false;
   }
@@ -1572,32 +1658,17 @@ async function readGoogleCookiesForTab(tab) {
   const nowSec = Math.floor(Date.now() / 1000);
   let rawList = [];
 
-  if (chrome.cookies?.getAll) {
-    const storeId = tab?.cookieStoreId;
-    const baseQuery = storeId ? { storeId } : {};
-    const [gCookies, gemCookies] = await Promise.all([
-      chrome.cookies.getAll({ ...baseQuery, domain: "google.com" }).catch(() => []),
-      chrome.cookies.getAll({ ...baseQuery, domain: "gemini.google.com" }).catch(() => []),
-    ]);
-    rawList = [...(gCookies || []), ...(gemCookies || [])];
-  } else if (tab?.id != null && chrome.debugger?.attach) {
-    const target = { tabId: tab.id };
-    let attached = false;
-    try {
-      await chrome.debugger.attach(target, "1.3");
-      attached = true;
-      const res = await chrome.debugger.sendCommand(target, "Network.getAllCookies", {});
-      rawList = Array.isArray(res?.cookies) ? res.cookies : [];
-    } finally {
-      if (attached) {
-        try {
-          await chrome.debugger.detach(target);
-        } catch {}
-      }
-    }
-  } else {
-    throw new Error("扩展缺少 cookies 权限，请在 chrome://extensions 中重新加载「叠号浏览器伴侣」");
+  await requireSiteGrant("https://gemini.google.com/");
+  if (!await chrome.permissions.contains({ permissions: ["cookies"] }) ||
+      !chrome.cookies?.getAll || !isGeminiPageUrl(tab?.url)) throw new Error(trBg("Gemini 网站未授权", "Gemini permission unavailable", "Gemini 網站尚未授權"));
+  const stores = await chrome.cookies.getAllCookieStores();
+  const matching = stores.filter((store) => store.tabIds.includes(tab.id));
+  if (matching.length !== 1) {
+    throw new Error(trBg("无法确定 Gemini 标签页的 Cookie 存储", "Could not identify this Gemini tab's cookie store", "無法識別 Gemini 分頁的 Cookie 儲存區"));
   }
+  rawList = await chrome.cookies.getAll({ url: "https://gemini.google.com/", storeId: matching[0].id });
+  const current = await chrome.tabs.get(tab.id);
+  if (!isGeminiPageUrl(current.url)) throw new Error(trBg("Gemini 页面已切换", "Gemini page changed", "Gemini 網頁已切換"));
 
   const dedup = new Map();
   for (const item of rawList) {
@@ -1613,13 +1684,21 @@ async function readGoogleCookiesForTab(tab) {
 
 async function handleGeminiBridgeRpc(msg) {
   const requestId = String(msg?.requestId || "");
-  if (!requestId) return;
+  if (!requestId || connectionStatus !== "connected") return;
 
   if (msg.type === "gemini_open_login") {
     try {
       const targetUrl = String(
         msg.url || "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fgemini.google.com%2Fapp"
       );
+      await requireSiteGrant("https://gemini.google.com/");
+      if (!await chrome.permissions.contains({ permissions: ["cookies"] })) {
+        throw new Error(trBg("请在侧栏授予 Gemini 登录 Cookie 权限", "Grant Gemini sign-in cookie access in the side panel", "請在側欄授予 Gemini 登入 Cookie 權限"));
+      }
+      const login = new URL(targetUrl);
+      if (login.protocol !== "https:" || login.port || !["accounts.google.com", "gemini.google.com"].includes(login.hostname) || login.username || login.password) {
+        throw new Error(trBg("Gemini 登录网址无效", "Invalid Gemini login URL", "Gemini 登入網址無效"));
+      }
       let winId;
       try {
         const lastWin = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
@@ -1628,6 +1707,7 @@ async function handleGeminiBridgeRpc(msg) {
       const createOpts = { url: targetUrl, active: true };
       if (winId != null) createOpts.windowId = winId;
       const tab = await chrome.tabs.create(createOpts);
+      if (typeof tab?.id === "number") geminiLoginTabs.add(tab.id);
       if (tab?.windowId != null) {
         chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
       }
@@ -1651,22 +1731,15 @@ async function handleGeminiBridgeRpc(msg) {
   if (msg.type === "gemini_poll_login") {
     try {
       let tab = null;
-      if (typeof msg.tabId === "number") {
-        try {
-          tab = await chrome.tabs.get(msg.tabId);
-        } catch {
-          sendWs({
-            type: "gemini_rpc_result",
-            requestId,
-            ok: true,
-            ready: false,
-            tabClosed: true,
-          });
-          return;
-        }
-      } else {
-        const tabs = await chrome.tabs.query({ url: "https://gemini.google.com/*" });
-        tab = tabs.find((t) => t.active) || tabs[tabs.length - 1] || null;
+      const tabId = typeof msg.tabId === "number" ? msg.tabId : null;
+      if (tabId === null || !geminiLoginTabs.has(tabId)) {
+        sendWs({ type: "gemini_rpc_result", requestId, ok: false, error: trBg("Gemini 登录标签页未授权，请重新登录。", "Gemini login tab not authorized; start a new login.", "Gemini 登入分頁未授權，請重新登入。") });
+        return;
+      }
+      try { tab = await chrome.tabs.get(tabId); } catch {
+        geminiLoginTabs.delete(tabId);
+        sendWs({ type: "gemini_rpc_result", requestId, ok: true, ready: false, tabClosed: true });
+        return;
       }
 
       if (!tab || !isGeminiPageUrl(tab.url)) {
@@ -1694,6 +1767,7 @@ async function handleGeminiBridgeRpc(msg) {
         return;
       }
 
+      geminiLoginTabs.delete(tabId);
       sendWs({
         type: "gemini_rpc_result",
         requestId,
@@ -1735,7 +1809,17 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+chrome.permissions.onRemoved.addListener(({ origins, permissions }) => {
+  if ((permissions || []).includes("cookies")) geminiLoginTabs.clear();
+  for (const pattern of origins || []) {
+    if (security.sitePattern(pattern) === pattern) void security.rememberGrant(pattern, false);
+  }
+  void cancelCurrentTask();
+});
 chrome.runtime.onInstalled.addListener(() => {
+  // Existing broad required grants may survive an unpacked reload; remove
+  // wildcard grants. The explicit-grant registry additionally denies them.
+  void chrome.permissions.remove({ origins: ["http://*/*", "https://*/*"] }).catch(() => {});
   void ensureKeepaliveAlarm();
   void connectWs();
 });

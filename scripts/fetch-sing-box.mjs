@@ -9,12 +9,16 @@ const TARGET_ASSETS = {
     archive: `sing-box-${SING_BOX_VERSION}-darwin-arm64.tar.gz`,
     binName: "sing-box",
     outName: "sing-box-aarch64-apple-darwin",
+    archiveSha256: "74327e8cf7a78c584857a2214d0cfb4b0f29abcde8a063730723236117911b41",
+    binarySha256: "37bc855ecf20b5d81ff4ba4767528107776c424893594f7db548eaac4c5163f3",
     isZip: false,
   },
   "x86_64-apple-darwin": {
     archive: `sing-box-${SING_BOX_VERSION}-darwin-amd64.tar.gz`,
     binName: "sing-box",
     outName: "sing-box-x86_64-apple-darwin",
+    archiveSha256: "df1a1df094aef7783405b31c2c10c375433bc7fef367d2e1836c18c9d81965e7",
+    binarySha256: "d190d7b502ee1e8c79fda4b999dfeb34d0c4f8f8d457c2c2a6b4c5ee5280bb36",
     isZip: false,
   },
   "x86_64-pc-windows-msvc": {
@@ -31,12 +35,16 @@ const TARGET_ASSETS = {
     archive: `sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz`,
     binName: "sing-box",
     outName: "sing-box-x86_64-unknown-linux-gnu",
+    archiveSha256: "447d64c223808420e8ed2778d486239d374eb8d64d8e7d30c8fc536566be74b5",
+    binarySha256: "a1106785cfe13f1fdc204fb5797aeb8f0529c918cf8fb269068d2675d500f876",
     isZip: false,
   },
   "aarch64-unknown-linux-gnu": {
     archive: `sing-box-${SING_BOX_VERSION}-linux-arm64.tar.gz`,
     binName: "sing-box",
     outName: "sing-box-aarch64-unknown-linux-gnu",
+    archiveSha256: "4be69d5e40e554d3e2034280a9babe4bb87eedd27f34118ad16adad4faaf3f1b",
+    binarySha256: "6b15671f900d3a2798cca6c1a6312bb8bbfc3484ce70214dbb44fb4c5f809727",
     isZip: false,
   },
 };
@@ -76,6 +84,9 @@ async function fetchBinaryForTarget(target, binDir) {
   if (!spec) {
     throw new Error(`Unsupported sing-box target triple: ${target}`);
   }
+  if (!/^[a-f0-9]{64}$/.test(spec.archiveSha256) || !/^[a-f0-9]{64}$/.test(spec.binarySha256)) {
+    throw new Error(`Missing required sing-box SHA-256 pin: ${target}`);
+  }
   const destPath = join(binDir, spec.outName);
   const stampPath = join(binDir, `.sing-box-version-${target}`);
   const stampedVersion = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : "";
@@ -83,7 +94,7 @@ async function fetchBinaryForTarget(target, binDir) {
     existsSync(destPath) &&
     statSync(destPath).size > 1024 * 1024 &&
     stampedVersion === SING_BOX_VERSION &&
-    (!spec.binarySha256 || sha256(readFileSync(destPath)) === spec.binarySha256)
+    sha256(readFileSync(destPath)) === spec.binarySha256
   ) {
     console.log(`[sing-box] already present (v${SING_BOX_VERSION}): ${destPath}`);
     return;
@@ -96,7 +107,7 @@ async function fetchBinaryForTarget(target, binDir) {
     throw new Error(`Failed to download ${url}: HTTP ${resp.status}`);
   }
   const bytes = Buffer.from(await resp.arrayBuffer());
-  if (spec.archiveSha256 && sha256(bytes) !== spec.archiveSha256) {
+  if (sha256(bytes) !== spec.archiveSha256) {
     throw new Error(`sing-box ${target} archive SHA-256 mismatch; refusing to package it.`);
   }
   const tmpDir = join(binDir, `.tmp-${target}`);
@@ -133,7 +144,7 @@ async function fetchBinaryForTarget(target, binDir) {
     if (!existsSync(extracted)) {
       throw new Error(`Expected binary not found in archive: ${extracted}`);
     }
-    if (spec.binarySha256 && sha256(readFileSync(extracted)) !== spec.binarySha256) {
+    if (sha256(readFileSync(extracted)) !== spec.binarySha256) {
       throw new Error(`sing-box ${target} binary SHA-256 mismatch; refusing to package it.`);
     }
     const stagingPath = `${destPath}.tmp-${process.pid}`;
@@ -169,11 +180,13 @@ async function main() {
     const arm64Ready =
       existsSync(arm64Bin) &&
       existsSync(arm64Stamp) &&
-      readFileSync(arm64Stamp, "utf8").trim() === SING_BOX_VERSION;
+      readFileSync(arm64Stamp, "utf8").trim() === SING_BOX_VERSION &&
+      sha256(readFileSync(arm64Bin)) === TARGET_ASSETS["aarch64-apple-darwin"].binarySha256;
     const x64Ready =
       existsSync(x64Bin) &&
       existsSync(x64Stamp) &&
-      readFileSync(x64Stamp, "utf8").trim() === SING_BOX_VERSION;
+      readFileSync(x64Stamp, "utf8").trim() === SING_BOX_VERSION &&
+      sha256(readFileSync(x64Bin)) === TARGET_ASSETS["x86_64-apple-darwin"].binarySha256;
     if (arm64Ready && x64Ready) {
       const universalTmp = `${universalBin}.tmp-${process.pid}`;
       execFileSync("lipo", ["-create", "-output", universalTmp, arm64Bin, x64Bin], {

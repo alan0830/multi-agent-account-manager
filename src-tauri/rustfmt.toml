@@ -1,0 +1,2 @@
+# Preserve the public source’s established two-space Rust indentation.
+tab_spaces = 2

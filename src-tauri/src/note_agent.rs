@@ -160,13 +160,14 @@ pub fn parse_note_actions(reply: &str) -> Vec<ParsedNoteAction> {
     };
     let lang = after_fence[..newline_idx].trim().to_ascii_lowercase();
     let body_start = &after_fence[newline_idx + 1..];
-    let (block_end, next_offset) = if let Some((line_start, line_end)) = find_closing_fence_line(body_start) {
-      (line_start, line_end)
-    } else if let Some(fallback_end) = body_start.find("```") {
-      (fallback_end, fallback_end + 3)
-    } else {
-      break;
-    };
+    let (block_end, next_offset) =
+      if let Some((line_start, line_end)) = find_closing_fence_line(body_start) {
+        (line_start, line_end)
+      } else if let Some(fallback_end) = body_start.find("```") {
+        (fallback_end, fallback_end + 3)
+      } else {
+        break;
+      };
     let block_body = body_start[..block_end].trim();
     rest = &body_start[next_offset..];
 
@@ -309,8 +310,20 @@ mod tests {
     assert!(empty.contains("```note_action"));
 
     let notes = vec![
-      sample_note("11111111-aaaa-bbbb-cccc-000000000001", "普通笔记", "普通正文", false, 300),
-      sample_note("22222222-aaaa-bbbb-cccc-000000000002", "置顶笔记", "置顶内容\n第二行", true, 200),
+      sample_note(
+        "11111111-aaaa-bbbb-cccc-000000000001",
+        "普通笔记",
+        "普通正文",
+        false,
+        300,
+      ),
+      sample_note(
+        "22222222-aaaa-bbbb-cccc-000000000002",
+        "置顶笔记",
+        "置顶内容\n第二行",
+        true,
+        200,
+      ),
     ];
     let idx = build_note_index_prompt(&notes);
     let pin_pos = idx.find("置顶笔记").unwrap();
@@ -372,11 +385,24 @@ mod tests {
   #[test]
   fn resolve_note_by_exact_prefix_and_title() {
     let notes = vec![
-      sample_note("abcdef12-3456-7890-aaaa-000000000001", "Rust 学习", "内容1", false, 10),
-      sample_note("abcdef99-3456-7890-aaaa-000000000002", "API Design", "内容2", false, 20),
+      sample_note(
+        "abcdef12-3456-7890-aaaa-000000000001",
+        "Rust 学习",
+        "内容1",
+        false,
+        10,
+      ),
+      sample_note(
+        "abcdef99-3456-7890-aaaa-000000000002",
+        "API Design",
+        "内容2",
+        false,
+        20,
+      ),
     ];
     assert_eq!(
-      resolve_target_note(&notes, Some("ABCDEF12-3456-7890-AAAA-000000000001"), None).map(|n| n.id.as_str()),
+      resolve_target_note(&notes, Some("ABCDEF12-3456-7890-AAAA-000000000001"), None)
+        .map(|n| n.id.as_str()),
       Some("abcdef12-3456-7890-aaaa-000000000001")
     );
     assert_eq!(

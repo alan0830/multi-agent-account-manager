@@ -14,8 +14,17 @@ fn temp_data_dir(tag: &str) -> PathBuf {
 
 async fn spawn_test_server(mode: RegisterMode, invite: Option<&str>) -> (String, PathBuf) {
   let dir = temp_data_dir("srv");
+  let (base, _) = spawn_test_server_at(dir.clone(), mode, invite).await;
+  (base, dir)
+}
+
+async fn spawn_test_server_at(
+  dir: PathBuf,
+  mode: RegisterMode,
+  invite: Option<&str>,
+) -> (String, tokio::task::JoinHandle<()>) {
   let cfg = ServerConfig {
-    data_dir: dir.clone(),
+    data_dir: dir,
     allow_register: mode,
     invite_code: invite.map(ToString::to_string),
     max_snapshot_bytes: 2 * 1024 * 1024,
@@ -25,10 +34,10 @@ async fn spawn_test_server(mode: RegisterMode, invite: Option<&str>) -> (String,
   let app = build_router(state);
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let addr = listener.local_addr().expect("addr");
-  tokio::spawn(async move {
+  let task = tokio::spawn(async move {
     let _ = axum::serve(listener, app).await;
   });
-  (format!("http://{addr}"), dir)
+  (format!("http://{addr}"), task)
 }
 
 #[tokio::test]
@@ -320,4 +329,141 @@ async fn login_dedups_same_device_id_and_stale_offline_same_platform() {
   assert_eq!(blocked_body["error"], json!("remote_control_unsupported"));
 
   let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[tokio::test]
+async fn sqlite_persistent_database_survives_server_restart() {
+  let dir = temp_data_dir("restart");
+  let (base, task) = spawn_test_server_at(dir.clone(), RegisterMode::FirstOnly, None).await;
+  let http = reqwest::Client::new();
+  let reg: Value = http
+    .post(format!("{base}/v1/auth/register"))
+    .json(
+      &json!({"username": "fixture-user", "password": "synthetic-password",
+      "deviceId": "fixture-device", "deviceName": "fixture", "platform": "windows"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  let token = reg["accessToken"].as_str().unwrap();
+  http
+    .put(format!("{base}/v1/snapshot"))
+    .bearer_auth(token)
+    .json(&json!({"payload": "synthetic-encrypted-snapshot", "expectedRevision": 0}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+  http
+    .post(format!("{base}/v1/events"))
+    .bearer_auth(token)
+    .json(
+      &json!({"events": [{"eventId": "fixture-event", "kind": "group_message_upsert",
+      "entityId": "fixture-group", "ciphertext": "synthetic-ciphertext"}]}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+  let blob = b"synthetic-encrypted-blob";
+  let blob_hash = format!("{:x}", Sha256::digest(blob));
+  http
+    .put(format!("{base}/v1/blobs/{blob_hash}"))
+    .bearer_auth(token)
+    .body(blob.to_vec())
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+
+  task.abort();
+  assert!(task.await.unwrap_err().is_cancelled());
+  let (base, restarted) = spawn_test_server_at(dir.clone(), RegisterMode::FirstOnly, None).await;
+  let h: Value = http
+    .get(format!("{base}/health"))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  assert_eq!(h["hasUsers"], json!(true));
+  assert_eq!(h["registrationOpen"], json!(false));
+  let snapshot: Value = http
+    .get(format!("{base}/v1/snapshot"))
+    .bearer_auth(token)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  assert_eq!(snapshot["revision"], json!(1));
+  assert_eq!(snapshot["payload"], json!("synthetic-encrypted-snapshot"));
+  let events: Value = http
+    .get(format!("{base}/v1/events?since=0&limit=50"))
+    .bearer_auth(token)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  assert_eq!(
+    events["events"][0]["ciphertext"],
+    json!("synthetic-ciphertext")
+  );
+  let retrieved = http
+    .get(format!("{base}/v1/blobs/{blob_hash}"))
+    .bearer_auth(token)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .bytes()
+    .await
+    .unwrap();
+  assert_eq!(retrieved.as_ref(), blob);
+  let devices: Value = http
+    .get(format!("{base}/v1/auth/devices"))
+    .bearer_auth(token)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  assert_eq!(devices["devices"].as_array().unwrap().len(), 1);
+  restarted.abort();
+  assert!(restarted.await.unwrap_err().is_cancelled());
+  let conn = rusqlite::Connection::open(dir.join("sync.db")).unwrap();
+  let integrity: String = conn
+    .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+    .unwrap();
+  assert_eq!(integrity, "ok");
+  let sqlite_version: String = conn
+    .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+    .unwrap();
+  assert!(rusqlite::version_number() >= 3_054_001);
+  println!("Bundled SQLite version: {sqlite_version}");
+  drop(conn);
+  std::fs::remove_dir_all(dir).unwrap();
 }

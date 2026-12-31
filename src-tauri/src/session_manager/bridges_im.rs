@@ -118,7 +118,10 @@ impl SessionManager {
           .ok_or_else(|| format!("未找到对应的 {} 账号", spec.info.short_name))?
           .clone();
         if acc.auth_state != AuthState::Authenticated {
-          return Err(format!("请先完成该 {} 账号的登录授权", spec.info.short_name));
+          return Err(format!(
+            "请先完成该 {} 账号的登录授权",
+            spec.info.short_name
+          ));
         }
         let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
         let timezone = acc.timezone.clone().or_else(|| {
@@ -188,8 +191,10 @@ impl SessionManager {
     let missing_auth = if key.provider_id.is_dot() {
       !has_dot_auth
     } else {
-      (cookie_header.trim().is_empty() && !crate::agent_backend::uses_cookie_free_auth(&key.provider_id))
-        || (key.provider_id.is_cue() && crate::protocol_cue::extract_cue_token(&cookie_header).is_none())
+      (cookie_header.trim().is_empty()
+        && !crate::agent_backend::uses_cookie_free_auth(&key.provider_id))
+        || (key.provider_id.is_cue()
+          && crate::protocol_cue::extract_cue_token(&cookie_header).is_none())
         || (key.provider_id.is_xiaodou()
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
         || (key.provider_id.is_gemini()
@@ -235,8 +240,7 @@ impl SessionManager {
                 &key,
                 proxy_url.as_ref(),
                 &cookie_header,
-                prompt,
-                attachments,
+                MuseSendInput { prompt, attachments },
                 progress_tx.clone(),
                 None,
               )
@@ -361,11 +365,13 @@ impl SessionManager {
       cfg.port = port;
       cfg.max_agent_steps = clamped_steps;
       cfg.require_approval_for_sensitive = require_approval_for_sensitive;
-      if regenerate_token || (enabled && cfg.token.trim().is_empty()) {
-        cfg.token = crate::browser_bridge::generate_bridge_token();
+      cfg.token =
+        crate::browser_bridge::next_browser_pairing_token(&cfg.token, enabled, regenerate_token);
+      let previous = std::mem::replace(&mut locked.store.settings.browser_bridge, cfg.clone());
+      if let Err(err) = locked.persist_metadata() {
+        locked.store.settings.browser_bridge = previous;
+        return Err(err);
       }
-      locked.store.settings.browser_bridge = cfg.clone();
-      locked.persist_metadata()?;
       self.mark_store_dirty();
       let snap = Self::snapshot_from_locked(&locked);
       (cfg, snap)
@@ -523,9 +529,7 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  pub(crate) async fn list_im_account_summaries(
-    &self,
-  ) -> Vec<(AccountKey, String, String, bool)> {
+  pub(crate) async fn list_im_account_summaries(&self) -> Vec<(AccountKey, String, String, bool)> {
     let locked = self.inner.lock().await;
     let mut out = Vec::new();
     for acc in &locked.store.accounts {
@@ -630,7 +634,14 @@ impl SessionManager {
   pub(crate) async fn list_im_group_members(
     &self,
     group_id: &str,
-  ) -> Result<(String, GroupWorkflowMode, Vec<(usize, AccountKey, String, String, bool, bool)>), String> {
+  ) -> Result<
+    (
+      String,
+      GroupWorkflowMode,
+      Vec<(usize, AccountKey, String, String, bool, bool)>,
+    ),
+    String,
+  > {
     let locked = self.inner.lock().await;
     let grp = locked
       .store
@@ -649,8 +660,7 @@ impl SessionManager {
           .map(|s| s.info.short_name)
           .unwrap_or_else(|| mk.provider_id.as_str().to_string())
       };
-      let alias = Self::resolve_member_alias_locked(&locked, mk)
-        .unwrap_or_else(|| mk.uuid.clone());
+      let alias = Self::resolve_member_alias_locked(&locked, mk).unwrap_or_else(|| mk.uuid.clone());
       let is_cmd = grp.commander.as_ref() == Some(mk);
       let available = if mk.provider_id.is_external() {
         locked
@@ -721,8 +731,8 @@ impl SessionManager {
         let pname = resolve_provider(&mk.provider_id)
           .map(|s| s.info.short_name)
           .unwrap_or_else(|| mk.provider_id.as_str().to_string());
-        let alias = Self::resolve_member_alias_locked(&locked, mk)
-          .unwrap_or_else(|| mk.uuid.clone());
+        let alias =
+          Self::resolve_member_alias_locked(&locked, mk).unwrap_or_else(|| mk.uuid.clone());
         list.push((idx + 1, mk.clone(), pname, alias));
       }
       (grp.name.clone(), grp.max_relay_hops, list)
@@ -735,7 +745,11 @@ impl SessionManager {
       members
         .iter()
         .find(|(_, _, _, a)| a.eq_ignore_ascii_case(trimmed))
-        .or_else(|| members.iter().find(|(_, _, p, _)| p.eq_ignore_ascii_case(trimmed)))
+        .or_else(|| {
+          members
+            .iter()
+            .find(|(_, _, p, _)| p.eq_ignore_ascii_case(trimmed))
+        })
         .or_else(|| {
           members.iter().find(|(_, _, p, a)| {
             a.to_ascii_lowercase().contains(&needle) || p.to_ascii_lowercase().contains(&needle)
@@ -836,7 +850,12 @@ impl SessionManager {
           .collect();
         let err_opt = round_msgs
           .iter()
-          .find(|m| matches!(m.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth))
+          .find(|m| {
+            matches!(
+              m.status,
+              GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+            )
+          })
           .and_then(|m| m.error.clone());
         (active, !round_msgs.is_empty(), done_list, err_opt)
       };
@@ -919,7 +938,10 @@ impl SessionManager {
       .filter(|s| !s.is_empty())
       .collect();
     if !channel.wechat_user_id.is_empty()
-      && !channel.allowed_senders.iter().any(|s| s == &channel.wechat_user_id)
+      && !channel
+        .allowed_senders
+        .iter()
+        .any(|s| s == &channel.wechat_user_id)
     {
       channel.allowed_senders.push(channel.wechat_user_id.clone());
     }
@@ -987,7 +1009,11 @@ impl SessionManager {
     let (all_channels, snap) = {
       let mut locked = self.inner.lock().await;
       let before = locked.store.settings.im_channels.len();
-      locked.store.settings.im_channels.retain(|c| c.id != trimmed);
+      locked
+        .store
+        .settings
+        .im_channels
+        .retain(|c| c.id != trimmed);
       if locked.store.settings.im_channels.len() == before {
         return Err("未找到对应的外部消息通道".to_string());
       }

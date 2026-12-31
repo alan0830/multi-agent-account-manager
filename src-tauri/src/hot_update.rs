@@ -7,9 +7,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
 #[cfg(desktop)]
 use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 
 const FRONTEND_SIGN_PREFIX: &str = "DHFND1";
 const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") {
@@ -59,6 +59,8 @@ struct HotDistState {
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct FrontendHotUpdateCheck {
   pub available: bool,
   pub bundle_version: Option<String>,
@@ -257,6 +259,8 @@ pub fn mark_hot_bundle_boot_ok(app_data_dir: &Path) {
   }
 }
 
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub fn active_hot_bundle_version(app: &AppHandle) -> Option<String> {
   let dir = app.path().app_data_dir().ok()?;
   let st = load_hot_state(&dir);
@@ -427,8 +431,8 @@ async fn fetch_verified_manifest(
   if !verify_bundle_signature(body.version, &body.raw_payload, &body.signature) {
     return Ok(None);
   }
-  let manifest: FrontendBundleManifest = serde_json::from_str(&body.raw_payload)
-    .map_err(|e| format!("解析签名清单失败: {e}"))?;
+  let manifest: FrontendBundleManifest =
+    serde_json::from_str(&body.raw_payload).map_err(|e| format!("解析签名清单失败: {e}"))?;
   if manifest.bundle_version.trim().is_empty() || manifest.files.is_empty() {
     return Ok(None);
   }
@@ -469,11 +473,11 @@ fn has_valid_local_blob(blobs_dir: &Path, sha: &str, expected_size: u64) -> bool
   }
 }
 
+// Frontend hot-update checks are intentionally inactive in Community; retain the upstream helper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpdateCheck> {
   let server_base = server_base_url()?;
-  if parse_verifying_key().is_none() {
-    return None;
-  }
+  parse_verifying_key()?;
   let app_data_dir = app.path().app_data_dir().ok()?;
   let active_ver = active_hot_bundle_version(app);
   let manifest = fetch_verified_manifest(&server_base).await.ok().flatten()?;
@@ -550,7 +554,8 @@ pub async fn apply_frontend_hot_update(
     return Err("正在应用热更新，请勿重复操作".to_string());
   }
   let _lock_guard = HotUpdateLockGuard;
-  let server_base = server_base_url().ok_or_else(|| "未配置服务端地址，无法增量热更新".to_string())?;
+  let server_base =
+    server_base_url().ok_or_else(|| "未配置服务端地址，无法增量热更新".to_string())?;
   if parse_verifying_key().is_none() {
     return Err("当前构建未内置验签公钥，无法增量热更新".to_string());
   }
@@ -613,8 +618,8 @@ pub async fn apply_frontend_hot_update(
     std::fs::write(&tmp, &bytes).map_err(|e| format!("写入缓存文件失败: {e}"))?;
     std::fs::rename(&tmp, &dst).map_err(|e| format!("保存缓存文件失败: {e}"))?;
     done_bytes = done_bytes.saturating_add(bytes.len() as u64);
-    let pct = if total_bytes > 0 {
-      ((done_bytes.saturating_mul(100)) / total_bytes).min(99) as u8
+    let pct = if let Some(ratio) = done_bytes.saturating_mul(100).checked_div(total_bytes) {
+      ratio.min(99) as u8
     } else {
       (((idx + 1) * 100) / missing.len().max(1)).min(99) as u8
     };
@@ -646,8 +651,8 @@ pub async fn apply_frontend_hot_update(
     }
     std::fs::copy(&src, &dst).map_err(|e| format!("装配资源文件失败: {e}"))?;
   }
-  let manifest_json = serde_json::to_string(&manifest)
-    .map_err(|e| format!("序列化热更新清单失败: {e}"))?;
+  let manifest_json =
+    serde_json::to_string(&manifest).map_err(|e| format!("序列化热更新清单失败: {e}"))?;
   std::fs::write(staging.join("manifest.json"), manifest_json)
     .map_err(|e| format!("写入热更新清单失败: {e}"))?;
 

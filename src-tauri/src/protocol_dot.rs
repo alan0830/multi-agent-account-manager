@@ -1,4 +1,6 @@
-use crate::protocol_client::{build_protocol_http_client, ProtocolOutcome, ProtocolReply, SubmissionCheckpoint};
+use crate::protocol_client::{
+  build_protocol_http_client, ProtocolOutcome, ProtocolReply, SubmissionCheckpoint,
+};
 use crate::storage::{GroupMediaAttachment, QuotaDetail};
 use base64::Engine as _;
 use rand::RngCore;
@@ -60,10 +62,7 @@ pub struct DotOAuthCredentials {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DotManualCallbackInput {
-  AuthCode {
-    code: String,
-    state: Option<String>,
-  },
+  AuthCode { code: String, state: Option<String> },
   AccessToken(String),
 }
 
@@ -123,13 +122,8 @@ fn parse_single_dot_profile(val: &Value) -> Option<DotProfile> {
     id,
     display_name: non_empty_str(obj.get("display_name")),
     active_root_thread_id: non_empty_str(obj.get("active_root_thread_id")),
-    messaging_room_id: non_empty_str(obj.get("messaging_room_id")).or_else(|| {
-      non_empty_str(
-        obj
-          .get("messaging_room_preview")
-          .and_then(|p| p.get("id")),
-      )
-    }),
+    messaging_room_id: non_empty_str(obj.get("messaging_room_id"))
+      .or_else(|| non_empty_str(obj.get("messaging_room_preview").and_then(|p| p.get("id")))),
     aeon_kind: non_empty_str(obj.get("aeon_kind")),
     status: non_empty_str(obj.get("status")),
     is_primary: obj
@@ -188,10 +182,7 @@ pub fn select_dot_profile(
   if let Some(primary) = pool.iter().find(|p| p.is_primary) {
     return Some((*primary).clone());
   }
-  if let Some(active) = pool
-    .iter()
-    .find(|p| p.status.as_deref() == Some("active"))
-  {
+  if let Some(active) = pool.iter().find(|p| p.status.as_deref() == Some("active")) {
     return Some((*active).clone());
   }
   Some(pool[0].clone())
@@ -266,11 +257,17 @@ async fn backend_api_json(
     Err(first_err) => {
       let is_transport = crate::protocol_client::is_retryable_transport_or_tls_error(&first_err);
       let is_message_send = method == reqwest::Method::POST
-        && path.starts_with("/messaging/rooms/") && path.ends_with("/messages");
+        && path.starts_with("/messaging/rooms/")
+        && path.ends_with("/messages");
       if is_transport {
         crate::protocol_client::evict_protocol_http_client(proxy_url);
       }
-      let safe_retry = if is_message_send && body.as_ref().and_then(|b| b.get("idempotency_token")).is_none() {
+      let safe_retry = if is_message_send
+        && body
+          .as_ref()
+          .and_then(|b| b.get("idempotency_token"))
+          .is_none()
+      {
         crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err)
       } else {
         true
@@ -481,11 +478,18 @@ pub fn extract_dot_avatar_candidates(
   push_unique(profile.avatar_snapshot_pointer.clone());
   push_unique(profile.avatar_url.clone());
 
-  if let Some(members) = room_val.and_then(|v| v.get("members")).and_then(|m| m.as_array()) {
+  if let Some(members) = room_val
+    .and_then(|v| v.get("members"))
+    .and_then(|m| m.as_array())
+  {
     let matched = members
       .iter()
       .find(|m| non_empty_str(m.get("aeon_id")).as_deref() == Some(profile.id.as_str()))
-      .or_else(|| members.iter().find(|m| non_empty_str(m.get("aeon_id")).is_some()));
+      .or_else(|| {
+        members
+          .iter()
+          .find(|m| non_empty_str(m.get("aeon_id")).is_some())
+      });
 
     if let Some(member) = matched {
       push_unique(extract_snapshot_asset_pointer(member));
@@ -586,7 +590,13 @@ fn extract_dot_file_id_from_ref(media_ref: &str) -> Option<String> {
     .strip_prefix("file-service://")
     .or_else(|| trimmed.strip_prefix("sediment://"))
   {
-    let id = rest.trim().trim_start_matches('/').split(['?', '#']).next().unwrap_or("").trim();
+    let id = rest
+      .trim()
+      .trim_start_matches('/')
+      .split(['?', '#'])
+      .next()
+      .unwrap_or("")
+      .trim();
     if !id.is_empty() {
       return Some(id.to_string());
     }
@@ -655,7 +665,11 @@ async fn resolve_asset_pointer_download_url(
   None
 }
 
-fn infer_media_kind_from_meta(mime: Option<&str>, name_or_url: &str, hint_kind: Option<&str>) -> &'static str {
+fn infer_media_kind_from_meta(
+  mime: Option<&str>,
+  name_or_url: &str,
+  hint_kind: Option<&str>,
+) -> &'static str {
   if let Some(m) = mime {
     let low = m.to_ascii_lowercase();
     if low.starts_with("video/") {
@@ -732,15 +746,11 @@ fn push_dot_media_candidate(
     name.as_deref().unwrap_or(&normalized),
     hint_kind,
   );
-  let name_low = name
-    .as_deref()
-    .unwrap_or("")
-    .trim()
-    .to_ascii_lowercase();
+  let name_low = name.as_deref().unwrap_or("").trim().to_ascii_lowercase();
   let has_doc_ext = [
-    ".txt", ".srt", ".vtt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
-    ".pdf", ".zip", ".tar", ".gz", ".rar", ".7z", ".doc", ".docx", ".xls", ".xlsx",
-    ".ppt", ".pptx", ".py", ".js", ".ts", ".html", ".css", ".sh", ".log",
+    ".txt", ".srt", ".vtt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".pdf",
+    ".zip", ".tar", ".gz", ".rar", ".7z", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".py",
+    ".js", ".ts", ".html", ".css", ".sh", ".log",
   ]
   .iter()
   .any(|ext| name_low.ends_with(ext));
@@ -813,7 +823,8 @@ fn extract_dot_media_from_value(
         .or_else(|| map.get("type"))
         .or_else(|| map.get("content_type"))
         .and_then(Value::as_str);
-      let is_media_ptr = ctype_raw.is_some_and(|c| c == "image_asset_pointer" || c == "video_asset_pointer");
+      let is_media_ptr =
+        ctype_raw.is_some_and(|c| c == "image_asset_pointer" || c == "video_asset_pointer");
       let entry_is_att = from_attachment_list || is_media_ptr;
 
       let direct_ref = non_empty_str(map.get("download_url"))
@@ -825,9 +836,9 @@ fn extract_dot_media_from_value(
         .or_else(|| non_empty_str(map.get("url")))
         .or_else(|| non_empty_str(map.get("src")))
         .or_else(|| {
-          map.get("image_url").and_then(|iu| {
-            non_empty_str(Some(iu)).or_else(|| non_empty_str(iu.get("url")))
-          })
+          map
+            .get("image_url")
+            .and_then(|iu| non_empty_str(Some(iu)).or_else(|| non_empty_str(iu.get("url"))))
         })
         .or_else(|| non_empty_str(map.get("asset_pointer")))
         .or_else(|| {
@@ -863,13 +874,22 @@ fn extract_dot_media_from_value(
         );
       }
 
-      for list_key in ["attachments", "files", "media", "images", "parts", "artifacts"] {
+      for list_key in [
+        "attachments",
+        "files",
+        "media",
+        "images",
+        "parts",
+        "artifacts",
+      ] {
         if let Some(sub) = map.get(list_key) {
           let is_att = list_key != "parts" || from_attachment_list;
           extract_dot_media_from_value(sub, out, seen, is_att, depth + 1);
         }
       }
-      for obj_key in ["content", "metadata", "image", "video", "asset", "file", "data", "payload"] {
+      for obj_key in [
+        "content", "metadata", "image", "video", "asset", "file", "data", "payload",
+      ] {
         if let Some(sub) = map.get(obj_key) {
           extract_dot_media_from_value(sub, out, seen, from_attachment_list, depth + 1);
         }
@@ -879,7 +899,11 @@ fn extract_dot_media_from_value(
   }
 }
 
-fn extract_markdown_media_urls(text: &str, out: &mut Vec<GroupMediaAttachment>, seen: &mut HashSet<String>) {
+fn extract_markdown_media_urls(
+  text: &str,
+  out: &mut Vec<GroupMediaAttachment>,
+  seen: &mut HashSet<String>,
+) {
   let mut cursor = text;
   while let Some(idx) = cursor.find("![") {
     let after_bang = &cursor[idx + 2..];
@@ -986,8 +1010,8 @@ fn build_no_redirect_http_client(
     .timeout(Duration::from_secs(timeout_secs));
   if let Some(upstream) = proxy_url {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-    let proxy = reqwest::Proxy::all(effective.as_str())
-      .map_err(|e| format!("构造协议代理失败: {e}"))?;
+    let proxy =
+      reqwest::Proxy::all(effective.as_str()).map_err(|e| format!("构造协议代理失败: {e}"))?;
     builder = builder.proxy(proxy);
   }
   builder
@@ -1060,16 +1084,28 @@ async fn fetch_dot_binary_url(
     let openai = is_dot_openai_host(&parsed);
     let mut req = client.get(&cur_url);
     if openai {
-      req = req.headers(build_binary_backend_headers(session, cookie_header, use_cookie_only));
+      req = req.headers(build_binary_backend_headers(
+        session,
+        cookie_header,
+        use_cookie_only,
+      ));
     } else {
       req = req
-        .header(reqwest::header::USER_AGENT, crate::protocol_client::CHROME_UA)
+        .header(
+          reqwest::header::USER_AGENT,
+          crate::protocol_client::CHROME_UA,
+        )
         .header(reqwest::header::ACCEPT, "*/*");
     }
-    let mut resp = req
-      .send()
-      .await
-      .map_err(|e| (None, format!("请求失败: {}", crate::protocol_client::format_reqwest_error(&e))))?;
+    let mut resp = req.send().await.map_err(|e| {
+      (
+        None,
+        format!(
+          "请求失败: {}",
+          crate::protocol_client::format_reqwest_error(&e)
+        ),
+      )
+    })?;
     let code = resp.status().as_u16();
     if matches!(code, 301 | 302 | 303 | 307 | 308) {
       let loc = resp
@@ -1151,7 +1187,11 @@ fn extract_dot_room_id_from_thread_url(thread_url: Option<&str>) -> Option<Strin
     }
     let segs: Vec<&str> = parsed.path_segments().into_iter().flatten().collect();
     if let Some(pos) = segs.iter().position(|s| *s == "rooms") {
-      if let Some(rid) = segs.get(pos + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+      if let Some(rid) = segs
+        .get(pos + 1)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+      {
         return Some((*rid).to_string());
       }
     }
@@ -1294,9 +1334,16 @@ pub async fn download_dot_media_bytes(
   media_ref: &str,
   max_bytes: usize,
 ) -> Option<(Vec<u8>, String)> {
-  download_dot_media_bytes_result(profile_dir, proxy_url, cookie_header, media_ref, None, max_bytes)
-    .await
-    .ok()
+  download_dot_media_bytes_result(
+    profile_dir,
+    proxy_url,
+    cookie_header,
+    media_ref,
+    None,
+    max_bytes,
+  )
+  .await
+  .ok()
 }
 
 async fn download_avatar_as_data_url(
@@ -1591,7 +1638,11 @@ fn parse_dot_item_created_at_ms(item: &Value) -> u64 {
       if let Some(f) = v.as_f64() {
         if f.is_finite() && f > 0.0 {
           let u = f as u64;
-          return if u < 10_000_000_000 { (f * 1000.0) as u64 } else { u };
+          return if u < 10_000_000_000 {
+            (f * 1000.0) as u64
+          } else {
+            u
+          };
         }
       }
       if let Some(s) = v.as_str() {
@@ -1615,13 +1666,15 @@ fn is_dot_room_user(item: &Value, dot_member_user_ids: &HashSet<String>) -> bool
   }
   match item.get("role").and_then(Value::as_str).unwrap_or("") {
     "user" => true,
-    "" => !dot_member_user_ids.is_empty()
-      && item.get("generation").is_none()
-      && !item.get("raw_messages").is_some_and(Value::is_array)
-      && item
-        .get("account_user_id")
-        .and_then(Value::as_str)
-        .is_some_and(|user_id| !dot_member_user_ids.contains(user_id)),
+    "" => {
+      !dot_member_user_ids.is_empty()
+        && item.get("generation").is_none()
+        && !item.get("raw_messages").is_some_and(Value::is_array)
+        && item
+          .get("account_user_id")
+          .and_then(Value::as_str)
+          .is_some_and(|user_id| !dot_member_user_ids.contains(user_id))
+    }
     _ => false,
   }
 }
@@ -1634,7 +1687,12 @@ pub fn extract_room_dot_reply(
   baseline_msg_ids: &HashSet<String>,
 ) -> RoomReplySnapshot {
   extract_room_dot_reply_inner(
-    items, sent_msg_id, sent_req_id, dot_member_user_ids, baseline_msg_ids, None,
+    items,
+    sent_msg_id,
+    sent_req_id,
+    dot_member_user_ids,
+    baseline_msg_ids,
+    None,
   )
 }
 
@@ -1896,8 +1954,8 @@ fn dot_attachment_bytes(
     if trimmed.is_empty() {
       return Err(format!("Dot 附件 {} 内容为空", att.name));
     }
-    let meta = fs::metadata(trimmed)
-      .map_err(|e| format!("读取 Dot 附件 {} 信息失败: {e}", att.name))?;
+    let meta =
+      fs::metadata(trimmed).map_err(|e| format!("读取 Dot 附件 {} 信息失败: {e}", att.name))?;
     if meta.len() > DOT_MAX_UPLOAD_BYTES as u64 {
       return Err(format!("Dot 附件 {} 超过 20MB 限制", att.name));
     }
@@ -1936,11 +1994,7 @@ async fn upload_dot_room_attachments(
       if let Ok(v) = reqwest::header::HeaderValue::from_str(&content_type) {
         headers.insert(reqwest::header::CONTENT_TYPE, v);
       }
-      cli
-        .post(&url)
-        .headers(headers)
-        .body(body.clone())
-        .send()
+      cli.post(&url).headers(headers).body(body.clone()).send()
     };
     let resp = match send_with(&client).await {
       Ok(r) => r,
@@ -2021,20 +2075,41 @@ async fn upload_dot_room_attachments(
   ProtocolOutcome::Ok(file_ids)
 }
 
-async fn send_and_receive_via_messaging_room(
-  client: &reqwest::Client,
-  proxy_url: Option<&Url>,
-  session: &DotSessionInfo,
-  dot_id: &str,
-  room_id: &str,
-  prompt: &str,
-  attachments: &[crate::protocol_client::DirectUploadAttachment],
-  progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
-  group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
+struct DotRoute<'a> {
+  client: &'a reqwest::Client,
+  proxy_url: Option<&'a Url>,
+  session: &'a DotSessionInfo,
+}
+
+#[derive(Clone, Copy)]
+struct DotSendOptions<'a> {
+  prompt: &'a str,
+  attachments: &'a [crate::protocol_client::DirectUploadAttachment],
   await_dispatch: bool,
   await_media: bool,
   studio_multi_msg_grace: bool,
+}
+
+async fn send_and_receive_via_messaging_room(
+  route: DotRoute<'_>,
+  dot_id: &str,
+  room_id: &str,
+  options: DotSendOptions<'_>,
+  progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
+  group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
 ) -> ProtocolOutcome<DotSendResult> {
+  let DotRoute {
+    client,
+    proxy_url,
+    session,
+  } = route;
+  let DotSendOptions {
+    prompt,
+    attachments,
+    await_dispatch,
+    await_media,
+    studio_multi_msg_grace,
+  } = options;
   let canonical_url = format!("https://chatgpt.com/dots/{dot_id}");
   let uploaded_file_ids = if attachments.is_empty() {
     Vec::new()
@@ -2123,19 +2198,20 @@ async fn send_and_receive_via_messaging_room(
   let mut dispatch_deadline = None;
   let mut media_deadline: Option<Instant> = None;
 
-  let build_result = |text: String, media: Vec<GroupMediaAttachment>, remote_ids: Vec<String>, complete| {
-    let mut meta = receipt.clone();
-    meta.initial_remote_ids = remote_ids;
-    DotSendResult {
-      reply: ProtocolReply {
-        text,
-        media,
-        thread_url: Some(canonical_url.clone()),
-      },
-      followup_meta: Some(meta),
-      complete,
-    }
-  };
+  let build_result =
+    |text: String, media: Vec<GroupMediaAttachment>, remote_ids: Vec<String>, complete| {
+      let mut meta = receipt.clone();
+      meta.initial_remote_ids = remote_ids;
+      DotSendResult {
+        reply: ProtocolReply {
+          text,
+          media,
+          thread_url: Some(canonical_url.clone()),
+        },
+        followup_meta: Some(meta),
+        complete,
+      }
+    };
 
   loop {
     let mut deadline = started + total_limit;
@@ -2160,15 +2236,18 @@ async fn send_and_receive_via_messaging_room(
     } else {
       format!("/messaging/rooms/{room_id}/messages?limit=20")
     };
-    let reply = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), backend_api_json(
-      client,
-      proxy_url,
-      session,
-      reqwest::Method::GET,
-      &query_path,
-      None,
+    let reply = tokio::time::timeout_at(
+      tokio::time::Instant::from_std(deadline),
+      backend_api_json(
+        client,
+        proxy_url,
+        session,
+        reqwest::Method::GET,
+        &query_path,
+        None,
+      ),
     )
-    ).await;
+    .await;
     let mut items = match reply {
       Ok(ProtocolOutcome::Ok(v)) => v
         .get("items")
@@ -2186,15 +2265,17 @@ async fn send_and_receive_via_messaging_room(
     let force_full_poll = await_media && last_media.is_empty() && poll_iter % 10 == 0;
     if after_query && (items.is_empty() || force_full_poll) {
       if let Ok(ProtocolOutcome::Ok(v)) = tokio::time::timeout_at(
-        tokio::time::Instant::from_std(deadline), backend_api_json(
-        client,
-        proxy_url,
-        session,
-        reqwest::Method::GET,
-        &format!("/messaging/rooms/{room_id}/messages?limit=20"),
-        None,
+        tokio::time::Instant::from_std(deadline),
+        backend_api_json(
+          client,
+          proxy_url,
+          session,
+          reqwest::Method::GET,
+          &format!("/messaging/rooms/{room_id}/messages?limit=20"),
+          None,
+        ),
       )
-      ).await
+      .await
       {
         let fallback_items = v
           .get("items")
@@ -2212,7 +2293,11 @@ async fn send_and_receive_via_messaging_room(
       extract_confirmed_room_reply(&items, &receipt, after_query)
     } else {
       extract_room_dot_reply(
-        &items, sent_msg_id.as_deref(), &req_id, &receipt.dot_member_user_ids, &receipt.baseline_msg_ids,
+        &items,
+        sent_msg_id.as_deref(),
+        &req_id,
+        &receipt.dot_member_user_ids,
+        &receipt.baseline_msg_ids,
       )
     };
 
@@ -2234,19 +2319,26 @@ async fn send_and_receive_via_messaging_room(
         let skip_media_wait = crate::protocol_muse::muse_text_asks_user_choice(&last_pushed)
           || crate::protocol_muse::muse_text_looks_like_refusal_or_error(&last_pushed);
         if !skip_media_wait {
-          media_deadline = Some((Instant::now() + Duration::from_secs(360)).min(started + total_limit));
+          media_deadline =
+            Some((Instant::now() + Duration::from_secs(360)).min(started + total_limit));
         }
       }
       last_msg_count = snap.messages.len();
       settled_polls = 0;
       if await_dispatch {
-        dispatch_deadline = Some((Instant::now() + Duration::from_secs(45)).min(started + total_limit));
+        dispatch_deadline =
+          Some((Instant::now() + Duration::from_secs(45)).min(started + total_limit));
       }
       if let Some(tx) = progress_tx {
         if await_media && last_media.is_empty() && !last_pushed.is_empty() {
-          let _ = tx.send(format!("已收到确认回复，正在等待 Dot 生成并回传附件… ({last_pushed})"));
+          let _ = tx.send(format!(
+            "已收到确认回复，正在等待 Dot 生成并回传附件… ({last_pushed})"
+          ));
         } else if !last_media.is_empty() {
-          let _ = tx.send(format!("已检测到 {} 个媒体附件，等待完成输出…", last_media.len()));
+          let _ = tx.send(format!(
+            "已检测到 {} 个媒体附件，等待完成输出…",
+            last_media.len()
+          ));
         } else if !last_pushed.is_empty() {
           let _ = tx.send(last_pushed.clone());
         }
@@ -2263,7 +2355,9 @@ async fn send_and_receive_via_messaging_room(
       && (crate::protocol_muse::muse_text_asks_user_choice(&last_pushed)
         || crate::protocol_muse::muse_text_looks_like_refusal_or_error(&last_pushed));
     let media_satisfied = !await_media || !last_media.is_empty() || skip_media_wait;
-    if !snap.in_progress && has_content && media_satisfied
+    if !snap.in_progress
+      && has_content
+      && media_satisfied
       && (!await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
     {
       settled_polls = settled_polls.saturating_add(1);
@@ -2273,13 +2367,22 @@ async fn send_and_receive_via_messaging_room(
         && last_msg_count <= 1
         && last_pushed.chars().count() <= 80
       {
-        if studio_multi_msg_grace { 12 } else { 8 }
+        if studio_multi_msg_grace {
+          12
+        } else {
+          8
+        }
       } else {
         2
       };
       if settled_polls >= required_polls {
         let resolved_media = resolve_dot_media_items(client, proxy_url, session, last_media).await;
-        return ProtocolOutcome::Ok(build_result(last_pushed, resolved_media, last_remote_ids, true));
+        return ProtocolOutcome::Ok(build_result(
+          last_pushed,
+          resolved_media,
+          last_remote_ids,
+          true,
+        ));
       }
     } else {
       settled_polls = 0;
@@ -2331,10 +2434,16 @@ async fn send_and_receive_via_messaging_room(
   }
 
   if !last_pushed.trim().is_empty() || !last_media.is_empty() {
-    let complete = (!await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
+    let complete = (!await_dispatch
+      || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
       && (!await_media || !last_media.is_empty());
     let resolved_media = resolve_dot_media_items(client, proxy_url, session, last_media).await;
-    return ProtocolOutcome::Ok(build_result(last_pushed, resolved_media, last_remote_ids, complete));
+    return ProtocolOutcome::Ok(build_result(
+      last_pushed,
+      resolved_media,
+      last_remote_ids,
+      complete,
+    ));
   }
   if group_checkpoint.is_some() {
     if sent_msg_id.is_none() {
@@ -2342,7 +2451,12 @@ async fn send_and_receive_via_messaging_room(
         return ProtocolOutcome::FallbackWebView(err);
       }
     }
-    return ProtocolOutcome::Ok(build_result(last_pushed, Vec::new(), last_remote_ids, false));
+    return ProtocolOutcome::Ok(build_result(
+      last_pushed,
+      Vec::new(),
+      last_remote_ids,
+      false,
+    ));
   }
 
   ProtocolOutcome::FallbackWebView("Dot 聊天房间暂未返回回复，请稍后重试".to_string())
@@ -2354,7 +2468,8 @@ fn extract_confirmed_room_reply(
   after_query: bool,
 ) -> RoomReplySnapshot {
   let sent = meta.sent_msg_id.clone().or_else(|| {
-    items.iter()
+    items
+      .iter()
       .find(|item| {
         item.get("request_id").and_then(Value::as_str) == Some(meta.sent_req_id.as_str())
           && is_dot_room_user(item, &meta.dot_member_user_ids)
@@ -2374,7 +2489,11 @@ fn extract_confirmed_room_reply(
     return RoomReplySnapshot::default();
   };
   extract_room_dot_reply_inner(
-    items, Some(&sent), &meta.sent_req_id, &meta.dot_member_user_ids, &meta.baseline_msg_ids,
+    items,
+    Some(&sent),
+    &meta.sent_req_id,
+    &meta.dot_member_user_ids,
+    &meta.baseline_msg_ids,
     Some(after_query),
   )
 }
@@ -2398,7 +2517,10 @@ pub async fn poll_room_dot_messages(
   };
 
   let query_path = if let Some(ref mid) = meta.sent_msg_id {
-    format!("/messaging/rooms/{}/messages?after={mid}&limit=30", meta.room_id)
+    format!(
+      "/messaging/rooms/{}/messages?after={mid}&limit=30",
+      meta.room_id
+    )
   } else {
     format!("/messaging/rooms/{}/messages?limit=20", meta.room_id)
   };
@@ -2506,7 +2628,8 @@ pub fn decode_jwt_payload(jwt: &str) -> Option<Value> {
     .or_else(|_| {
       let std = payload_b64.replace('-', "+").replace('_', "/");
       let pad = (4 - (std.len() % 4)) % 4;
-      base64::engine::general_purpose::STANDARD.decode(format!("{std}{}", "=".repeat(pad)).as_bytes())
+      base64::engine::general_purpose::STANDARD
+        .decode(format!("{std}{}", "=".repeat(pad)).as_bytes())
     });
   let bytes = decoded.ok()?;
   serde_json::from_slice::<Value>(&bytes).ok()
@@ -2532,7 +2655,9 @@ pub fn parse_jwt_auth_claims(jwt: &str) -> (Option<String>, Option<String>) {
   (account_id, plan_type)
 }
 
-fn parse_jwt_profile_claims(jwt: &str) -> (Option<String>, Option<String>, Option<String>, Option<u64>) {
+fn parse_jwt_profile_claims(
+  jwt: &str,
+) -> (Option<String>, Option<String>, Option<String>, Option<u64>) {
   let Some(val) = decode_jwt_payload(jwt) else {
     return (None, None, None, None);
   };
@@ -2558,7 +2683,10 @@ fn parse_jwt_profile_claims(jwt: &str) -> (Option<String>, Option<String>, Optio
     .map(str::trim)
     .filter(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("data:"))
     .map(ToString::to_string);
-  let exp_ms = val.get("exp").and_then(|v| v.as_u64()).map(|s| s.saturating_mul(1000));
+  let exp_ms = val
+    .get("exp")
+    .and_then(|v| v.as_u64())
+    .map(|s| s.saturating_mul(1000));
   (email, display_name, avatar_url, exp_ms)
 }
 
@@ -2622,7 +2750,7 @@ pub fn has_oauth_credentials(profile_dir: &Path) -> bool {
 
 fn try_load_oauth_credentials(profile_dir: &Path) -> Result<Option<DotOAuthCredentials>, String> {
   let parsed = crate::storage::credential_protection::read_json::<DotOAuthCredentials>(
-    &oauth_credentials_path(profile_dir)
+    &oauth_credentials_path(profile_dir),
   )?;
   Ok(parsed.filter(|creds| !creds.access_token.trim().is_empty()))
 }
@@ -2633,7 +2761,7 @@ pub fn load_oauth_credentials(profile_dir: &Path) -> Option<DotOAuthCredentials>
     Err(error) => {
       // The older Option interface is used for UI availability checks and
       // export filters. The request path below exposes the actual error.
-      eprintln!("[dot] 無法讀取本機 OAuth 憑據：{error}");
+      crate::safe_runtime_eprintln!("[dot] 無法讀取本機 OAuth 憑據：{error}");
       None
     }
   }
@@ -2648,8 +2776,10 @@ pub fn save_oauth_credentials(
 }
 
 pub fn clear_oauth_credentials(profile_dir: &Path) {
-  if let Err(error) = crate::storage::credential_protection::remove_file(&oauth_credentials_path(profile_dir)) {
-    eprintln!("[dot] 無法刪除本機 OAuth 憑據：{error}");
+  if let Err(error) =
+    crate::storage::credential_protection::remove_file(&oauth_credentials_path(profile_dir))
+  {
+    crate::safe_runtime_eprintln!("[dot] 無法刪除本機 OAuth 憑據：{error}");
   }
 }
 
@@ -2718,7 +2848,8 @@ pub fn parse_manual_callback_input(raw: &str) -> Result<DotManualCallbackInput, 
     .unwrap_or(trimmed)
     .trim();
   let segs: Vec<&str> = stripped.split('.').collect();
-  if segs.len() == 3 && !segs.iter().any(|s| s.is_empty()) && decode_jwt_payload(stripped).is_some() {
+  if segs.len() == 3 && !segs.iter().any(|s| s.is_empty()) && decode_jwt_payload(stripped).is_some()
+  {
     return Ok(DotManualCallbackInput::AccessToken(stripped.to_string()));
   }
   Err("未识别到有效的回调 URL（含 ?code=）或 OpenAI Access Token".to_string())
@@ -2743,7 +2874,10 @@ fn parse_token_endpoint_response(
         if snip.is_empty() {
           format!("OpenAI OAuth Token 接口返回 HTTP {}", status.as_u16())
         } else {
-          format!("OpenAI OAuth Token 接口返回 HTTP {}: {snip}", status.as_u16())
+          format!(
+            "OpenAI OAuth Token 接口返回 HTTP {}: {snip}",
+            status.as_u16()
+          )
         }
       });
     return Err(err_msg);
@@ -2850,12 +2984,25 @@ pub async fn refresh_oauth_token(
     Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
       crate::protocol_client::evict_protocol_http_client(proxy_url);
       let fresh = crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 30)
-        .map_err(|_| format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&first_err)))?;
-      send_token(&fresh)
-        .await
-        .map_err(|e| format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+        .map_err(|_| {
+          format!(
+            "刷新 OpenAI Token 失败: {}",
+            crate::protocol_client::format_reqwest_error(&first_err)
+          )
+        })?;
+      send_token(&fresh).await.map_err(|e| {
+        format!(
+          "刷新 OpenAI Token 失败: {}",
+          crate::protocol_client::format_reqwest_error(&e)
+        )
+      })?
     }
-    Err(e) => return Err(format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&e))),
+    Err(e) => {
+      return Err(format!(
+        "刷新 OpenAI Token 失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      ))
+    }
   };
   let status = resp.status();
   let body = resp.text().await.unwrap_or_default();
@@ -2911,7 +3058,11 @@ pub async fn resolve_session_info(
                 "OpenAI 刷新令牌网络失败，请检查代理节点: {err}"
               ));
             }
-            if creds.expires_at_ms.map(|exp| exp <= now_ms()).unwrap_or(true) {
+            if creds
+              .expires_at_ms
+              .map(|exp| exp <= now_ms())
+              .unwrap_or(true)
+            {
               return ProtocolOutcome::NeedsAuth(format!("OpenAI 登录态已过期: {err}"));
             }
           }
@@ -2985,17 +3136,17 @@ fn format_dot_plan_pretty(plan_type: Option<&str>) -> Option<String> {
     "plus" => "Plus".to_string(),
     "pro" => "Pro".to_string(),
     "prolite" => "Pro Lite".to_string(),
-    "team" | "self_serve_business_prolite" | "self_serve_business_usage_based" => "Team".to_string(),
+    "team" | "self_serve_business_prolite" | "self_serve_business_usage_based" => {
+      "Team".to_string()
+    }
     "business" | "ent26" => "Business".to_string(),
     "enterprise" | "hc" | "hc_consumption" => "Enterprise".to_string(),
     "edu" | "education" | "edu_plus" | "edu_pro" => "Edu".to_string(),
     "free" => "Free".to_string(),
     other => {
       let mut chars = other.chars();
-      match chars.next() {
-        Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
-        None => return None,
-      }
+      let c = chars.next()?;
+      format!("{}{}", c.to_ascii_uppercase(), chars.as_str())
     }
   };
   Some(label)
@@ -3013,7 +3164,10 @@ fn parse_i64_field(v: Option<&Value>) -> Option<i64> {
   v.and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f.round() as i64)))
 }
 
-fn format_dot_window_labels(window_seconds: Option<u64>, is_secondary: bool) -> (&'static str, &'static str) {
+fn format_dot_window_labels(
+  window_seconds: Option<u64>,
+  is_secondary: bool,
+) -> (&'static str, &'static str) {
   match window_seconds {
     Some(s) if s <= 21_600 => ("5小时", "5h"),
     Some(s) if s <= 90_000 => ("今日", "日"),
@@ -3024,7 +3178,10 @@ fn format_dot_window_labels(window_seconds: Option<u64>, is_secondary: bool) -> 
   }
 }
 
-fn format_dot_reset_text(reset_after_seconds: Option<i64>, reset_at: Option<i64>) -> Option<String> {
+fn format_dot_reset_text(
+  reset_after_seconds: Option<i64>,
+  reset_at: Option<i64>,
+) -> Option<String> {
   let remaining_secs = match reset_after_seconds {
     Some(secs) if secs > 0 => secs,
     _ => {
@@ -3061,7 +3218,10 @@ fn format_dot_reset_text(reset_after_seconds: Option<i64>, reset_at: Option<i64>
   }
 }
 
-pub fn parse_dot_wham_usage(val: &Value, fallback_plan_type: Option<&str>) -> Option<DotQuotaSnapshot> {
+pub fn parse_dot_wham_usage(
+  val: &Value,
+  fallback_plan_type: Option<&str>,
+) -> Option<DotQuotaSnapshot> {
   let plan_raw = non_empty_str(val.get("plan_type")).or_else(|| {
     fallback_plan_type
       .map(str::trim)
@@ -3318,7 +3478,10 @@ pub fn parse_dot_wham_usage(val: &Value, fallback_plan_type: Option<&str>) -> Op
   None
 }
 
-pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) -> DotQuotaSnapshot {
+pub async fn fetch_dot_quota(
+  proxy_url: Option<&Url>,
+  session: &DotSessionInfo,
+) -> DotQuotaSnapshot {
   let fallback = || {
     let (summary, detail) = format_dot_quota(session.plan_type.as_deref());
     DotQuotaSnapshot {
@@ -3543,12 +3706,17 @@ fn build_asb_headers(session: &DotSessionInfo, accept: &str) -> reqwest::header:
   if let Ok(av) = reqwest::header::HeaderValue::from_str(accept) {
     h.insert(reqwest::header::ACCEPT, av);
   }
-  if let Ok(auth) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", session.access_token)) {
+  if let Ok(auth) =
+    reqwest::header::HeaderValue::from_str(&format!("Bearer {}", session.access_token))
+  {
     h.insert(reqwest::header::AUTHORIZATION, auth);
   }
   if let Some(ref aid) = session.account_id {
     if let Ok(v) = reqwest::header::HeaderValue::from_str(aid) {
-      h.insert(reqwest::header::HeaderName::from_static("chatgpt-account-id"), v);
+      h.insert(
+        reqwest::header::HeaderName::from_static("chatgpt-account-id"),
+        v,
+      );
     }
   }
   h.insert(
@@ -3669,10 +3837,7 @@ pub fn pick_aeon_thread_from_list(val: &Value) -> Option<String> {
       .or_else(|| item.get("thread_source"))
       .and_then(|v| v.as_str())
       .map(str::trim);
-    let product = item
-      .get("product")
-      .and_then(|v| v.as_str())
-      .map(str::trim);
+    let product = item.get("product").and_then(|v| v.as_str()).map(str::trim);
     let is_aeon = source == Some("aeon") || product == Some("PRODUCT_DOT");
     if is_aeon {
       if let Some(tid) = non_empty_str(item.get("id")) {
@@ -3758,7 +3923,11 @@ pub fn parse_read_thread_messages(val: &Value) -> Vec<DotRemoteMessage> {
   let thread = val.get("thread").unwrap_or(val);
   let turns_arr = thread
     .get("turns")
-    .and_then(|t| t.get("values").and_then(|v| v.as_array()).or_else(|| t.as_array()))
+    .and_then(|t| {
+      t.get("values")
+        .and_then(|v| v.as_array())
+        .or_else(|| t.as_array())
+    })
     .cloned()
     .unwrap_or_default();
 
@@ -3771,7 +3940,11 @@ pub fn parse_read_thread_messages(val: &Value) -> Vec<DotRemoteMessage> {
       .unwrap_or_else(|| now_ms().saturating_add(t_idx as u64 * 10));
     let items_arr = turn
       .get("items")
-      .and_then(|it| it.get("values").and_then(|v| v.as_array()).or_else(|| it.as_array()))
+      .and_then(|it| {
+        it.get("values")
+          .and_then(|v| v.as_array())
+          .or_else(|| it.as_array())
+      })
       .cloned()
       .unwrap_or_default();
     for (i_idx, item) in items_arr.iter().enumerate() {
@@ -3794,7 +3967,10 @@ pub fn parse_read_thread_messages(val: &Value) -> Vec<DotRemoteMessage> {
             created_at_ms: base_ts.saturating_add(i_idx as u64),
           });
         }
-      } else if let Some(am) = item.get("agentMessage").or_else(|| item.get("agent_message")) {
+      } else if let Some(am) = item
+        .get("agentMessage")
+        .or_else(|| item.get("agent_message"))
+      {
         let text = am
           .get("text")
           .and_then(|v| v.as_str())
@@ -3823,9 +3999,18 @@ pub fn parse_read_thread_messages(val: &Value) -> Vec<DotRemoteMessage> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DotAttachEvent {
-  Delta { turn_id: Option<String>, delta: String },
-  ItemText { turn_id: Option<String>, text: String },
-  TurnCompleted { turn_id: Option<String>, error: Option<String> },
+  Delta {
+    turn_id: Option<String>,
+    delta: String,
+  },
+  ItemText {
+    turn_id: Option<String>,
+    text: String,
+  },
+  TurnCompleted {
+    turn_id: Option<String>,
+    error: Option<String>,
+  },
   Error(String),
   AuthError(String),
 }
@@ -3876,7 +4061,10 @@ pub fn parse_attach_ndjson_line(line: &str) -> Option<DotAttachEvent> {
   {
     let params = wrapper.get("params").unwrap_or(wrapper);
     let item = params.get("item").unwrap_or(params);
-    if let Some(am) = item.get("agentMessage").or_else(|| item.get("agent_message")) {
+    if let Some(am) = item
+      .get("agentMessage")
+      .or_else(|| item.get("agent_message"))
+    {
       let text = am
         .get("text")
         .and_then(|v| v.as_str())
@@ -3993,15 +4181,18 @@ pub fn assemble_asb_turn_text(completed: &[String], current_delta: &str) -> Stri
 }
 
 async fn send_and_stream_via_asb(
-  client: &reqwest::Client,
-  proxy_url: Option<&Url>,
-  session: &DotSessionInfo,
+  route: DotRoute<'_>,
   thread_id: &str,
   canonical_url: &str,
   prompt: &str,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
 ) -> ProtocolOutcome<DotSendResult> {
+  let DotRoute {
+    client,
+    proxy_url,
+    session,
+  } = route;
   let attach_payload = serde_json::json!({
     "method": format!("{DOT_THREAD_SERVICE}/Attach"),
     "request": { "threadId": thread_id },
@@ -4209,7 +4400,7 @@ async fn send_and_stream_via_asb(
   let mut accumulated = assemble_asb_turn_text(&completed_items, &current_delta);
   if accumulated.trim().is_empty() {
     if let ProtocolOutcome::Ok(read_val) = asb_unary_rpc(
-      &client,
+      client,
       proxy_url,
       session,
       "ReadThread",
@@ -4244,14 +4435,10 @@ async fn send_and_stream_via_asb(
 async fn send_and_stream_with_session(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
-  prompt: &str,
-  attachments: &[crate::protocol_client::DirectUploadAttachment],
+  options: DotSendOptions<'_>,
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
-  await_dispatch: bool,
-  await_media: bool,
-  studio_multi_msg_grace: bool,
 ) -> ProtocolOutcome<DotSendResult> {
   let client = match build_protocol_http_client(proxy_url, 240) {
     Ok(c) => c,
@@ -4259,7 +4446,7 @@ async fn send_and_stream_with_session(
   };
 
   match fetch_dot_profiles(&client, proxy_url, session).await {
-    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+    ProtocolOutcome::NeedsAuth(m) => ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
     ProtocolOutcome::Ok(profiles) => {
       let mut selected = match select_dot_profile(&profiles, bound_thread_url) {
@@ -4275,25 +4462,24 @@ async fn send_and_stream_with_session(
       ensure_dot_resumed(&client, proxy_url, session, &mut selected).await;
       let canonical_url = format!("https://chatgpt.com/dots/{}", selected.id);
 
-      let room_outcome = ensure_dot_messaging_room(&client, proxy_url, session, &mut selected).await;
+      let room_outcome =
+        ensure_dot_messaging_room(&client, proxy_url, session, &mut selected).await;
       if let ProtocolOutcome::NeedsAuth(m) = room_outcome {
         return ProtocolOutcome::NeedsAuth(m);
       }
 
       if let ProtocolOutcome::Ok(room_id) = room_outcome {
         let room_reply = send_and_receive_via_messaging_room(
-          &client,
-          proxy_url,
-          session,
+          DotRoute {
+            client: &client,
+            proxy_url,
+            session,
+          },
           &selected.id,
           &room_id,
-          prompt,
-          attachments,
+          options,
           progress_tx.as_ref(),
           group_checkpoint,
-          await_dispatch,
-          await_media,
-          studio_multi_msg_grace,
         )
         .await;
         match room_reply {
@@ -4303,12 +4489,14 @@ async fn send_and_stream_with_session(
           ProtocolOutcome::FallbackWebView(err) => {
             if let Some(ref root_tid) = selected.active_root_thread_id {
               return send_and_stream_via_asb(
-                &client,
-                proxy_url,
-                session,
+                DotRoute {
+                  client: &client,
+                  proxy_url,
+                  session,
+                },
                 root_tid,
                 &canonical_url,
-                prompt,
+                options.prompt,
                 progress_tx,
                 group_checkpoint,
               )
@@ -4321,33 +4509,38 @@ async fn send_and_stream_with_session(
 
       if let Some(ref root_tid) = selected.active_root_thread_id {
         return send_and_stream_via_asb(
-          &client,
-          proxy_url,
-          session,
+          DotRoute {
+            client: &client,
+            proxy_url,
+            session,
+          },
           root_tid,
           &canonical_url,
-          prompt,
+          options.prompt,
           progress_tx,
           group_checkpoint,
         )
         .await;
       }
-      return ProtocolOutcome::FallbackWebView("未能定位当前 Dot 助手的聊天房间".to_string());
+      ProtocolOutcome::FallbackWebView("未能定位当前 Dot 助手的聊天房间".to_string())
     }
     ProtocolOutcome::FallbackWebView(tbo_err) => {
-      let (thread_id, canonical_url) = match resolve_aeon_thread_via_asb(&client, proxy_url, session).await {
-        ProtocolOutcome::Ok(pair) => pair,
-        ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
-        ProtocolOutcome::FallbackWebView(_) => return ProtocolOutcome::FallbackWebView(tbo_err),
-        ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-      };
+      let (thread_id, canonical_url) =
+        match resolve_aeon_thread_via_asb(&client, proxy_url, session).await {
+          ProtocolOutcome::Ok(pair) => pair,
+          ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+          ProtocolOutcome::FallbackWebView(_) => return ProtocolOutcome::FallbackWebView(tbo_err),
+          ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+        };
       return send_and_stream_via_asb(
-        &client,
-        proxy_url,
-        session,
+        DotRoute {
+          client: &client,
+          proxy_url,
+          session,
+        },
         &thread_id,
         &canonical_url,
-        prompt,
+        options.prompt,
         progress_tx,
         group_checkpoint,
       )
@@ -4378,14 +4571,16 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
   let first = send_and_stream_with_session(
     proxy_url,
     &session,
-    prompt,
-    attachments,
+    DotSendOptions {
+      prompt,
+      attachments,
+      await_dispatch,
+      await_media: false,
+      studio_multi_msg_grace: false,
+    },
     bound_thread_url,
     progress_tx.clone(),
     group_checkpoint,
-    await_dispatch,
-    false,
-    false,
   )
   .await;
   if let ProtocolOutcome::NeedsAuth(_) = &first {
@@ -4398,14 +4593,16 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
           return send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
-            prompt,
-            attachments,
+            DotSendOptions {
+              prompt,
+              attachments,
+              await_dispatch,
+              await_media: false,
+              studio_multi_msg_grace: false,
+            },
             bound_thread_url,
             progress_tx,
             group_checkpoint,
-            await_dispatch,
-            false,
-            false,
           )
           .await;
         }
@@ -4415,6 +4612,8 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
   first
 }
 
+// Keep the upstream-facing Dot protocol wrapper signature and checkpoint callback contract; internals are grouped.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply_with_meta(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
@@ -4439,6 +4638,8 @@ pub async fn send_and_stream_reply_with_meta(
   .await
 }
 
+// Studio is extension-facing; standalone Community has no public caller for this wrapper.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub async fn send_and_stream_reply_for_studio(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
@@ -4457,14 +4658,16 @@ pub async fn send_and_stream_reply_for_studio(
   let mut outcome = send_and_stream_with_session(
     proxy_url,
     &session,
-    prompt,
-    &[],
+    DotSendOptions {
+      prompt,
+      attachments: &[],
+      await_dispatch: false,
+      await_media,
+      studio_multi_msg_grace: true,
+    },
     None,
     progress_tx.clone(),
     None,
-    false,
-    await_media,
-    true,
   )
   .await;
   if let ProtocolOutcome::NeedsAuth(_) = &outcome {
@@ -4477,14 +4680,16 @@ pub async fn send_and_stream_reply_for_studio(
           outcome = send_and_stream_with_session(
             proxy_url,
             &refreshed.to_session_info(),
-            prompt,
-            &[],
+            DotSendOptions {
+              prompt,
+              attachments: &[],
+              await_dispatch: false,
+              await_media,
+              studio_multi_msg_grace: true,
+            },
             None,
             progress_tx,
             None,
-            false,
-            await_media,
-            true,
           )
           .await;
         }
@@ -4556,7 +4761,22 @@ pub async fn send_and_stream_reply(
     ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  match send_and_stream_with_session(proxy_url, &session, prompt, &[], bound_thread_url, progress_tx, None, false, false, false).await {
+  match send_and_stream_with_session(
+    proxy_url,
+    &session,
+    DotSendOptions {
+      prompt,
+      attachments: &[],
+      await_dispatch: false,
+      await_media: false,
+      studio_multi_msg_grace: false,
+    },
+    bound_thread_url,
+    progress_tx,
+    None,
+  )
+  .await
+  {
     ProtocolOutcome::Ok(res) => ProtocolOutcome::Ok(res.reply),
     ProtocolOutcome::NeedsAuth(m) => ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(m) => ProtocolOutcome::FallbackWebView(m),
@@ -4577,28 +4797,46 @@ mod tests {
   #[cfg(windows)]
   #[test]
   fn windows_dpapi_dot_oauth_migration_refresh_and_logout() {
-    let profile = std::env::temp_dir().join(format!("maam-dot-dpapi-test-{}", uuid::Uuid::new_v4()));
+    let profile =
+      std::env::temp_dir().join(format!("maam-dot-dpapi-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&profile).unwrap();
     let path = super::oauth_credentials_path(&profile);
     let initial = super::credentials_from_tokens(
-      "mock-access-token-a".into(), Some("mock-refresh-token-b".into()), None, None,
+      "mock-access-token-a".into(),
+      Some("mock-refresh-token-b".into()),
+      None,
+      None,
     );
     std::fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
-    let loaded = super::try_load_oauth_credentials(&profile).unwrap().unwrap();
+    let loaded = super::try_load_oauth_credentials(&profile)
+      .unwrap()
+      .unwrap();
     assert_eq!(loaded.access_token, initial.access_token);
     assert_eq!(loaded.refresh_token, initial.refresh_token);
     let disk = std::fs::read(&path).unwrap();
     assert!(crate::storage::credential_protection::is_protected(&disk));
-    assert!(!disk.windows(b"mock-refresh-token-b".len()).any(|p| p == b"mock-refresh-token-b"));
+    assert!(!disk
+      .windows(b"mock-refresh-token-b".len())
+      .any(|p| p == b"mock-refresh-token-b"));
     let renewed = super::credentials_from_tokens(
-      "mock-access-token-c".into(), Some("mock-refresh-token-d".into()), None, None,
+      "mock-access-token-c".into(),
+      Some("mock-refresh-token-d".into()),
+      None,
+      None,
     );
     super::save_oauth_credentials(&profile, &renewed).unwrap();
-    assert_eq!(super::try_load_oauth_credentials(&profile).unwrap().unwrap().access_token,
-      renewed.access_token);
+    assert_eq!(
+      super::try_load_oauth_credentials(&profile)
+        .unwrap()
+        .unwrap()
+        .access_token,
+      renewed.access_token
+    );
     super::clear_oauth_credentials(&profile);
     assert!(!path.exists());
-    assert!(super::try_load_oauth_credentials(&profile).unwrap().is_none());
+    assert!(super::try_load_oauth_credentials(&profile)
+      .unwrap()
+      .is_none());
     std::fs::remove_dir_all(profile).unwrap();
   }
 
@@ -4612,8 +4850,8 @@ mod tests {
         "chatgpt_plan_type": "plus"
       }
     });
-    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
-      .encode(payload.to_string().as_bytes());
+    let b64 =
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
     let jwt = format!("hdr.{b64}.sig");
     let (aid, plan) = parse_jwt_auth_claims(&jwt);
     assert_eq!(aid.as_deref(), Some("acc_123456"));
@@ -4719,7 +4957,8 @@ mod tests {
     let state = generate_oauth_state();
     assert!(state.len() >= 30);
 
-    let auth_url = build_oauth_authorize_url("http://localhost:1455/auth/callback", &challenge, &state);
+    let auth_url =
+      build_oauth_authorize_url("http://localhost:1455/auth/callback", &challenge, &state);
     assert!(auth_url.starts_with("https://auth.openai.com/oauth/authorize?"));
     assert!(auth_url.contains("client_id=app_EMoamEEZ73f0CkXaXp7hrann"));
     assert!(auth_url.contains("codex_cli_simplified_flow=true"));
@@ -4727,7 +4966,10 @@ mod tests {
     assert!(auth_url.contains("originator=codex_cli_rs"));
 
     assert_eq!(
-      parse_manual_callback_input("http://localhost:1455/auth/callback?code=ac_test_123&state=st_xyz").unwrap(),
+      parse_manual_callback_input(
+        "http://localhost:1455/auth/callback?code=ac_test_123&state=st_xyz"
+      )
+      .unwrap(),
       DotManualCallbackInput::AuthCode {
         code: "ac_test_123".to_string(),
         state: Some("st_xyz".to_string()),
@@ -4745,8 +4987,10 @@ mod tests {
       "email": "User@Example.com",
       "name": "Alice"
     });
-    let b64_a = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
-    let b64_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id_payload.to_string().as_bytes());
+    let b64_a =
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
+    let b64_id =
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id_payload.to_string().as_bytes());
     let access_jwt = format!("h.{b64_a}.s");
     let id_jwt = format!("h.{b64_id}.s");
     assert_eq!(
@@ -4794,11 +5038,13 @@ mod tests {
     assert_eq!(profiles.len(), 2);
 
     // Matching by bound ID picks the secondary dot
-    let sec = select_dot_profile(&profiles, Some("https://chatgpt.com/dots/dot_secondary")).unwrap();
+    let sec =
+      select_dot_profile(&profiles, Some("https://chatgpt.com/dots/dot_secondary")).unwrap();
     assert_eq!(sec.id, "dot_secondary");
 
     // Stale Codex thread URL falls back to primary Dot (dot_primary)
-    let fixed = select_dot_profile(&profiles, Some("https://chatgpt.com/dots/th_old_codex")).unwrap();
+    let fixed =
+      select_dot_profile(&profiles, Some("https://chatgpt.com/dots/th_old_codex")).unwrap();
     assert_eq!(fixed.id, "dot_primary");
     assert!(fixed.is_paused);
 
@@ -4929,7 +5175,10 @@ mod tests {
     assert_eq!(snap_desc.messages[1].id, "msg_dot_2");
 
     let asb_multi = assemble_asb_turn_text(
-      &["第一段已完成回复".to_string(), "第二段已完成回复".to_string()],
+      &[
+        "第一段已完成回复".to_string(),
+        "第二段已完成回复".to_string(),
+      ],
       "第三段流式内容",
     );
     assert_eq!(
@@ -5082,7 +5331,10 @@ mod tests {
     assert_eq!(snap.summary.as_deref(), Some("Plus · Dot"));
     let detail = snap.detail.expect("quota detail");
     assert_eq!(detail.plan_used_percent, None);
-    assert!(detail.plan_subtext.as_deref().is_some_and(|s| !s.contains("重置")));
+    assert!(detail
+      .plan_subtext
+      .as_deref()
+      .is_some_and(|s| !s.contains("重置")));
 
     let limited = serde_json::json!({
       "plan_type": "free",
@@ -5311,24 +5563,33 @@ mod tests {
     );
 
     assert_eq!(
-      extract_download_url_from_json(&serde_json::json!({ "download_url": "https://cdn.test/a.png" })),
+      extract_download_url_from_json(
+        &serde_json::json!({ "download_url": "https://cdn.test/a.png" })
+      ),
       Some("https://cdn.test/a.png".to_string())
     );
     assert_eq!(
-      extract_download_url_from_json(&serde_json::json!({ "data": { "signedUrl": "https://cdn.test/b.png" } })),
+      extract_download_url_from_json(
+        &serde_json::json!({ "data": { "signedUrl": "https://cdn.test/b.png" } })
+      ),
       Some("https://cdn.test/b.png".to_string())
     );
   }
 
   #[test]
   fn builds_dot_multipart_upload_and_message_payload() {
-    assert_eq!(sanitize_dot_multipart_filename("a\"b\\c\r\n.png"), "a%22b%5Cc.png");
+    assert_eq!(
+      sanitize_dot_multipart_filename("a\"b\\c\r\n.png"),
+      "a%22b%5Cc.png"
+    );
     assert_eq!(sanitize_dot_multipart_filename("   "), "upload.bin");
 
     let body = build_dot_multipart_body("Dot-123", "clip\"1.mp4", "video/mp4\r\nX: y", b"abc");
     let text = String::from_utf8(body).unwrap();
     assert!(text.starts_with("--Dot-123\r\n"));
-    assert!(text.contains("Content-Disposition: form-data; name=\"file\"; filename=\"clip%221.mp4\"\r\n"));
+    assert!(
+      text.contains("Content-Disposition: form-data; name=\"file\"; filename=\"clip%221.mp4\"\r\n")
+    );
     assert!(text.contains("Content-Type: video/mp4X: y\r\n\r\nabc\r\n--Dot-123--\r\n"));
 
     let with_att = build_dot_room_message_payload(
@@ -5337,16 +5598,34 @@ mod tests {
       &["file_1".to_string(), "file_2".to_string()],
     );
     assert_eq!(with_att["content"]["text"], "请看视频");
-    assert_eq!(with_att["content"]["attachments"][0], serde_json::json!({"type": "file", "file_id": "file_1"}));
-    assert_eq!(with_att["content"]["attachments"][1], serde_json::json!({"type": "file", "file_id": "file_2"}));
+    assert_eq!(
+      with_att["content"]["attachments"][0],
+      serde_json::json!({"type": "file", "file_id": "file_1"})
+    );
+    assert_eq!(
+      with_att["content"]["attachments"][1],
+      serde_json::json!({"type": "file", "file_id": "file_2"})
+    );
 
     let without_att = build_dot_room_message_payload("hi", "req-2", &[]);
     assert!(without_att["content"].get("attachments").is_none());
 
-    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"id": "f1"})), Some("f1".to_string()));
-    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"file_id": "f2"})), Some("f2".to_string()));
-    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"file": {"id": "f3"}})), Some("f3".to_string()));
-    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"data": {"id": "f4"}})), Some("f4".to_string()));
+    assert_eq!(
+      extract_dot_uploaded_file_id(&serde_json::json!({"id": "f1"})),
+      Some("f1".to_string())
+    );
+    assert_eq!(
+      extract_dot_uploaded_file_id(&serde_json::json!({"file_id": "f2"})),
+      Some("f2".to_string())
+    );
+    assert_eq!(
+      extract_dot_uploaded_file_id(&serde_json::json!({"file": {"id": "f3"}})),
+      Some("f3".to_string())
+    );
+    assert_eq!(
+      extract_dot_uploaded_file_id(&serde_json::json!({"data": {"id": "f4"}})),
+      Some("f4".to_string())
+    );
 
     let oversized = vec![0u8; DOT_MAX_UPLOAD_BYTES + 1];
     let att = crate::protocol_client::DirectUploadAttachment {

@@ -10,8 +10,28 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const LOG_FILE_NAME: &str = "diagnostics.log";
-const LOG_BACKUP_NAME: &str = "diagnostics.log.1";
+// Never re-import legacy diagnostic text: it may contain unlabelled tokens,
+// request/response bodies or other opaque credentials that redactors miss.
+const LOG_FILE_NAME: &str = "diagnostics-v2.log";
+const LOG_BACKUP_NAME: &str = "diagnostics-v2.log.1";
+#[cfg(windows)]
+const LEGACY_LOG_FILES: &[&str] = &[
+  "diagnostics.log",
+  "diagnostics.log.1",
+  "page_error_diag.log",
+  "protocol-capture.json",
+];
+
+/// Record only a source-owned event template on runtime stderr. Dynamic
+/// values (request body, URL, error content, IDs, arbitrary credentials) are
+/// never formatted. Keeping format_args preserves compile-time type checking.
+#[macro_export]
+macro_rules! safe_runtime_eprintln {
+  ($template:literal $(, $value:expr)* $(,)?) => {{
+    let _ = format_args!($template $(, $value)*);
+    eprintln!("[{}] {}", module_path!(), $template);
+  }}
+}
 const MAX_LOG_FILE_BYTES: u64 = 512 * 1024;
 const MAX_RING_LINES: usize = 600;
 const MAX_LINE_CHARS: usize = 600;
@@ -123,7 +143,7 @@ fn redact_prefixed_tokens(input: &str) -> String {
   let mut i = 0usize;
   while i < bytes.len() {
     let rest = &input[i..];
-    if rest.as_bytes().len() >= 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"bearer ") {
+    if rest.len() >= 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"bearer ") {
       let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
       if boundary_ok {
         out.push_str(&input[i..i + 7]);
@@ -166,7 +186,9 @@ fn redact_prefixed_tokens(input: &str) -> String {
         i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'-'));
       if boundary_ok {
         let mut j = i + 3;
-        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_')) {
+        while j < bytes.len()
+          && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+        {
           j += 1;
         }
         if j - i >= 16 {
@@ -388,6 +410,51 @@ pub fn sanitize_diagnostic_text(input: &str) -> String {
   lines_out.join("\n")
 }
 
+/// Treat the entire WebView result as untrusted. Emit only bounded
+/// code-owned metadata. Never include URLs, arbitrary keys/body text, script
+/// source, frame bytes, page addresses, account aliases, or exception strings.
+pub(crate) fn protocol_capture_metadata(raw: &Value) -> Value {
+  let entries: Vec<Value> = raw
+    .get("logs")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .take(150)
+    .filter_map(|entry| {
+      let kind = match entry.get("kind").and_then(Value::as_str)? {
+        "fetch" => "fetch",
+        "fetch_err" => "fetch_err",
+        "xhr" => "xhr",
+        "ws_send" => "ws_send",
+        "ws_recv" => "ws_recv",
+        "ui_click" => "ui_click",
+        _ => return None,
+      };
+      let method = match entry.get("method").and_then(Value::as_str) {
+        Some("GET") => Some("GET"),
+        Some("POST") => Some("POST"),
+        Some("PUT") => Some("PUT"),
+        Some("PATCH") => Some("PATCH"),
+        Some("DELETE") => Some("DELETE"),
+        Some("HEAD") => Some("HEAD"),
+        Some("OPTIONS") => Some("OPTIONS"),
+        _ => None,
+      };
+      let route = match entry.get("route").and_then(Value::as_str) {
+        Some("approval") => "approval",
+        Some("upload") => "upload",
+        _ => "other",
+      };
+      let status = entry
+        .get("status")
+        .and_then(Value::as_u64)
+        .filter(|n| *n == 0 || (100..=599).contains(n));
+      Some(json!({"kind":kind,"method":method,"route":route,"status":status}))
+    })
+    .collect();
+  json!({"logs": entries, "metadataOnly": true})
+}
+
 fn daily_rotating_telemetry_id(salt: &str, now_ms: u64) -> String {
   let utc_day = now_ms / 86_400_000;
   let mut hasher = Sha256::new();
@@ -419,27 +486,45 @@ fn load_recent_lines_from_disk(path: &Path) -> VecDeque<String> {
 
 fn install_panic_hook_once() {
   PANIC_HOOK_ONCE.call_once(|| {
-    let prev = std::panic::take_hook();
+    // The default hook formats arbitrary panic payloads (often network or
+    // configuration error strings) to stderr, so do not delegate to it.
     std::panic::set_hook(Box::new(move |info| {
-      let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
-        (*s).to_string()
-      } else if let Some(s) = info.payload().downcast_ref::<String>() {
-        s.clone()
-      } else {
-        "panic occurred".to_string()
+      let loc = info.location().map(|l| (l.line(), l.column()));
+      let msg = match loc {
+        Some((line, col)) => format!("runtime panic line={line} column={col}; payload omitted"),
+        None => "runtime panic; payload omitted".to_string(),
       };
-      let loc = info
-        .location()
-        .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-        .unwrap_or_else(|| "unknown".to_string());
-      log_event("PANIC", "runtime", &format!("{loc} {msg}"));
-      prev(info);
+      // Panic may have occurred while the log mutex is already held.
+      // Never block on that mutex from the hook.
+      if let Some(st) = STATE.get() {
+        if let Ok(mut ring) = st.log_lock.try_lock() {
+          let line = format_log_line("PANIC", "runtime", &msg);
+          if ring.len() >= MAX_RING_LINES {
+            ring.pop_front();
+          }
+          ring.push_back(line.clone());
+          append_line_to_disk(st, &line);
+        }
+      }
+      eprintln!("[PANIC] runtime panic; payload omitted");
     }));
   });
 }
 
+#[cfg(windows)]
+fn protect_legacy_diagnostic_files(app_data_dir: &Path) -> bool {
+  LEGACY_LOG_FILES.iter().fold(false, |failed, file| {
+    let current_failed =
+      crate::storage::credential_protection::protect_existing_file(&app_data_dir.join(file))
+        .is_err();
+    current_failed || failed
+  })
+}
+
 pub fn init(app_data_dir: PathBuf) {
   let _ = fs::create_dir_all(&app_data_dir);
+  #[cfg(windows)]
+  let legacy_protection_failed = protect_legacy_diagnostic_files(&app_data_dir);
   let _ = STATE.get_or_init(|| {
     let session_salt = Uuid::new_v4().hyphenated().to_string();
     let log_path = app_data_dir.join(LOG_FILE_NAME);
@@ -451,6 +536,14 @@ pub fn init(app_data_dir: PathBuf) {
       feature_counts: Mutex::new(HashMap::new()),
     }
   });
+  #[cfg(windows)]
+  if legacy_protection_failed {
+    log_event(
+      "WARN",
+      "app",
+      "legacy diagnostic file protection failed; old files not imported",
+    );
+  }
   install_panic_hook_once();
 }
 
@@ -476,17 +569,77 @@ pub fn is_telemetry_enabled() -> bool {
   TELEMETRY_ENABLED.load(Ordering::Relaxed)
 }
 
+fn normalized_level(level: &str) -> &'static str {
+  match level.trim().to_ascii_uppercase().as_str() {
+    "TRACE" => "TRACE",
+    "DEBUG" => "DEBUG",
+    "WARN" => "WARN",
+    "ERROR" => "ERROR",
+    "PANIC" => "PANIC",
+    _ => "INFO",
+  }
+}
+
+fn normalized_category(category: &str) -> &'static str {
+  match category.trim() {
+    "app" => "app",
+    "frontend" => "frontend",
+    "bootstrap" => "bootstrap",
+    "sponsor.click" => "sponsor.click",
+    "runtime" => "runtime",
+    "page" => "page",
+    "cookie" => "cookie",
+    "account.audit" => "account.audit",
+    "auth" => "auth",
+    "cloud_sync" => "cloud_sync",
+    "protocol" => "protocol",
+    "group" => "group",
+    "muse.approval" => "muse.approval",
+    "mcp.local.audit" => "mcp.local.audit",
+    "browser_bridge_security" => "browser_bridge_security",
+    _ => "app",
+  }
+}
+
+/// Frontend errors may include DOM/network strings or opaque credentials.
+/// Keep only safe category/level and a constant event; never store the text.
+pub fn log_frontend_event(level: &str, category: &str) {
+  let category = match category {
+    "bootstrap" => "bootstrap",
+    "sponsor.click" => "sponsor.click",
+    _ => "frontend",
+  };
+  log_event(level, category, "client event; details omitted");
+}
+
+/// Restrict diagnostics to provider families, never custom names or IDs.
+pub(crate) fn diagnostic_provider_category(provider: &str) -> &'static str {
+  match provider {
+    "muse" => "muse",
+    "hark" => "hark",
+    "cue" => "cue",
+    "dot" => "dot",
+    "gemini" => "gemini",
+    "xiaodou" => "xiaodou",
+    "api" => "api",
+    "cli" => "cli",
+    "grok" => "grok",
+    "instinct" => "instinct",
+    "batch" => "batch",
+    p if p.starts_with("custom-") => "custom",
+    p if p.starts_with("plugin.") => "plugin",
+    _ => "other",
+  }
+}
+
 fn format_log_line(level: &str, category: &str, message: &str) -> String {
   let ts = format_utc_timestamp_ms(now_ms());
-  let clean_msg = sanitize_diagnostic_text(message)
-    .replace(['\r', '\n'], " ");
+  let clean_msg = sanitize_diagnostic_text(message).replace(['\r', '\n'], " ");
   let clipped: String = clean_msg.chars().take(MAX_LINE_CHARS).collect();
-  let lvl = level.trim().to_ascii_uppercase();
-  let cat = category.trim();
   format!(
     "[{ts}] [{}] [{}] {clipped}",
-    if lvl.is_empty() { "INFO" } else { &lvl },
-    if cat.is_empty() { "app" } else { cat }
+    normalized_level(level),
+    normalized_category(category)
   )
 }
 
@@ -499,7 +652,14 @@ fn append_line_to_disk(st: &ObservabilityState, line: &str) {
       let _ = fs::rename(&log_path, &backup_path);
     }
   }
-  if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
+  let mut options = OpenOptions::new();
+  options.create(true).append(true);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+  }
+  if let Ok(mut file) = options.open(&log_path) {
     let _ = writeln!(file, "{line}");
   }
 }
@@ -524,26 +684,40 @@ fn format_account_audit_payload(
   uuid: &str,
   action: &str,
   outcome: &str,
-  detail: &str,
+  _detail: &str,
 ) -> (&'static str, String) {
-  let short_id: String = uuid.trim().chars().take(8).collect();
-  let outcome_low = outcome.to_ascii_lowercase();
-  let level = if outcome_low.contains("logged_out")
-    || outcome_low.contains("error")
-    || outcome_low.contains("blocked")
-    || outcome_low.contains("proxy")
-  {
+  let short_id = Uuid::parse_str(uuid)
+    .ok()
+    .map(|id| id.simple().to_string()[..8].to_string())
+    .unwrap_or_else(|| "unknown".to_string());
+  let action = match action {
+    "auth_state" => "auth_state",
+    "refresh_status" => "refresh_status",
+    "clear_session" => "clear_session",
+    "import_cookie" => "import_cookie",
+    "batch_remove" => "batch_remove",
+    _ => "other",
+  };
+  let outcome = match outcome {
+    "logged_out" => "logged_out",
+    "preserve_synced" => "preserve_synced",
+    "proxy_error" => "proxy_error",
+    "blocked_valid" => "blocked_valid",
+    "forced" => "forced",
+    "ok" => "ok",
+    _ => "other",
+  };
+  let level = if matches!(outcome, "logged_out" | "proxy_error" | "blocked_valid") {
     "WARN"
   } else {
     "INFO"
   };
   let msg = format!(
-    "provider={} id={} action={} outcome={} detail={}",
-    provider.trim(),
+    "provider={} id={} action={} outcome={}",
+    diagnostic_provider_category(provider),
     short_id,
-    action.trim(),
-    outcome.trim(),
-    detail.trim()
+    action,
+    outcome
   );
   (level, msg)
 }
@@ -655,13 +829,14 @@ pub fn normalized_platform_name() -> &'static str {
 }
 
 pub fn os_info_label() -> String {
-  format!("{} / {}", normalized_platform_name(), std::env::consts::ARCH)
+  format!(
+    "{} / {}",
+    normalized_platform_name(),
+    std::env::consts::ARCH
+  )
 }
 
-pub async fn flush_telemetry_once(
-  base_url: &str,
-  locale: &str,
-) -> Result<usize, String> {
+pub async fn flush_telemetry_once(base_url: &str, locale: &str) -> Result<usize, String> {
   if !is_telemetry_enabled() {
     return Ok(0);
   }
@@ -709,7 +884,7 @@ pub async fn flush_telemetry_once(
 pub async fn submit_diagnostic_report_to_server(
   base_url: &str,
   access_token: Option<&str>,
-  summary: &str,
+  _summary: &str,
   meta: &Value,
   logs: &str,
 ) -> Result<String, String> {
@@ -718,17 +893,17 @@ pub async fn submit_diagnostic_report_to_server(
 
   let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
     .timeout(Duration::from_secs(15))
+    .redirect(reqwest::redirect::Policy::none())
     .build()
     .map_err(|e| format!("创建日志上报 HTTP 客户端失败: {e}"))?;
 
-  let clean_summary = sanitize_diagnostic_text(summary);
   let clean_logs = sanitize_diagnostic_text(logs);
   let mut req = client.post(&url).json(&json!({
     "installId": get_install_id(),
     "platform": normalized_platform_name(),
     "appVersion": env!("CARGO_PKG_VERSION"),
     "osInfo": os_info_label(),
-    "summary": clean_summary.chars().take(500).collect::<String>(),
+    "summary": "",
     "meta": meta,
     "logs": clean_logs,
   }));
@@ -736,24 +911,28 @@ pub async fn submit_diagnostic_report_to_server(
     req = req.bearer_auth(tok);
   }
 
-  let resp = req.send().await.map_err(|e| format!("日志上报网络失败: {e}"))?;
+  let resp = req
+    .send()
+    .await
+    .map_err(|e| format!("日志上报网络失败: {e}"))?;
   let status = resp.status();
   let body_text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
-    let msg = serde_json::from_str::<Value>(&body_text)
-      .ok()
-      .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(ToString::to_string))
-      .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-    return Err(format!("日志上报失败: {msg}"));
+    return Err(format!("日志上报失败: HTTP {}", status.as_u16()));
   }
 
-  let parsed: Value = serde_json::from_str(&body_text)
-    .map_err(|_| "日志上报响应格式异常".to_string())?;
+  let parsed: Value =
+    serde_json::from_str(&body_text).map_err(|_| "日志上报响应格式异常".to_string())?;
   let report_id = parsed
     .get("reportId")
     .and_then(|v| v.as_str())
     .map(str::trim)
-    .filter(|s| !s.is_empty())
+    .filter(|s| {
+      (1..=100).contains(&s.len())
+        && s
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
     .ok_or_else(|| "服务端未返回工单号".to_string())?
     .to_string();
   Ok(report_id)
@@ -800,6 +979,89 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert!(clean.contains("C:\\Users\\<USER>\\AppData"));
   }
 
+  #[test]
+  fn diagnostic_capture_drops_all_untrusted_payloads_and_unknown_fields() {
+    let raw = json!({
+      "url":"https://example.invalid/?token=fictional-opaque-token-1",
+      "scripts":["fictional-script-secret"],
+      "scriptHints":[{"snippet":"fictional-cookie-text"}],
+      "logs":[
+        {"kind":"fetch","method":"POST","route":"approval","status":204,"reqBody":{"unknown":"fictional-sync-secret"},"resBody":"fictional-api-key","text":"fictional-cookie"},
+        {"kind":"ws_send","url":"fictional-url","b64Head":"fictional-base64-token"},
+        {"kind":"fictional-secret","method":"GET","status":200},
+        {"kind":"xhr","method":"fictional-secret","route":"fictional-secret","status":99999}
+      ]
+    });
+    let clean = protocol_capture_metadata(&raw);
+    assert_eq!(clean["metadataOnly"], true);
+    assert_eq!(clean["logs"].as_array().unwrap().len(), 3);
+    assert_eq!(
+      clean["logs"][0],
+      json!({"kind":"fetch","method":"POST","route":"approval","status":204})
+    );
+    assert!(clean["logs"][2]["method"].is_null());
+    assert!(clean["logs"][2]["status"].is_null());
+    assert!(!clean.to_string().contains("fictional"));
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_dpapi_legacy_diagnostic_files_preserved_not_imported() {
+    let dir = std::env::temp_dir().join(format!("maam-legacy-diag-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let raw = b"fictional-opaque-legacy-credential";
+    for file in LEGACY_LOG_FILES {
+      fs::write(dir.join(file), raw).unwrap();
+    }
+    assert!(!protect_legacy_diagnostic_files(&dir));
+    assert!(!protect_legacy_diagnostic_files(&dir)); // retry is idempotent
+    for file in LEGACY_LOG_FILES {
+      let data = fs::read(dir.join(file)).unwrap();
+      assert!(crate::storage::credential_protection::is_protected(&data));
+      assert_eq!(
+        crate::storage::credential_protection::unprotect_from_disk(&data).unwrap(),
+        raw
+      );
+      assert!(!data.windows(raw.len()).any(|w| w == raw));
+    }
+    assert!(load_recent_lines_from_disk(&dir.join(LOG_FILE_NAME)).is_empty());
+    fs::remove_dir_all(dir).unwrap();
+  }
+
+  #[test]
+  fn account_audit_never_records_freeform_detail_or_identifiers() {
+    let (_, line) = format_account_audit_payload(
+      "custom-fictional-key",
+      "fake-secret-id",
+      "fictional-action",
+      "fictional-outcome",
+      "opaque-credential-with-no-known-prefix",
+    );
+    assert!(!line.contains("fictional"));
+    assert!(!line.contains("fake-secret"));
+    assert!(!line.contains("opaque-credential"));
+    assert!(line.contains("provider=custom"));
+    let line = format_log_line(
+      "fictional-level",
+      "fictional-category",
+      "event; details omitted",
+    );
+    assert!(!line.contains("fictional"));
+  }
+
+  #[test]
+  fn runtime_stderr_never_formats_dynamic_values() {
+    struct Opaque;
+    impl std::fmt::Display for Opaque {
+      fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        panic!("dynamic diagnostic value must never be formatted");
+      }
+    }
+    let value = Opaque;
+    crate::safe_runtime_eprintln!("metadata-only {value}");
+    crate::safe_runtime_eprintln!("metadata-only {}", value);
+  }
+
   static TELEMETRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
   #[test]
@@ -817,7 +1079,14 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
       let line = format_log_line("INFO", "test", &format!("event-{idx} user=a@b.com"));
       st.log_lock.lock().unwrap().push_back(line);
     }
-    let joined = st.log_lock.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+    let joined = st
+      .log_lock
+      .lock()
+      .unwrap()
+      .iter()
+      .cloned()
+      .collect::<Vec<_>>()
+      .join("\n");
     assert!(!joined.contains("a@b.com"));
     let tail = truncate_tail_utf8(&joined, 80);
     assert!(tail.len() <= 80);
@@ -835,7 +1104,10 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
       let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
       let prev_enabled = TELEMETRY_ENABLED.swap(true, Ordering::Relaxed);
       restore_pending_features(&st, taken);
-      assert_eq!(st.feature_counts.lock().unwrap().get("chat.direct.send"), Some(&3));
+      assert_eq!(
+        st.feature_counts.lock().unwrap().get("chat.direct.send"),
+        Some(&3)
+      );
       TELEMETRY_ENABLED.store(prev_enabled, Ordering::Relaxed);
     }
 
@@ -857,7 +1129,9 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert_ne!(id1, id_other_salt);
     assert!(id1.starts_with("day-"));
     assert!((8..=64).contains(&id1.len()));
-    assert!(id1.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    assert!(id1
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
   }
 
   #[test]

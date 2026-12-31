@@ -21054,3 +21054,36 @@ html[data-theme="dark"] .pool-warn-hint {
 .account-alias-editor {
   max-width: 380px;
 }
+
+
+/* Desktop account rows: keep user-chosen aliases separate from status badges.
+ * Let quota/reset text take another line rather than hiding important values. */
+.wx-desktop .wx-chat-account-badges {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.wx-desktop .wx-chat-account-badges > * {
+  max-width: 100%;
+}
+.wx-desktop .wx-middle-col .wx-quota-strip {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.wx-desktop .wx-middle-col .wx-quota-text-wide {
+  display: inline-block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wx-desktop .wx-middle-col .wx-quota-text-narrow {
+  display: none;
+}
+.wx-desktop .wx-middle-col .wx-quota-reset {
+  display: inline-block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

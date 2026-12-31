@@ -211,14 +211,7 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
       new_chat_selectors: Vec::new(),
       new_chat_url: None,
       thread_url_patterns: svec(&["/chat/"]),
-      transient_status_words: svec(&[
-        "Cue",
-        "Manus",
-        "Thinking",
-        "Working",
-        "正在思考",
-        "思考中",
-      ]),
+      transient_status_words: svec(&["Cue", "Manus", "Thinking", "Working", "正在思考", "思考中"]),
       chat_api_patterns: svec(&["/agents.v1.AgentsService/", "/session.v1.SessionService/"]),
       prefer_enter_submit: true,
       async_agent: true,
@@ -286,7 +279,10 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "[data-message-author-role=\"assistant\"]",
         "[data-testid*=\"assistant\" i]",
       ]),
-      new_chat_selectors: svec(&["button[aria-label*=\"新对话\"]", "button[aria-label*=\"New chat\" i]"]),
+      new_chat_selectors: svec(&[
+        "button[aria-label*=\"新对话\"]",
+        "button[aria-label*=\"New chat\" i]",
+      ]),
       new_chat_url: Some("https://chat.deepseek.com/".to_string()),
       thread_url_patterns: svec(&["/a/chat/s/"]),
       transient_status_words: svec(&[
@@ -331,7 +327,10 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "[data-testid*=\"assistant\" i]",
         ".message-bubble",
       ]),
-      new_chat_selectors: svec(&["button[aria-label*=\"New chat\" i]", "button[aria-label*=\"新对话\"]"]),
+      new_chat_selectors: svec(&[
+        "button[aria-label*=\"New chat\" i]",
+        "button[aria-label*=\"新对话\"]",
+      ]),
       new_chat_url: None,
       thread_url_patterns: svec(&["/c/", "/chat/", "/i/grok", "/i/chat"]),
       transient_status_words: svec(&["Thinking", "Searching", "思考中", "正在搜索", "DeepSearch"]),
@@ -507,13 +506,9 @@ fn load_remote_cached_adapters_with_key(
 ) -> Option<(i64, Vec<SiteAdapterConfig>)> {
   let raw = fs::read_to_string(remote_cache_file_path(app_data_dir)).ok()?;
   let cache: RemoteSiteAdaptersCache = serde_json::from_str(&raw).ok()?;
-  let adapters = verify_signed_adapters_with_key(
-    cache.version,
-    &cache.raw_payload,
-    &cache.signature,
-    key_b64,
-  )
-  .ok()?;
+  let adapters =
+    verify_signed_adapters_with_key(cache.version, &cache.raw_payload, &cache.signature, key_b64)
+      .ok()?;
   Some((cache.version, adapters))
 }
 
@@ -523,7 +518,10 @@ fn save_remote_cache_atomic(
 ) -> Result<(), String> {
   fs::create_dir_all(app_data_dir).map_err(|e| format!("创建适配器缓存目录失败: {e}"))?;
   let path = remote_cache_file_path(app_data_dir);
-  let tmp = app_data_dir.join(format!("site_adapters.remote.{}.tmp", Uuid::new_v4().simple()));
+  let tmp = app_data_dir.join(format!(
+    "site_adapters.remote.{}.tmp",
+    Uuid::new_v4().simple()
+  ));
   let payload =
     serde_json::to_string_pretty(cache).map_err(|e| format!("序列化适配器缓存失败: {e}"))?;
   {
@@ -613,8 +611,8 @@ fn parse_overrides_str(raw: &str) -> Result<Vec<SiteAdapterConfig>, String> {
   } else {
     return Err("站点适配 JSON 必须是数组或包含 adapters 数组的对象".to_string());
   };
-  let mut parsed: Vec<SiteAdapterConfig> = serde_json::from_value(list_val)
-    .map_err(|e| format!("站点适配字段格式无效: {e}"))?;
+  let mut parsed: Vec<SiteAdapterConfig> =
+    serde_json::from_value(list_val).map_err(|e| format!("站点适配字段格式无效: {e}"))?;
   for item in &mut parsed {
     item.id = item.id.trim().to_string();
     item.name = item.name.trim().to_string();
@@ -650,7 +648,10 @@ fn plugin_adapters_registry() -> &'static RwLock<Vec<SiteAdapterConfig>> {
   PLUGIN_ADAPTERS_REGISTRY.get_or_init(|| RwLock::new(Vec::new()))
 }
 
-#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+#[cfg_attr(
+  not(all(has_local_extensions, feature = "pro-plugins")),
+  allow(dead_code)
+)]
 pub fn sync_plugin_site_adapters(adapters: Vec<SiteAdapterConfig>) {
   if let Ok(mut guard) = plugin_adapters_registry().write() {
     *guard = adapters;
@@ -750,8 +751,7 @@ pub fn validate_and_save_overrides(
     let mut f = File::create(&tmp_path).map_err(|e| format!("创建临时规则文件失败: {e}"))?;
     f.write_all(&pretty)
       .map_err(|e| format!("写入规则文件失败: {e}"))?;
-    f.sync_all()
-      .map_err(|e| format!("同步规则文件失败: {e}"))?;
+    f.sync_all().map_err(|e| format!("同步规则文件失败: {e}"))?;
   }
   fs::rename(&tmp_path, &path).map_err(|e| {
     let _ = fs::remove_file(&tmp_path);
@@ -1128,8 +1128,14 @@ mod tests {
     assert_eq!(resolve_adapter_for_host(&dir, "muse.ai").id, "muse");
     assert_eq!(resolve_adapter_for_host(&dir, "sub.muse.ai").id, "muse");
     assert_eq!(resolve_adapter_for_host(&dir, "app.hark.com").id, "hark");
-    assert_eq!(resolve_adapter_for_host(&dir, "gemini.google.com").id, "gemini");
-    assert_eq!(resolve_adapter_for_host(&dir, "unknown.example.org").id, "generic");
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "gemini.google.com").id,
+      "gemini"
+    );
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "unknown.example.org").id,
+      "generic"
+    );
     let _ = fs::remove_dir_all(&dir);
   }
 
@@ -1160,17 +1166,32 @@ mod tests {
 
     let snap = validate_and_save_overrides(&dir, custom_json).expect("save valid overrides");
     assert!(snap.has_overrides);
-    assert_eq!(resolve_adapter_for_host(&dir, "www.example.com").id, "custom_web");
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "www.example.com").id,
+      "custom_web"
+    );
     let muse = resolve_adapter_for_host(&dir, "muse.ai");
     assert_eq!(muse.name, "Muse Custom");
-    assert_eq!(muse.composer_selectors, vec!["#custom-muse-box".to_string()]);
+    assert_eq!(
+      muse.composer_selectors,
+      vec!["#custom-muse-box".to_string()]
+    );
     assert!(muse.prefer_enter_submit);
-    assert_eq!(resolve_adapter_for_host(&dir, "other.example.net").id, "generic");
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "other.example.net").id,
+      "generic"
+    );
 
     let reset_snap = reset_overrides(&dir).expect("reset overrides");
     assert!(!reset_snap.has_overrides);
-    assert_eq!(resolve_adapter_for_host(&dir, "www.example.com").id, "generic");
-    assert_eq!(resolve_adapter_for_host(&dir, "muse.ai").name, "Muse · Meta");
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "www.example.com").id,
+      "generic"
+    );
+    assert_eq!(
+      resolve_adapter_for_host(&dir, "muse.ai").name,
+      "Muse · Meta"
+    );
     assert!(!get_adapters_snapshot(&dir).has_overrides);
     let _ = fs::remove_dir_all(&dir);
   }

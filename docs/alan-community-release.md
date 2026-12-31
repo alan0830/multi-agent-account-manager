@@ -60,3 +60,13 @@ Get-Content .\SHA256SUMS-community.txt
 - [sing-box v1.12.24 授權全文](https://github.com/SagerNet/sing-box/blob/v1.12.24/LICENSE)
 
 建置產物附上兩套元件的授權文件。對外散布前，應另行確認 sing-box 對應原始碼提供及其他 GPL 散布義務（不能只以本專案 Apache-2.0 授權概括整個套件）。本文件不是法律意見。
+
+## 1.1.1 後的安全驗證候選（尚未正式發布）
+
+- 正式版本仍為 1.1.1（`v1.1.1-community`）。開發驗證分支 `alan/security-validation` 暫保留 1.1.1 的六處版本欄位，**不是正式安裝包**；候選版只能在隔離測試 VM 及虛構資料上驗證，不可直接覆蓋平常使用的資料庫（即使顯示相同版本）。正式版的 tag、Release、更新清單維持原樣。
+- [P0 Windows 實測矩陣與操作手冊](p0-validation.md) 明確區分已做的原版本 CI、Linux fixture／伺服器測試、候選 CI 和未做的乾淨 Windows 11 VM/真實帳號。Cue 的新 scheme 是否被服務端接受、手動匯入實際登入均仍待驗證，不因解析器測試而標為成功。
+- 調整 Windows WebView2 啟動選項，不再刻意停用 WebView2 SmartScreen 或 GPU sandbox；**此項與安裝程式 Authenticode 簽章及 Windows 桌面 SmartScreen 提示無關**，仍需在真實 Windows 11 驗證。
+- 同步網路失敗後不改成無代理的直接連線；依原路由重試，不成功即顯示錯誤。每帳號代理、TUN 及 WebView2 出口 IP 行為仍需在隔離 VM 實測。
+- 本機自動核准與 Muse 影片自動切號預設關閉，介面提供風險警告；同步和匯入不自動開啟這些授權、也不改變切號範圍。同步與加密匯出密碼建議 ≥16 個隨機字元或更長獨立片語，原 4 字元最小值僅保留舊格式相容。
+- 安全設計與驗收：[本機 MCP](mcp-security.md)、[瀏覽器伴侶](browser-security.md)、[外部通道](external-channel-security.md)、[本機資料](security-storage.md)、[供應鏈](supply-chain.md)、[後續方案](next-platform-plans.md)。若候選行為與本文基準版本說明不同，以候選專章為準，舊 Release 不會自動取得這些修正。
+- 發布前需完成 P0 未驗證項目、候選本地與 Windows CI 安全測試及稽核，提供 tag、變更摘要、精確 commit 與 artifact digest，**等待 Alan 決定 1.2.0 或 1.1.2 並明確核准**。不得覆寫任何既有 tag/Release。

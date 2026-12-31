@@ -103,8 +103,7 @@ fn render_qr_svg_data_url(content: &str) -> Result<String, String> {
   if low.starts_with("data:image/") {
     return Err("不支持非位图格式的二维码图片".to_string());
   }
-  let code =
-    QrCode::new(content.as_bytes()).map_err(|e| format!("生成微信登录二维码失败: {e}"))?;
+  let code = QrCode::new(content.as_bytes()).map_err(|e| format!("生成微信登录二维码失败: {e}"))?;
   let svg_xml = code
     .render::<qr_svg::Color>()
     .min_dimensions(220, 220)
@@ -189,7 +188,13 @@ pub fn split_text_chunks(text: &str, max_chars: usize, max_chunks: usize) -> Vec
         break;
       }
     }
-    chunks.push(chars[idx..split_at].iter().collect::<String>().trim_end().to_string());
+    chunks.push(
+      chars[idx..split_at]
+        .iter()
+        .collect::<String>()
+        .trim_end()
+        .to_string(),
+    );
     idx = split_at;
     while idx < chars.len() && chars[idx] == '\n' {
       idx += 1;
@@ -284,10 +289,12 @@ impl QqTokenCache {
     let status = resp.status();
     let body_text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-      return Err(format!("获取 QQ Bot Token 失败 (HTTP {status}): {body_text}"));
+      return Err(format!(
+        "获取 QQ Bot Token 失败 (HTTP {status}): {body_text}"
+      ));
     }
-    let val: Value = serde_json::from_str(&body_text)
-      .map_err(|e| format!("解析 QQ Bot Token 响应失败: {e}"))?;
+    let val: Value =
+      serde_json::from_str(&body_text).map_err(|e| format!("解析 QQ Bot Token 响应失败: {e}"))?;
     let token = val
       .get("access_token")
       .and_then(|v| v.as_str())
@@ -341,7 +348,10 @@ impl OutboundSink {
       context_token,
     } = self
     {
-      let url = format!("{}/ilink/bot/sendtyping", normalize_wechat_base_url(base_url));
+      let url = format!(
+        "{}/ilink/bot/sendtyping",
+        normalize_wechat_base_url(base_url)
+      );
       let _ = client
         .post(&url)
         .headers(build_wechat_headers(Some(bot_token)))
@@ -361,7 +371,10 @@ impl OutboundSink {
     let cleaned = strip_note_action_blocks(raw_text);
     let final_text = if cleaned.is_empty() {
       let low = raw_text.to_ascii_lowercase();
-      if low.contains("```note_action") || low.contains("```note-action") || low.contains("```noteaction") {
+      if low.contains("```note_action")
+        || low.contains("```note-action")
+        || low.contains("```noteaction")
+      {
         "已完成笔记本操作。".to_string()
       } else {
         raw_text.trim().to_string()
@@ -381,7 +394,10 @@ impl OutboundSink {
         to_user_id,
         context_token,
       } => {
-        let url = format!("{}/ilink/bot/sendmessage", normalize_wechat_base_url(base_url));
+        let url = format!(
+          "{}/ilink/bot/sendmessage",
+          normalize_wechat_base_url(base_url)
+        );
         let chunks = split_text_chunks(&final_text, 1800, 4);
         for chunk in chunks {
           let payload = build_wechat_send_payload(to_user_id, context_token, &chunk);
@@ -395,7 +411,10 @@ impl OutboundSink {
           let status = resp.status();
           let body = resp.text().await.unwrap_or_default();
           if !status.is_success() {
-            return Err(format!("微信发送消息异常 (HTTP {status}): {}", clip_err_body(&body)));
+            return Err(format!(
+              "微信发送消息异常 (HTTP {status}): {}",
+              clip_err_body(&body)
+            ));
           }
           if let Ok(v) = serde_json::from_str::<Value>(&body) {
             if let Some(ret) = v.get("ret").and_then(|r| r.as_i64()) {
@@ -462,7 +481,10 @@ impl OutboundSink {
           let status = resp.status();
           if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("QQ 发送消息异常 (HTTP {status}): {}", clip_err_body(&body)));
+            return Err(format!(
+              "QQ 发送消息异常 (HTTP {status}): {}",
+              clip_err_body(&body)
+            ));
           }
         }
         Ok(())
@@ -510,7 +532,10 @@ pub async fn start_wechat_qr_login(raw_base_url: &str) -> Result<ImWechatQrStart
   let status = resp.status();
   let body = resp.text().await.unwrap_or_default();
   if !status.is_success() {
-    return Err(format!("获取微信登录二维码失败 (HTTP {status}): {}", clip_err_body(&body)));
+    return Err(format!(
+      "获取微信登录二维码失败 (HTTP {status}): {}",
+      clip_err_body(&body)
+    ));
   }
   let val: Value =
     serde_json::from_str(&body).map_err(|e| format!("解析微信二维码响应失败: {e}"))?;
@@ -577,10 +602,12 @@ pub async fn poll_wechat_qr_login(
   let http_status = resp.status();
   let body = resp.text().await.unwrap_or_default();
   if !http_status.is_success() {
-    return Err(format!("轮询扫码状态失败 (HTTP {http_status}): {}", clip_err_body(&body)));
+    return Err(format!(
+      "轮询扫码状态失败 (HTTP {http_status}): {}",
+      clip_err_body(&body)
+    ));
   }
-  let val: Value =
-    serde_json::from_str(&body).map_err(|e| format!("解析扫码状态失败: {e}"))?;
+  let val: Value = serde_json::from_str(&body).map_err(|e| format!("解析扫码状态失败: {e}"))?;
   let status = val
     .get("status")
     .and_then(|v| v.as_str())
@@ -839,8 +866,12 @@ pub fn parse_workflow_mode_arg(raw: &str) -> Option<GroupWorkflowMode> {
   match raw.trim().to_ascii_lowercase().as_str() {
     "1" | "并行" | "并发" | "并发问答" | "parallel" => Some(GroupWorkflowMode::Parallel),
     "2" | "评审" | "协作评审" | "review" => Some(GroupWorkflowMode::Review),
-    "3" | "接力" | "互传" | "ai互传接力" | "a2a" | "relay" => Some(GroupWorkflowMode::A2aRelay),
-    "4" | "指挥官" | "统筹" | "指挥官统筹" | "commander" => Some(GroupWorkflowMode::Commander),
+    "3" | "接力" | "互传" | "ai互传接力" | "a2a" | "relay" => {
+      Some(GroupWorkflowMode::A2aRelay)
+    }
+    "4" | "指挥官" | "统筹" | "指挥官统筹" | "commander" => {
+      Some(GroupWorkflowMode::Commander)
+    }
     _ => None,
   }
 }
@@ -884,10 +915,7 @@ pub fn resolve_im_group_mentions(
       continue;
     }
     let token_l = token.to_ascii_lowercase();
-    if matches!(
-      token_l.as_str(),
-      "全体" | "全体成员" | "所有人" | "all"
-    ) {
+    if matches!(token_l.as_str(), "全体" | "全体成员" | "所有人" | "all") {
       return (true, Vec::new());
     }
 
@@ -908,8 +936,7 @@ pub fn resolve_im_group_mentions(
         })
         .or_else(|| {
           members.iter().find(|(_, k, pname, _, _, _)| {
-            pname.eq_ignore_ascii_case(token)
-              || k.provider_id.as_str().eq_ignore_ascii_case(token)
+            pname.eq_ignore_ascii_case(token) || k.provider_id.as_str().eq_ignore_ascii_case(token)
           })
         })
         .or_else(|| {
@@ -980,10 +1007,7 @@ pub fn is_im_admin(cfg: &ImChannelConfig, sender_id: &str) -> bool {
   if !owner.is_empty() && clean_sender == owner {
     return true;
   }
-  cfg
-    .allowed_senders
-    .iter()
-    .any(|s| s.trim() == clean_sender)
+  cfg.allowed_senders.iter().any(|s| s.trim() == clean_sender)
 }
 
 pub struct ImChannelRuntime {
@@ -1065,6 +1089,8 @@ impl ImChannelRuntime {
     }
   }
 
+  // No public caller; preserve the channel integration surface for extension/upstream compatibility.
+  #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub async fn push_to_bound_group_channels(
     &self,
     configs: &[ImChannelConfig],
@@ -1087,7 +1113,7 @@ impl ImChannelRuntime {
     };
     for sink in sinks {
       if let Err(err) = sink.send_text(text).await {
-        eprintln!("[im_channel] 群汇报推送 IM 失败 ({group_id}): {err}");
+        crate::safe_runtime_eprintln!("[im_channel] 群汇报推送 IM 失败 ({group_id}): {err}");
       }
     }
   }
@@ -1150,16 +1176,21 @@ impl ImChannelRuntime {
   }
 }
 
-async fn handle_inbound_message(
+struct InboundChannelContext {
   runtime: Arc<ImChannelRuntime>,
   mgr: Arc<SessionManager>,
   app: AppHandle,
+}
+
+async fn handle_inbound_message(
+  context: InboundChannelContext,
   channel_id: String,
   gen_id: u64,
   mut stop_rx: watch::Receiver<bool>,
   msg: InboundMessage,
   sink: OutboundSink,
 ) {
+  let InboundChannelContext { runtime, mgr, app } = context;
   let permit = tokio::select! {
     _ = stop_rx.changed() => return,
     res = runtime.inbound_sem.acquire() => match res {
@@ -1211,220 +1242,223 @@ async fn handle_inbound_message(
         | ImCommand::UseTarget(_)
     );
     let reply = if needs_admin && !is_im_admin(&cfg, &msg.sender_id) {
-      "仅管理员白名单内的发送者可执行管理指令（开启“允许所有人”时普通成员仅可正常提问）。".to_string()
+      "仅管理员白名单内的发送者可执行管理指令（开启“允许所有人”时普通成员仅可正常提问）。"
+        .to_string()
     } else {
       match cmd {
-      ImCommand::Help => help_text.to_string(),
-      ImCommand::Unknown(raw_cmd) => {
-        format!("未知指令：{raw_cmd}\n（以 `/` 开头为叠号控制命令，不会发给 AI）\n\n{help_text}")
-      }
-      ImCommand::ListMembers => {
-        if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
-          "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊。".to_string()
-        } else {
-          let gid = cfg.target_group_id.as_deref().unwrap_or("");
-          match mgr.list_im_group_members(gid).await {
-            Ok((gname, gmode, members)) => {
-              let lines = members
-                .into_iter()
-                .map(|(num, _, pname, alias, is_cmd, avail)| {
-                  let mut tags = Vec::new();
-                  if is_cmd {
-                    tags.push("指挥官");
-                  }
-                  if !avail {
-                    tags.push("未登录");
-                  }
-                  let tag_str = if tags.is_empty() {
-                    String::new()
-                  } else {
-                    format!(" [{}]", tags.join("·"))
-                  };
-                  format!("{num}. {pname} · {alias}{tag_str}")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-              format!(
+        ImCommand::Help => help_text.to_string(),
+        ImCommand::Unknown(raw_cmd) => {
+          format!("未知指令：{raw_cmd}\n（以 `/` 开头为叠号控制命令，不会发给 AI）\n\n{help_text}")
+        }
+        ImCommand::ListMembers => {
+          if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
+            "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊。".to_string()
+          } else {
+            let gid = cfg.target_group_id.as_deref().unwrap_or("");
+            match mgr.list_im_group_members(gid).await {
+              Ok((gname, gmode, members)) => {
+                let lines = members
+                  .into_iter()
+                  .map(|(num, _, pname, alias, is_cmd, avail)| {
+                    let mut tags = Vec::new();
+                    if is_cmd {
+                      tags.push("指挥官");
+                    }
+                    if !avail {
+                      tags.push("未登录");
+                    }
+                    let tag_str = if tags.is_empty() {
+                      String::new()
+                    } else {
+                      format!(" [{}]", tags.join("·"))
+                    };
+                    format!("{num}. {pname} · {alias}{tag_str}")
+                  })
+                  .collect::<Vec<_>>()
+                  .join("\n");
+                format!(
                 "群聊「{gname}」（模式：{}）：\n{lines}\n\n支持发 `@1 @2 问题` 或 `@muse 问题` 指定成员回复。",
                 workflow_mode_label(gmode)
               )
+              }
+              Err(err) => err,
             }
-            Err(err) => err,
           }
         }
-      }
-      ImCommand::Mode(arg) => {
-        if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
-          "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊后再切模式。".to_string()
-        } else {
-          let gid = cfg.target_group_id.as_deref().unwrap_or("");
-          if arg.is_empty() {
-            match mgr.list_im_group_members(gid).await {
+        ImCommand::Mode(arg) => {
+          if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
+            "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊后再切模式。".to_string()
+          } else {
+            let gid = cfg.target_group_id.as_deref().unwrap_or("");
+            if arg.is_empty() {
+              match mgr.list_im_group_members(gid).await {
               Ok((gname, gmode, _)) => format!(
                 "群聊「{gname}」当前模式：{}\n\n发送 `/mode <模式>` 切换：\n1. 并行（并发问答）\n2. 评审（协作评审）\n3. 接力（AI互传接力）\n4. 指挥官（指挥官统筹）",
                 workflow_mode_label(gmode)
               ),
               Err(err) => err,
             }
-          } else if let Some(next_mode) = parse_workflow_mode_arg(&arg) {
-            match mgr.set_im_group_workflow(&app, gid, next_mode).await {
-              Ok((gname, label)) => format!("群聊「{gname}」已切换为：{label}"),
+            } else if let Some(next_mode) = parse_workflow_mode_arg(&arg) {
+              match mgr.set_im_group_workflow(&app, gid, next_mode).await {
+                Ok((gname, label)) => format!("群聊「{gname}」已切换为：{label}"),
+                Err(err) => err,
+              }
+            } else {
+              "未识别的模式「".to_string()
+                + &arg
+                + "」。可选：并行 / 评审 / 接力 / 指挥官（或数字 1~4）。"
+            }
+          }
+        }
+        ImCommand::Commander(arg) => {
+          if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
+            "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊。".to_string()
+          } else {
+            let gid = cfg.target_group_id.as_deref().unwrap_or("");
+            match mgr.set_im_group_commander(&app, gid, &arg).await {
+              Ok((gname, label)) => {
+                format!("群聊「{gname}」已切换为指挥官模式，指挥官：{label}")
+              }
               Err(err) => err,
             }
+          }
+        }
+        ImCommand::ListGroups => {
+          let groups = mgr.list_im_group_summaries().await;
+          if groups.is_empty() {
+            "当前叠号中暂无群聊，请先在桌面端创建一个群聊。".to_string()
           } else {
-            "未识别的模式「".to_string()
-              + &arg
-              + "」。可选：并行 / 评审 / 接力 / 指挥官（或数字 1~4）。"
+            let lines = groups
+              .into_iter()
+              .map(|(gid, name, mode)| {
+                let active_mark = if cfg.target_kind == ImChannelTargetKind::Group
+                  && cfg.target_group_id.as_deref() == Some(gid.as_str())
+                {
+                  " [当前]"
+                } else {
+                  ""
+                };
+                format!("• {name}（{mode}）{active_mark}")
+              })
+              .collect::<Vec<_>>()
+              .join("\n");
+            format!("可用群聊：\n{lines}\n\n发送 `/group 群名` 或 `/use 群名` 可切换目标群。")
           }
         }
-      }
-      ImCommand::Commander(arg) => {
-        if cfg.target_kind != ImChannelTargetKind::Group || cfg.target_group_id.is_none() {
-          "当前处于单聊模式，请先发送 `/group 群名` 切换到群聊。".to_string()
-        } else {
-          let gid = cfg.target_group_id.as_deref().unwrap_or("");
-          match mgr.set_im_group_commander(&app, gid, &arg).await {
-            Ok((gname, label)) => {
-              format!("群聊「{gname}」已切换为指挥官模式，指挥官：{label}")
+        ImCommand::ListAccounts => {
+          let accounts = mgr.list_im_account_summaries().await;
+          if accounts.is_empty() {
+            "当前叠号中暂无账号，请先在桌面端添加或登录账号。".to_string()
+          } else {
+            let lines = accounts
+              .into_iter()
+              .map(|(key, pname, alias, authed)| {
+                let active_mark = if cfg.target_kind == ImChannelTargetKind::Direct
+                  && cfg.target_account.as_ref() == Some(&key)
+                {
+                  " [当前]"
+                } else {
+                  ""
+                };
+                let auth_tag = if authed { "" } else { "（未登录）" };
+                format!("• {pname} · {alias}{auth_tag}{active_mark}")
+              })
+              .collect::<Vec<_>>()
+              .join("\n");
+            format!("可用账号：\n{lines}\n\n发送 `/chat 账号名` 可切换到该账号单聊。")
+          }
+        }
+        ImCommand::Status => {
+          let mode_label = match cfg.reply_mode {
+            ImChannelReplyMode::Summary => "智能汇总",
+            ImChannelReplyMode::All => "全部成员回复",
+          };
+          let target_desc = match cfg.target_kind {
+            ImChannelTargetKind::Group => {
+              let gname = match cfg.target_group_id.as_deref() {
+                Some(gid) => mgr
+                  .list_im_group_summaries()
+                  .await
+                  .into_iter()
+                  .find(|(id, _, _)| id == gid)
+                  .map(|(_, n, _)| n)
+                  .unwrap_or_else(|| "未找到群聊".to_string()),
+                None => "未绑定群聊".to_string(),
+              };
+              format!("群聊「{gname}」")
             }
-            Err(err) => err,
-          }
-        }
-      }
-      ImCommand::ListGroups => {
-        let groups = mgr.list_im_group_summaries().await;
-        if groups.is_empty() {
-          "当前叠号中暂无群聊，请先在桌面端创建一个群聊。".to_string()
-        } else {
-          let lines = groups
-            .into_iter()
-            .map(|(gid, name, mode)| {
-              let active_mark = if cfg.target_kind == ImChannelTargetKind::Group
-                && cfg.target_group_id.as_deref() == Some(gid.as_str())
-              {
-                " [当前]"
+            ImChannelTargetKind::Direct => {
+              if let Some(ref key) = cfg.target_account {
+                let alias = mgr
+                  .lookup_account_display(key)
+                  .await
+                  .unwrap_or_else(|| format!("{}::{}", key.provider_id.as_str(), key.uuid));
+                format!("单聊「{alias}」")
               } else {
-                ""
-              };
-              format!("• {name}（{mode}）{active_mark}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-          format!("可用群聊：\n{lines}\n\n发送 `/group 群名` 或 `/use 群名` 可切换目标群。")
-        }
-      }
-      ImCommand::ListAccounts => {
-        let accounts = mgr.list_im_account_summaries().await;
-        if accounts.is_empty() {
-          "当前叠号中暂无账号，请先在桌面端添加或登录账号。".to_string()
-        } else {
-          let lines = accounts
-            .into_iter()
-            .map(|(key, pname, alias, authed)| {
-              let active_mark = if cfg.target_kind == ImChannelTargetKind::Direct
-                && cfg.target_account.as_ref() == Some(&key)
-              {
-                " [当前]"
-              } else {
-                ""
-              };
-              let auth_tag = if authed { "" } else { "（未登录）" };
-              format!("• {pname} · {alias}{auth_tag}{active_mark}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-          format!("可用账号：\n{lines}\n\n发送 `/chat 账号名` 可切换到该账号单聊。")
-        }
-      }
-      ImCommand::Status => {
-        let mode_label = match cfg.reply_mode {
-          ImChannelReplyMode::Summary => "智能汇总",
-          ImChannelReplyMode::All => "全部成员回复",
-        };
-        let target_desc = match cfg.target_kind {
-          ImChannelTargetKind::Group => {
-            let gname = match cfg.target_group_id.as_deref() {
-              Some(gid) => mgr
-                .list_im_group_summaries()
-                .await
-                .into_iter()
-                .find(|(id, _, _)| id == gid)
-                .map(|(_, n, _)| n)
-                .unwrap_or_else(|| "未找到群聊".to_string()),
-              None => "未绑定群聊".to_string(),
-            };
-            format!("群聊「{gname}」")
-          }
-          ImChannelTargetKind::Direct => {
-            if let Some(ref key) = cfg.target_account {
-              let alias = mgr
-                .lookup_account_display(key)
-                .await
-                .unwrap_or_else(|| format!("{}::{}", key.provider_id.as_str(), key.uuid));
-              format!("单聊「{alias}」")
+                "未绑定单聊账号".to_string()
+              }
+            }
+          };
+          format!(
+            "通道：{}（{}）\n绑定目标：{}\n回复模式：{}",
+            cfg.name,
+            if cfg.kind == ImChannelKind::WechatIlink {
+              "微信 iLink"
             } else {
-              "未绑定单聊账号".to_string()
+              "QQ 机器人"
+            },
+            target_desc,
+            mode_label
+          )
+        }
+        ImCommand::UseGroup(keyword) => {
+          if keyword.is_empty() {
+            "请指定群名关键词，例如：`/group 研发群`".to_string()
+          } else {
+            match mgr
+              .rebind_im_channel_group(&app, &channel_id, &keyword)
+              .await
+            {
+              Ok((_gid, name)) => format!("已切换绑定群聊为：「{name}」"),
+              Err(err) => err,
             }
           }
-        };
-        format!(
-          "通道：{}（{}）\n绑定目标：{}\n回复模式：{}",
-          cfg.name,
-          if cfg.kind == ImChannelKind::WechatIlink {
-            "微信 iLink"
+        }
+        ImCommand::UseAccount(keyword) => {
+          if keyword.is_empty() {
+            "请指定账号名称关键词，例如：`/chat muse`".to_string()
           } else {
-            "QQ 机器人"
-          },
-          target_desc,
-          mode_label
-        )
-      }
-      ImCommand::UseGroup(keyword) => {
-        if keyword.is_empty() {
-          "请指定群名关键词，例如：`/group 研发群`".to_string()
-        } else {
-          match mgr
-            .rebind_im_channel_group(&app, &channel_id, &keyword)
-            .await
-          {
-            Ok((_gid, name)) => format!("已切换绑定群聊为：「{name}」"),
-            Err(err) => err,
-          }
-        }
-      }
-      ImCommand::UseAccount(keyword) => {
-        if keyword.is_empty() {
-          "请指定账号名称关键词，例如：`/chat muse`".to_string()
-        } else {
-          match mgr
-            .rebind_im_channel_account(&app, &channel_id, &keyword)
-            .await
-          {
-            Ok((_key, label)) => format!("已切换绑定单聊账号为：「{label}」"),
-            Err(err) => err,
-          }
-        }
-      }
-      ImCommand::UseTarget(keyword) => {
-        if keyword.is_empty() {
-          "请指定目标群聊或账号关键词，例如：`/use 群聊1` 或 `/use muse`".to_string()
-        } else {
-          match mgr
-            .rebind_im_channel_group(&app, &channel_id, &keyword)
-            .await
-          {
-            Ok((_gid, name)) => format!("已切换绑定群聊为：「{name}」"),
-            Err(_) => match mgr
+            match mgr
               .rebind_im_channel_account(&app, &channel_id, &keyword)
               .await
             {
               Ok((_key, label)) => format!("已切换绑定单聊账号为：「{label}」"),
-              Err(_) => format!("未找到包含「{keyword}」的群聊或账号，可发送 `/groups` 或 `/accounts` 查看列表。"),
-            },
+              Err(err) => err,
+            }
+          }
+        }
+        ImCommand::UseTarget(keyword) => {
+          if keyword.is_empty() {
+            "请指定目标群聊或账号关键词，例如：`/use 群聊1` 或 `/use muse`".to_string()
+          } else {
+            match mgr
+              .rebind_im_channel_group(&app, &channel_id, &keyword)
+              .await
+            {
+              Ok((_gid, name)) => format!("已切换绑定群聊为：「{name}」"),
+              Err(_) => match mgr
+                .rebind_im_channel_account(&app, &channel_id, &keyword)
+                .await
+              {
+                Ok((_key, label)) => format!("已切换绑定单聊账号为：「{label}」"),
+                Err(_) => format!(
+                  "未找到包含「{keyword}」的群聊或账号，可发送 `/groups` 或 `/accounts` 查看列表。"
+                ),
+              },
+            }
           }
         }
       }
-    }
     };
     if !*stop_rx.borrow() {
       let _ = sink.send_text(&reply).await;
@@ -1622,7 +1656,10 @@ async fn run_wechat_ilink_worker(
           runtime.update_status_for_gen(gen_id, &channel_id, |st| {
             st.connected = false;
             st.state_label = "轮询异常，重连中".to_string();
-            st.last_error = Some(format!("getupdates HTTP {status}: {}", clip_err_body(&body)));
+            st.last_error = Some(format!(
+              "getupdates HTTP {status}: {}",
+              clip_err_body(&body)
+            ));
           });
           let sleep_secs = backoff_secs;
           backoff_secs = (backoff_secs * 2).min(30);
@@ -1718,9 +1755,11 @@ async fn run_wechat_ilink_worker(
           let stop_child = stop_rx.clone();
           tauri::async_runtime::spawn(async move {
             handle_inbound_message(
-              rt,
-              mgr_task,
-              app_task,
+              InboundChannelContext {
+                runtime: rt,
+                mgr: mgr_task,
+                app: app_task,
+              },
               ch_id,
               gen_id,
               stop_child,
@@ -1851,7 +1890,11 @@ async fn run_qq_bot_worker(
         };
         serde_json::from_str::<Value>(&body)
           .ok()
-          .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(ToString::to_string))
+          .and_then(|v| {
+            v.get("url")
+              .and_then(|u| u.as_str())
+              .map(ToString::to_string)
+          })
           .unwrap_or_default()
       }
       Ok(r) => {
@@ -1869,7 +1912,10 @@ async fn run_qq_bot_worker(
         runtime.update_status_for_gen(gen_id, &channel_id, |st| {
           st.connected = false;
           st.state_label = "网关获取失败".to_string();
-          st.last_error = Some(format!("QQ Gateway HTTP {st_code}: {}", clip_err_body(&body)));
+          st.last_error = Some(format!(
+            "QQ Gateway HTTP {st_code}: {}",
+            clip_err_body(&body)
+          ));
         });
         let wait = backoff_secs;
         backoff_secs = (backoff_secs * 2).min(30);
@@ -2086,9 +2132,7 @@ async fn run_qq_bot_worker(
                 let stop_child = stop_rx.clone();
                 tauri::async_runtime::spawn(async move {
                   handle_inbound_message(
-                    rt,
-                    mgr_task,
-                    app_task,
+                    InboundChannelContext { runtime: rt, mgr: mgr_task, app: app_task },
                     ch_id,
                     gen_id,
                     stop_child,
@@ -2130,7 +2174,7 @@ async fn run_qq_bot_worker(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::storage::{DEFAULT_WECHAT_ILINK_BASE_URL, ImChannelReplyMode, ImChannelTargetKind};
+  use crate::storage::{ImChannelReplyMode, ImChannelTargetKind, DEFAULT_WECHAT_ILINK_BASE_URL};
 
   fn sample_cfg(kind: ImChannelKind) -> ImChannelConfig {
     ImChannelConfig {
@@ -2195,7 +2239,10 @@ mod tests {
     let send_body = build_wechat_send_payload("u1", "ct1", "回复内容");
     assert_eq!(send_body["msg"]["to_user_id"], "u1");
     assert_eq!(send_body["msg"]["context_token"], "ct1");
-    assert_eq!(send_body["msg"]["item_list"][0]["text_item"]["text"], "回复内容");
+    assert_eq!(
+      send_body["msg"]["item_list"][0]["text_item"]["text"],
+      "回复内容"
+    );
   }
 
   #[test]
@@ -2233,7 +2280,9 @@ mod tests {
     cfg.allow_all_senders = true;
     assert!(is_sender_allowed(&cfg, "stranger"));
 
-    let stripped = strip_note_action_blocks("完成结论。\n```note_action\n{\"action\":\"create\"}\n```\n补充说明");
+    let stripped = strip_note_action_blocks(
+      "完成结论。\n```note_action\n{\"action\":\"create\"}\n```\n补充说明",
+    );
     assert!(!stripped.contains("note_action"));
     assert!(stripped.contains("完成结论。"));
     assert!(stripped.contains("补充说明"));
@@ -2245,16 +2294,37 @@ mod tests {
 
     assert!(matches!(parse_im_command("/help"), Some(ImCommand::Help)));
     assert!(matches!(parse_im_command("／help"), Some(ImCommand::Help)));
-    assert!(matches!(parse_im_command("/m"), Some(ImCommand::ListMembers)));
-    assert!(matches!(parse_im_command("/members"), Some(ImCommand::ListMembers)));
-    assert!(matches!(parse_im_command("/group"), Some(ImCommand::ListGroups)));
-    assert!(matches!(parse_im_command("/groups"), Some(ImCommand::ListGroups)));
-    assert!(matches!(parse_im_command("/accounts"), Some(ImCommand::ListAccounts)));
+    assert!(matches!(
+      parse_im_command("/m"),
+      Some(ImCommand::ListMembers)
+    ));
+    assert!(matches!(
+      parse_im_command("/members"),
+      Some(ImCommand::ListMembers)
+    ));
+    assert!(matches!(
+      parse_im_command("/group"),
+      Some(ImCommand::ListGroups)
+    ));
+    assert!(matches!(
+      parse_im_command("/groups"),
+      Some(ImCommand::ListGroups)
+    ));
+    assert!(matches!(
+      parse_im_command("/accounts"),
+      Some(ImCommand::ListAccounts)
+    ));
     match parse_im_command("/mode 指挥官") {
-      Some(ImCommand::Mode(m)) => assert_eq!(parse_workflow_mode_arg(&m), Some(GroupWorkflowMode::Commander)),
+      Some(ImCommand::Mode(m)) => assert_eq!(
+        parse_workflow_mode_arg(&m),
+        Some(GroupWorkflowMode::Commander)
+      ),
       _ => panic!("expected /mode"),
     }
-    assert_eq!(parse_workflow_mode_arg("2"), Some(GroupWorkflowMode::Review));
+    assert_eq!(
+      parse_workflow_mode_arg("2"),
+      Some(GroupWorkflowMode::Review)
+    );
     match parse_im_command("/commander 1") {
       Some(ImCommand::Commander(c)) => assert_eq!(c, "1"),
       _ => panic!("expected /commander"),
@@ -2290,13 +2360,46 @@ mod tests {
       uuid: "u3".to_string(),
     };
     let members = vec![
-      (1, k1.clone(), "Muse".to_string(), "brave@gmail.com".to_string(), true, true),
-      (2, k2.clone(), "Hark".to_string(), "ldjx@gmail.com".to_string(), false, true),
-      (3, k3.clone(), "Cue".to_string(), "cue主号".to_string(), false, true),
+      (
+        1,
+        k1.clone(),
+        "Muse".to_string(),
+        "brave@gmail.com".to_string(),
+        true,
+        true,
+      ),
+      (
+        2,
+        k2.clone(),
+        "Hark".to_string(),
+        "ldjx@gmail.com".to_string(),
+        false,
+        true,
+      ),
+      (
+        3,
+        k3.clone(),
+        "Cue".to_string(),
+        "cue主号".to_string(),
+        false,
+        true,
+      ),
     ];
-    assert_eq!(resolve_im_group_mentions("@1 @3 请回答", &members), (false, vec![k1.clone(), k3.clone()]));
-    assert_eq!(resolve_im_group_mentions("@muse @cue 对比", &members), (false, vec![k1, k3]));
-    assert_eq!(resolve_im_group_mentions("@全体 讨论一下", &members), (true, vec![]));
-    assert_eq!(resolve_im_group_mentions("联系 test@muse.com", &members), (false, vec![]));
+    assert_eq!(
+      resolve_im_group_mentions("@1 @3 请回答", &members),
+      (false, vec![k1.clone(), k3.clone()])
+    );
+    assert_eq!(
+      resolve_im_group_mentions("@muse @cue 对比", &members),
+      (false, vec![k1, k3])
+    );
+    assert_eq!(
+      resolve_im_group_mentions("@全体 讨论一下", &members),
+      (true, vec![])
+    );
+    assert_eq!(
+      resolve_im_group_mentions("联系 test@muse.com", &members),
+      (false, vec![])
+    );
   }
 }

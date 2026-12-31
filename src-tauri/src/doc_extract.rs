@@ -4,7 +4,7 @@ use calamine::{Data, Reader};
 use flate2::read::ZlibDecoder;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read};
 use zip::ZipArchive;
 
 const MAX_READ_BYTES: usize = 50 * 1024 * 1024;
@@ -13,6 +13,21 @@ const MAX_CHARS_TOTAL: usize = 60_000;
 const MAX_SHEETS: usize = 20;
 const MAX_SHEET_ROWS: usize = 400;
 const MAX_SHEET_COLS: usize = 40;
+
+// Office archives can be much larger when decompressed than the original
+// attachment. Bound entry counts and expanded sizes independently of input size.
+#[derive(Clone, Copy)]
+struct OfficeArchiveLimits {
+  entries: usize,
+  entry_bytes: u64,
+  total_bytes: u64,
+}
+
+const OFFICE_ARCHIVE_LIMITS: OfficeArchiveLimits = OfficeArchiveLimits {
+  entries: 4_096,
+  entry_bytes: 32 * 1024 * 1024,
+  total_bytes: 128 * 1024 * 1024,
+};
 
 fn clip_with_notice(text: &str, max_chars: usize) -> String {
   let trimmed = text.trim();
@@ -71,18 +86,31 @@ pub fn is_document_attachment(att: &DirectUploadAttachment) -> bool {
 
 fn load_attachment_bytes(att: &DirectUploadAttachment) -> Option<Vec<u8>> {
   let b64 = att.data_base64.trim();
-  if !b64.is_empty() {
+  if !b64.is_empty() && b64.len() <= MAX_READ_BYTES.div_ceil(3) * 4 {
     if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
       if bytes.len() <= MAX_READ_BYTES {
         return Some(bytes);
       }
     }
   }
-  if let Some(lp) = att.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+  if let Some(lp) = att
+    .local_path
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
     if let Ok(meta) = std::fs::metadata(lp) {
       if meta.is_file() && meta.len() as usize <= MAX_READ_BYTES {
-        if let Ok(bytes) = std::fs::read(lp) {
-          return Some(bytes);
+        if let Ok(file) = std::fs::File::open(lp) {
+          let mut bytes = Vec::new();
+          if file
+            .take(MAX_READ_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_ok()
+            && bytes.len() <= MAX_READ_BYTES
+          {
+            return Some(bytes);
+          }
         }
       }
     }
@@ -90,11 +118,8 @@ fn load_attachment_bytes(att: &DirectUploadAttachment) -> Option<Vec<u8>> {
   None
 }
 
-fn local_name_of(raw: &[u8]) -> &[u8] {
-  match raw.iter().rposition(|&b| b == b':') {
-    Some(idx) => &raw[idx + 1..],
-    None => raw,
-  }
+fn local_name_of(raw: &str) -> &[u8] {
+  raw.rsplit(':').next().unwrap_or(raw).as_bytes()
 }
 
 fn parse_docx_xml_part(xml: &[u8]) -> String {
@@ -167,22 +192,49 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
       }
       Ok(Event::Text(e)) => {
         if in_text {
-          if let Ok(decoded) = e.unescape() {
-            if in_cell {
-              cell_buf.push_str(decoded.as_ref());
-            } else {
-              out.push_str(decoded.as_ref());
-            }
+          let decoded = e.xml10_content();
+          if in_cell {
+            cell_buf.push_str(decoded.as_ref());
+          } else {
+            out.push_str(decoded.as_ref());
           }
         }
       }
+      Ok(Event::GeneralRef(e)) => {
+        // quick-xml >= 0.38 emits references separately from text. Resolve
+        // only XML's predefined entities and legal XML 1.0 char references;
+        // never recursively expand a named entity or load a DTD.
+        let target = if in_cell { &mut cell_buf } else { &mut out };
+        match e.resolve_char_ref() {
+          Ok(Some(ch))
+            if matches!(
+              ch,
+              '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}'
+                | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
+            ) =>
+          {
+            if in_text {
+              target.push(ch);
+            }
+          }
+          Ok(None) => {
+            let Some(decoded) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) else {
+              return String::new();
+            };
+            if in_text {
+              target.push_str(decoded);
+            }
+          }
+          _ => return String::new(),
+        }
+      }
+      Ok(Event::DocType(_)) => return String::new(),
       Ok(Event::CData(e)) => {
         if in_text {
-          let s = String::from_utf8_lossy(e.as_ref());
           if in_cell {
-            cell_buf.push_str(&s);
+            cell_buf.push_str(e.as_ref());
           } else {
-            out.push_str(&s);
+            out.push_str(e.as_ref());
           }
         }
       }
@@ -229,7 +281,8 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
           _ => {}
         }
       }
-      Ok(Event::Eof) | Err(_) => break,
+      Ok(Event::Eof) => break,
+      Err(_) => return String::new(),
       _ => {}
     }
     buf.clear();
@@ -237,21 +290,85 @@ fn parse_docx_xml_part(xml: &[u8]) -> String {
   out.trim().to_string()
 }
 
+// Metadata inspection does not decompress archive entries. Never write a ZIP
+// entry name to the filesystem, and reject ambiguous or non-Office paths.
+fn checked_office_archive(
+  bytes: &[u8],
+  limits: OfficeArchiveLimits,
+) -> Option<ZipArchive<Cursor<&[u8]>>> {
+  if bytes.len() > MAX_READ_BYTES {
+    return None;
+  }
+  let archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
+  if archive.is_empty() || archive.len() > limits.entries || archive.has_duplicate_names() {
+    return None;
+  }
+  let mut total = 0u64;
+  for i in 0..archive.len() {
+    let entry = archive.by_index_data(i).ok()?;
+    let name = entry.name().ok()?;
+    // ZIP paths use forward slashes; reject traversal, drive names, symlinks,
+    // encrypted entries, and invalid directory entries before opening content.
+    if name.is_empty()
+      || name.contains(['\\', ':', '\0'])
+      || name.starts_with('/')
+      || name.split('/').any(|p| p == ".." || p == ".")
+      || entry.enclosed_name().is_none()
+      || entry.is_symlink()
+      || entry.encrypted()
+      || (entry.is_dir() && entry.size() != 0)
+      || entry.size() > limits.entry_bytes
+    {
+      return None;
+    }
+    total = total.checked_add(entry.size())?;
+    if total > limits.total_bytes {
+      return None;
+    }
+  }
+  Some(archive)
+}
+
+// Check the decompressor's actual output and CRC, not just archive metadata;
+// the extra byte detects an oversized result without unbounded allocation.
+fn copy_office_entry<R: Read, W: io::Write>(
+  reader: R,
+  expected: u64,
+  limit: u64,
+  destination: &mut W,
+) -> Option<()> {
+  if expected > limit {
+    return None;
+  }
+  let copied = io::copy(&mut reader.take(expected.checked_add(1)?), destination).ok()?;
+  (copied == expected).then_some(())
+}
+
+fn verify_spreadsheet_archive(bytes: &[u8], limits: OfficeArchiveLimits) -> Option<()> {
+  // Calamine opens and decompresses spreadsheet members internally, so first
+  // verify each member in bounded streaming fashion without retaining content.
+  let mut archive = checked_office_archive(bytes, limits)?;
+  for i in 0..archive.len() {
+    let entry = archive.by_index(i).ok()?;
+    let expected = entry.size();
+    copy_office_entry(entry, expected, limits.entry_bytes, &mut io::sink())?;
+  }
+  Some(())
+}
+
 fn extract_docx_text(bytes: &[u8]) -> Option<String> {
-  let cursor = Cursor::new(bytes);
-  let mut archive = ZipArchive::new(cursor).ok()?;
+  let mut archive = checked_office_archive(bytes, OFFICE_ARCHIVE_LIMITS)?;
   let mut part_names: Vec<String> = Vec::new();
   for i in 0..archive.len() {
-    if let Ok(f) = archive.by_index(i) {
-      let n = f.name().to_string();
-      if n == "word/document.xml"
-        || (n.starts_with("word/header") && n.ends_with(".xml"))
-        || (n.starts_with("word/footer") && n.ends_with(".xml"))
-        || n == "word/footnotes.xml"
-        || n == "word/endnotes.xml"
-      {
-        part_names.push(n);
-      }
+    let entry = archive.by_index_data(i).ok()?;
+    let n = entry.name().ok()?.into_owned();
+    if n == "word/document.xml"
+      || (n.starts_with("word/header") && n.ends_with(".xml"))
+      || (n.starts_with("word/footer") && n.ends_with(".xml"))
+      || n == "word/footnotes.xml"
+      || n == "word/endnotes.xml"
+    {
+      part_names.push(n);
     }
   }
   part_names.sort_by_key(|n| {
@@ -265,14 +382,18 @@ fn extract_docx_text(bytes: &[u8]) -> Option<String> {
   });
   let mut sections = Vec::new();
   for name in part_names {
-    if let Ok(mut entry) = archive.by_name(&name) {
-      let mut xml_bytes = Vec::new();
-      if entry.read_to_end(&mut xml_bytes).is_ok() {
-        let part = parse_docx_xml_part(&xml_bytes);
-        if !part.is_empty() {
-          sections.push(part);
-        }
-      }
+    let entry = archive.by_name(&name).ok()?;
+    let expected = entry.size();
+    let mut xml_bytes = Vec::new();
+    copy_office_entry(
+      entry,
+      expected,
+      OFFICE_ARCHIVE_LIMITS.entry_bytes,
+      &mut xml_bytes,
+    )?;
+    let part = parse_docx_xml_part(&xml_bytes);
+    if !part.is_empty() {
+      sections.push(part);
     }
   }
   if sections.is_empty() {
@@ -370,6 +491,11 @@ fn format_excel_cell(cell: &Data) -> String {
 }
 
 fn extract_excel_text(bytes: &[u8]) -> Option<String> {
+  // Legacy XLS is a compound document rather than ZIP. All ZIP-backed
+  // spreadsheets must pass the same archive limits before Calamine parses.
+  if !bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
+    verify_spreadsheet_archive(bytes, OFFICE_ARCHIVE_LIMITS)?;
+  }
   let cursor = Cursor::new(bytes);
   let mut wb = calamine::open_workbook_auto_from_rs(cursor).ok()?;
   let names = wb.sheet_names();
@@ -387,7 +513,11 @@ fn extract_excel_text(bytes: &[u8]) -> Option<String> {
     }
     let mut lines = Vec::new();
     for (r_idx, row) in range.rows().take(MAX_SHEET_ROWS).enumerate() {
-      let cells: Vec<String> = row.iter().take(MAX_SHEET_COLS).map(format_excel_cell).collect();
+      let cells: Vec<String> = row
+        .iter()
+        .take(MAX_SHEET_COLS)
+        .map(format_excel_cell)
+        .collect();
       if cells.iter().all(|c| c.is_empty()) {
         continue;
       }
@@ -436,16 +566,22 @@ fn decode_plain_text(bytes: &[u8]) -> Option<String> {
   }
   if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 4 {
     let units: Vec<u16> = bytes[2..]
-      .chunks_exact(2)
-      .map(|c| u16::from_le_bytes([c[0], c[1]]))
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .copied()
+      .map(u16::from_le_bytes)
       .collect();
     let s = String::from_utf16_lossy(&units).trim().to_string();
     return if s.is_empty() { None } else { Some(s) };
   }
   if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 4 {
     let units: Vec<u16> = bytes[2..]
-      .chunks_exact(2)
-      .map(|c| u16::from_be_bytes([c[0], c[1]]))
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .copied()
+      .map(u16::from_be_bytes)
       .collect();
     let s = String::from_utf16_lossy(&units).trim().to_string();
     return if s.is_empty() { None } else { Some(s) };
@@ -516,8 +652,11 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
       }
       let txt = if raw.starts_with(&[0xFE, 0xFF]) && raw.len() >= 4 {
         let units: Vec<u16> = raw[2..]
-          .chunks_exact(2)
-          .map(|c| u16::from_be_bytes([c[0], c[1]]))
+          .as_chunks::<2>()
+          .0
+          .iter()
+          .copied()
+          .map(u16::from_be_bytes)
           .collect();
         String::from_utf16_lossy(&units)
       } else {
@@ -536,24 +675,35 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
           .collect();
         if hex_bytes.len() >= 4 && hex_bytes.len() % 2 == 0 {
           let mut raw = Vec::with_capacity(hex_bytes.len() / 2);
-          for pair in hex_bytes.chunks_exact(2) {
+          for pair in hex_bytes.as_chunks::<2>().0.iter() {
             if let Ok(s) = std::str::from_utf8(pair) {
               if let Ok(v) = u8::from_str_radix(s, 16) {
                 raw.push(v);
               }
             }
           }
-          let txt = if raw.starts_with(&[0xFE, 0xFF]) || (raw.len() % 2 == 0 && raw.first() == Some(&0)) {
-            let body = if raw.starts_with(&[0xFE, 0xFF]) { &raw[2..] } else { &raw[..] };
-            let units: Vec<u16> = body
-              .chunks_exact(2)
-              .map(|c| u16::from_be_bytes([c[0], c[1]]))
-              .collect();
-            String::from_utf16_lossy(&units)
-          } else {
-            String::from_utf8_lossy(&raw).into_owned()
-          };
-          if txt.chars().any(|c| c.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(&c)) {
+          let txt =
+            if raw.starts_with(&[0xFE, 0xFF]) || (raw.len() % 2 == 0 && raw.first() == Some(&0)) {
+              let body = if raw.starts_with(&[0xFE, 0xFF]) {
+                &raw[2..]
+              } else {
+                &raw[..]
+              };
+              let units: Vec<u16> = body
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_be_bytes)
+                .collect();
+              String::from_utf16_lossy(&units)
+            } else {
+              String::from_utf8_lossy(&raw).into_owned()
+            };
+          if txt
+            .chars()
+            .any(|c| c.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(&c))
+          {
             cur.push_str(&txt);
           }
         }
@@ -562,7 +712,9 @@ fn decode_pdf_bytes_chunk(chunk: &[u8], out: &mut Vec<String>) {
         i += 1;
       }
     } else {
-      if (chunk[i..].starts_with(b"Tj") || chunk[i..].starts_with(b"TJ") || chunk[i..].starts_with(b"T*"))
+      if (chunk[i..].starts_with(b"Tj")
+        || chunk[i..].starts_with(b"TJ")
+        || chunk[i..].starts_with(b"T*"))
         && !cur.trim().is_empty()
       {
         out.push(cur.trim().to_string());
@@ -597,12 +749,19 @@ fn extract_pdf_fallback_text(bytes: &[u8]) -> Option<String> {
     };
     let raw_stream = &bytes[content_start..end_idx];
     let mut inflated = Vec::new();
-    let decoded = if ZlibDecoder::new(raw_stream).read_to_end(&mut inflated).is_ok() && !inflated.is_empty() {
+    let decoded = if ZlibDecoder::new(raw_stream)
+      .read_to_end(&mut inflated)
+      .is_ok()
+      && !inflated.is_empty()
+    {
       &inflated[..]
     } else {
       raw_stream
     };
-    if decoded.windows(2).any(|w| w == b"Tj" || w == b"TJ" || w == b"BT") {
+    if decoded
+      .windows(2)
+      .any(|w| w == b"Tj" || w == b"TJ" || w == b"BT")
+    {
       decode_pdf_bytes_chunk(decoded, &mut parts);
       if parts.iter().map(String::len).sum::<usize>() > MAX_CHARS_PER_DOC * 2 {
         break;
@@ -666,14 +825,22 @@ pub fn sniff_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
     return Some("video/webm");
   }
   if bytes.starts_with(b"PK\x03\x04") {
-    if let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) {
-      if archive.by_name("word/document.xml").is_ok() {
+    if let Some(archive) = checked_office_archive(bytes, OFFICE_ARCHIVE_LIMITS) {
+      let mut docx = false;
+      let mut xlsx = false;
+      let mut ods = false;
+      for name in archive.file_names().flatten() {
+        docx |= name == "word/document.xml";
+        xlsx |= name == "xl/workbook.xml" || name == "xl/workbook.bin";
+        ods |= name == "content.xml";
+      }
+      if docx {
         return Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
       }
-      if archive.by_name("xl/workbook.xml").is_ok() {
+      if xlsx {
         return Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       }
-      if archive.by_name("content.xml").is_ok() {
+      if ods {
         return Some("application/vnd.oasis.opendocument.spreadsheet");
       }
     }
@@ -685,7 +852,10 @@ pub fn sniff_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
     Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok(),
   };
   if let Some(s) = head_str {
-    let low = s.trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    let low = s
+      .trim_start_matches('\u{feff}')
+      .trim_start()
+      .to_ascii_lowercase();
     if low.starts_with("<svg") || (low.starts_with("<?xml") && low.contains("<svg")) {
       return Some("image/svg+xml");
     }
@@ -755,9 +925,7 @@ pub fn extract_attachment_text(att: &DirectUploadAttachment) -> Option<String> {
     extract_excel_text(&bytes)
   } else if sniffed == Some("application/pdf") {
     extract_pdf_fallback_text(&bytes)
-  } else if matches!(sniffed, Some("text/plain" | "image/svg+xml"))
-    || is_document_attachment(att)
-  {
+  } else if matches!(sniffed, Some("text/plain" | "image/svg+xml")) || is_document_attachment(att) {
     decode_plain_text(&bytes)
   } else {
     None
@@ -822,6 +990,126 @@ mod tests {
       writer.finish().expect("finish zip");
     }
     cursor.into_inner()
+  }
+
+  #[test]
+  fn office_archive_layout_and_expansion_limits() {
+    // Small, ordinary fixtures exercise each bound without generating a large
+    // or maliciously encoded archive.
+    let limits = OfficeArchiveLimits {
+      entries: 2,
+      entry_bytes: 16,
+      total_bytes: 24,
+    };
+    let valid = build_zip_bytes(&[("word/document.xml", "1234"), ("word/footer.xml", "5678")]);
+    assert!(checked_office_archive(&valid, limits).is_some());
+    assert!(verify_spreadsheet_archive(&valid, limits).is_some());
+
+    let over_entry = build_zip_bytes(&[("word/document.xml", "123456789123456789")]);
+    assert!(checked_office_archive(&over_entry, limits).is_none());
+    let over_total = build_zip_bytes(&[("a.xml", "1234567890123"), ("b.xml", "1234567890123")]);
+    assert!(checked_office_archive(&over_total, limits).is_none());
+    let over_count = build_zip_bytes(&[("a", ""), ("b", ""), ("c", "")]);
+    assert!(checked_office_archive(&over_count, limits).is_none());
+
+    let mut output = Vec::new();
+    assert!(copy_office_entry(Cursor::new(b"1234"), 4, 16, &mut output).is_some());
+    assert_eq!(output, b"1234");
+    let mut output = Vec::new();
+    assert!(copy_office_entry(Cursor::new(b"123456"), 4, 16, &mut output).is_none());
+    assert_eq!(output.len(), 5);
+    assert!(copy_office_entry(Cursor::new(b"12"), 4, 16, &mut io::sink()).is_none());
+  }
+
+  #[test]
+  fn office_rejects_invalid_archive_layout_without_extracting_files() {
+    let bad_path = build_zip_bytes(&[("word/../fixture.xml", "fictional")]);
+    assert!(checked_office_archive(&bad_path, OFFICE_ARCHIVE_LIMITS).is_none());
+    let valid = build_zip_bytes(&[("word/document.xml", "<w:p><w:t>測試</w:t></w:p>")]);
+    assert_eq!(extract_docx_text(&valid).as_deref(), Some("測試"));
+    let mut truncated = valid;
+    truncated.truncate(truncated.len() - 12);
+    assert!(checked_office_archive(&truncated, OFFICE_ARCHIVE_LIMITS).is_none());
+  }
+
+  #[test]
+  fn office_detects_corrupted_stored_entry() {
+    let xml = "<w:p><w:t>fictional CRC fixture</w:t></w:p>";
+    let mut cursor = Cursor::new(Vec::new());
+    {
+      let mut writer = zip::ZipWriter::new(&mut cursor);
+      let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+      writer.start_file("word/document.xml", opts).unwrap();
+      writer.write_all(xml.as_bytes()).unwrap();
+      writer.finish().unwrap();
+    }
+    let mut bytes = cursor.into_inner();
+    assert!(verify_spreadsheet_archive(&bytes, OFFICE_ARCHIVE_LIMITS).is_some());
+    // Ordinary file corruption, not an exploit: flip a byte in stored content.
+    let start = bytes
+      .windows(xml.len())
+      .position(|w| w == xml.as_bytes())
+      .unwrap();
+    bytes[start + 10] ^= 1;
+    assert!(verify_spreadsheet_archive(&bytes, OFFICE_ARCHIVE_LIMITS).is_none());
+    assert!(extract_docx_text(&bytes).is_none());
+  }
+
+  #[test]
+  fn extracts_ods_sheet_and_cells() {
+    let content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="測試">
+      <table:table-row>
+        <table:table-cell office:value-type="string"><text:p>臺灣</text:p></table:table-cell>
+        <table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p></table:table-cell>
+      </table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#;
+    let bytes = build_zip_bytes(&[
+      ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+      (
+        "META-INF/manifest.xml",
+        r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+      ),
+      ("content.xml", content),
+    ]);
+    let extracted = extract_excel_text(&bytes).expect("extract ods");
+    assert!(extracted.contains("### Sheet: 測試"));
+    assert!(extracted.contains("| 臺灣 | 42 |"));
+  }
+
+  #[test]
+  fn xml_entities_and_cdata() {
+    let xml = "<w:p><w:t>臺灣 &amp; &lt; &gt; &quot; &apos; &#x1F600; &#65; <![CDATA[<&]]> &amp;amp;</w:t></w:p>";
+    assert_eq!(
+      parse_docx_xml_part(xml.as_bytes()),
+      "臺灣 & < > \" ' 😀 A <& &amp;"
+    );
+    assert_eq!(
+      parse_docx_xml_part(
+        b"<w:tbl><w:tr><w:tc><w:p><w:t>A &amp; B</w:t></w:p></w:tc></w:tr></w:tbl>"
+      ),
+      "| A & B |"
+    );
+  }
+
+  #[test]
+  fn xml_rejects_dtd_unknown_entities_and_illegal_characters() {
+    for xml in [
+      "<w:p><w:t>prefix &unknown;</w:t></w:p>",
+      "<w:p>&unknown;<w:t>known</w:t></w:p>",
+      "<!DOCTYPE doc [<!ENTITY bad 'x'>]><w:p><w:t>&bad;</w:t></w:p>",
+      "<!DOCTYPE doc SYSTEM 'https://invalid.example/never-request'><w:p><w:t>known</w:t></w:p>",
+      "<w:p><w:t>prefix &#1;</w:t></w:p>",
+      "<w:p><w:t>prefix &#x0;</w:t></w:p>",
+      "<w:p><w:t>prefix &amp</w:t></w:p>",
+      "<w:p><w:t>prefix</w:p></w:t>",
+    ] {
+      assert_eq!(parse_docx_xml_part(xml.as_bytes()), "", "fixture: {xml}");
+    }
   }
 
   #[test]
@@ -932,14 +1220,38 @@ mod tests {
 
   #[test]
   fn sniffs_real_mime_and_extracts_octet_stream_markdown() {
-    assert_eq!(sniff_mime_from_bytes(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
-    assert_eq!(sniff_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
-    assert_eq!(sniff_mime_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
-    assert_eq!(sniff_mime_from_bytes(b"%PDF-1.7\n"), Some("application/pdf"));
-    assert_eq!(sniff_mime_from_bytes(b"ID3\x03\x00\x00"), Some("audio/mpeg"));
-    assert_eq!(sniff_mime_from_bytes(b"\x00\x00\x00\x18ftypisom"), Some("video/mp4"));
-    assert_eq!(sniff_mime_from_bytes(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), Some("image/svg+xml"));
-    assert_eq!(sniff_mime_from_bytes("# 标题\n正文内容".as_bytes()), Some("text/plain"));
+    assert_eq!(
+      sniff_mime_from_bytes(b"\x89PNG\r\n\x1a\nxxxx"),
+      Some("image/png")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+      Some("image/jpeg")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"),
+      Some("image/webp")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"%PDF-1.7\n"),
+      Some("application/pdf")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"ID3\x03\x00\x00"),
+      Some("audio/mpeg")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"\x00\x00\x00\x18ftypisom"),
+      Some("video/mp4")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+      Some("image/svg+xml")
+    );
+    assert_eq!(
+      sniff_mime_from_bytes("# 标题\n正文内容".as_bytes()),
+      Some("text/plain")
+    );
     assert_eq!(sniff_mime_from_bytes(&[0x00, 0x01, 0x02, 0xFF]), None);
 
     let md = "# 报告\n真实内容".as_bytes();
@@ -951,6 +1263,9 @@ mod tests {
       local_path: None,
       extracted_text: None,
     };
-    assert_eq!(extract_attachment_text(&att).as_deref(), Some("# 报告\n真实内容"));
+    assert_eq!(
+      extract_attachment_text(&att).as_deref(),
+      Some("# 报告\n真实内容")
+    );
   }
 }

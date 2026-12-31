@@ -38,9 +38,12 @@ use session_manager::{
   APP_TITLE,
 };
 use site_adapters::SiteAdaptersSnapshot;
+#[cfg(desktop)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use storage::{
-  AccountKey, BrowserBridgeStatus, ComputerUseSettings, ExternalAgentKind,
-  GroupMemberRole, GroupSharedSkill, GroupWorkflowMode, ImChannelConfig, ImChannelRuntimeStatus,
+  AccountKey, BrowserBridgeStatus, ComputerUseSettings, ExternalAgentKind, GroupMemberRole,
+  GroupSharedSkill, GroupWorkflowMode, ImChannelConfig, ImChannelRuntimeStatus,
   ImWechatQrPollResult, ImWechatQrStartResult, LocalMcpStatus, McpServerConfig, McpToolTestResult,
   SubscriptionNode,
 };
@@ -48,9 +51,6 @@ use sync_bundle::{
   CloudSyncConfigQrResult, CloudSyncPushResult, CloudSyncRequestConfig, CloudSyncTestResult,
   ExportSyncBundleResponse, LanSyncShareInfo, WebDavPushResult, WebDavTestResult,
 };
-#[cfg(desktop)]
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use updater::{InstallUpdateOutcome, InstallUpdateRequest, UpdateCheckResult};
 
@@ -240,7 +240,9 @@ async fn import_cue_token_or_cookies(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以导入 Cue 凭据".to_string());
   }
-  mgr.import_cue_token_or_cookies(&app, &uuid, &raw_input).await
+  mgr
+    .import_cue_token_or_cookies(&app, &uuid, &raw_input)
+    .await
 }
 
 #[tauri::command]
@@ -455,7 +457,9 @@ async fn login_xiaodou_sms_code(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以登录小豆账号".to_string());
   }
-  mgr.login_xiaodou_sms_code(&app, &uuid, &mobile, &code).await
+  mgr
+    .login_xiaodou_sms_code(&app, &uuid, &mobile, &code)
+    .await
 }
 
 #[tauri::command]
@@ -830,7 +834,8 @@ async fn pick_download_directory(
       .await
       .map_err(|_| "无法打开目录选择器".to_string())?
       .map(|path| {
-        path.into_path()
+        path
+          .into_path()
           .map_err(|err| err.to_string())?
           .into_os_string()
           .into_string()
@@ -907,8 +912,8 @@ fn infer_picked_mime(path: &std::path::Path) -> &'static str {
     "csv" => "text/csv",
     "xml" => "application/xml",
     "html" | "htm" => "text/html",
-    "txt" | "log" | "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "sql" | "sh"
-    | "yaml" | "yml" | "toml" | "ini" => "text/plain",
+    "txt" | "log" | "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "sql" | "sh" | "yaml"
+    | "yml" | "toml" | "ini" => "text/plain",
     _ => "application/octet-stream",
   }
 }
@@ -916,7 +921,11 @@ fn infer_picked_mime(path: &std::path::Path) -> &'static str {
 #[cfg(desktop)]
 fn is_heic_mime_or_name(mime: &str, name: &str) -> bool {
   let m = mime.trim().to_ascii_lowercase();
-  if m == "image/heic" || m == "image/heif" || m == "image/heic-sequence" || m == "image/heif-sequence" {
+  if m == "image/heic"
+    || m == "image/heif"
+    || m == "image/heic-sequence"
+    || m == "image/heif-sequence"
+  {
     return true;
   }
   let lower = name.trim().to_ascii_lowercase();
@@ -1093,12 +1102,9 @@ async fn read_clipboard_image(
       if img.width == 0 || img.height == 0 || img.bytes.is_empty() {
         return Ok(None);
       }
-      let rgba = image::RgbaImage::from_raw(
-        img.width as u32,
-        img.height as u32,
-        img.bytes.into_owned(),
-      )
-      .ok_or_else(|| "剪贴板图片像素数据无效".to_string())?;
+      let rgba =
+        image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+          .ok_or_else(|| "剪贴板图片像素数据无效".to_string())?;
       let mut png_bytes = Vec::new();
       let mut cursor = std::io::Cursor::new(&mut png_bytes);
       image::DynamicImage::ImageRgba8(rgba)
@@ -1397,6 +1403,8 @@ async fn set_desktop_resizing(
 }
 
 #[tauri::command]
+// Keep the Tauri pane geometry command’s existing named viewport and inset arguments.
+#[allow(clippy::too_many_arguments)]
 async fn set_desktop_left_pane_width(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1445,22 +1453,41 @@ async fn set_app_language(
   }
   let english = !welfare::is_chinese_locale_tag(&language);
   let traditional = language.eq_ignore_ascii_case("zh-TW");
-  app.state::<Arc<SessionManager>>().set_ui_language(english, traditional);
+  app
+    .state::<Arc<SessionManager>>()
+    .set_ui_language(english, traditional);
 
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit MAAM Taiwan", "MAAM Taiwan · AI Account Manager")
+      (
+        "Show / Hide Window",
+        "Quit MAAM Taiwan",
+        "MAAM Taiwan · AI Account Manager",
+      )
     } else if traditional {
-      ("顯示／隱藏視窗", "結束 MAAM Taiwan", "MAAM Taiwan · AI 助理帳號管理器")
+      (
+        "顯示／隱藏視窗",
+        "結束 MAAM Taiwan",
+        "MAAM Taiwan · AI 助理帳號管理器",
+      )
     } else {
-      ("显示 / 隐藏窗口", "退出 MAAM Taiwan", "MAAM Taiwan · AI 助手账号切换器")
+      (
+        "显示 / 隐藏窗口",
+        "退出 MAAM Taiwan",
+        "MAAM Taiwan · AI 助手账号切换器",
+      )
     };
     let items = app.state::<TrayItems>();
-    items.toggle.set_text(toggle).map_err(|err| err.to_string())?;
+    items
+      .toggle
+      .set_text(toggle)
+      .map_err(|err| err.to_string())?;
     items.quit.set_text(quit).map_err(|err| err.to_string())?;
     if let Some(tray) = app.tray_by_id("main-tray") {
-      tray.set_tooltip(Some(tooltip)).map_err(|err| err.to_string())?;
+      tray
+        .set_tooltip(Some(tooltip))
+        .map_err(|err| err.to_string())?;
     }
   }
 
@@ -1563,6 +1590,8 @@ async fn check_ip_purity(
 }
 
 #[tauri::command]
+// Keep existing Tauri relay settings fields and the manager-webview authorization boundary.
+#[allow(clippy::too_many_arguments)]
 async fn update_relay_proxy_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1673,6 +1702,8 @@ async fn delete_proxy_pool(
 }
 
 #[tauri::command]
+// Keep existing named proxy-pool probe inputs and the manager-webview authorization boundary.
+#[allow(clippy::too_many_arguments)]
 async fn test_proxy_pool(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1748,7 +1779,8 @@ fn record_telemetry_feature(feature: String) {
 
 #[tauri::command]
 fn record_client_diagnostic_log(level: String, category: String, message: String) {
-  observability::log_event(&level, &category, &message);
+  let _ = message; // IPC compatibility; never persist untrusted frontend text.
+  observability::log_frontend_event(&level, &category);
 }
 
 #[tauri::command]
@@ -1812,11 +1844,14 @@ async fn clear_account_video_cooldown(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以管理视频冷却".to_string());
   }
-  let pid = providers::ProviderId::parse(&provider_id).ok_or_else(|| "无效的服务标识".to_string())?;
+  let pid =
+    providers::ProviderId::parse(&provider_id).ok_or_else(|| "无效的服务标识".to_string())?;
   mgr.clear_account_video_cooldown(&app, &pid, &uuid).await
 }
 
 #[tauri::command]
+// Keep existing Tauri settings fields; an object wrapper would change the frontend invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_app_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1921,7 +1956,9 @@ async fn test_reply_notification(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以测试通知".to_string());
   }
-  mgr.test_reply_notification(&app, enable_popup, enable_sound).await
+  mgr
+    .test_reply_notification(&app, enable_popup, enable_sound)
+    .await
 }
 
 #[tauri::command]
@@ -2188,12 +2225,16 @@ async fn get_local_mcp_status(
       port: storage::default_local_mcp_port(),
       token: String::new(),
       endpoint: String::new(),
+      allow_read: false,
+      allow_write: false,
       last_error: None,
     })
   }
 }
 
 #[tauri::command]
+// Keep individual MCP authorization/read/write/rotation fields in the existing Tauri invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_local_mcp_server(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2201,6 +2242,8 @@ async fn update_local_mcp_server(
   enabled: bool,
   port: u16,
   regenerate_token: Option<bool>,
+  allow_read: Option<bool>,
+  allow_write: Option<bool>,
 ) -> Result<LocalMcpStatus, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以配置本地 MCP Server".to_string());
@@ -2208,13 +2251,28 @@ async fn update_local_mcp_server(
   #[cfg(desktop)]
   {
     let (_snap, status) = mgr
-      .update_local_mcp_server(&app, enabled, port, regenerate_token.unwrap_or(false))
+      .update_local_mcp_server(
+        &app,
+        enabled,
+        port,
+        regenerate_token.unwrap_or(false),
+        allow_read,
+        allow_write,
+      )
       .await?;
     Ok(status)
   }
   #[cfg(not(desktop))]
   {
-    let _ = (app, mgr, enabled, port, regenerate_token);
+    let _ = (
+      app,
+      mgr,
+      enabled,
+      port,
+      regenerate_token,
+      allow_read,
+      allow_write,
+    );
     Err("本地 MCP Server 仅支持桌面端".to_string())
   }
 }
@@ -2292,6 +2350,8 @@ async fn test_mcp_server(
 }
 
 #[tauri::command]
+// Keep individual bridge settings and token-rotation fields in the existing Tauri invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_browser_bridge_config(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2321,7 +2381,15 @@ async fn update_browser_bridge_config(
   }
   #[cfg(not(desktop))]
   {
-    let _ = (app, mgr, enabled, port, max_agent_steps, require_approval_for_sensitive, regenerate_token);
+    let _ = (
+      app,
+      mgr,
+      enabled,
+      port,
+      max_agent_steps,
+      require_approval_for_sensitive,
+      regenerate_token,
+    );
     Err("浏览器伴侣仅支持桌面端".to_string())
   }
 }
@@ -2742,6 +2810,8 @@ async fn test_cloud_sync(
 }
 
 #[tauri::command]
+// Keep the existing cloud-sync invoke contract, including explicit backup/filter choices and passphrase.
+#[allow(clippy::too_many_arguments)]
 async fn push_cloud_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3037,6 +3107,8 @@ async fn test_webdav_sync(
 }
 
 #[tauri::command]
+// Keep named WebDAV credential, encryption and export-selection fields in the existing command contract.
+#[allow(clippy::too_many_arguments)]
 async fn push_webdav_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3069,6 +3141,8 @@ async fn push_webdav_sync(
 }
 
 #[tauri::command]
+// Keep named WebDAV credential, encryption and restore-selection fields in the existing command contract.
+#[allow(clippy::too_many_arguments)]
 async fn pull_webdav_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3171,7 +3245,16 @@ async fn send_group_message(
     return Err("仅账号管理页可以发送群聊消息".to_string());
   }
   mgr
-    .send_group_message(&app, group_id, content, target_members, auto_channels, attachments, reply_to_id, template_id)
+    .send_group_message(
+      &app,
+      group_id,
+      content,
+      target_members,
+      auto_channels,
+      attachments,
+      reply_to_id,
+      template_id,
+    )
     .await
 }
 
@@ -3260,6 +3343,8 @@ async fn save_cached_media_to_downloads(
 }
 
 #[tauri::command]
+// Keep the existing named attachment/media/account arguments of this Tauri command.
+#[allow(clippy::too_many_arguments)]
 async fn save_media_url_to_downloads(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3274,7 +3359,14 @@ async fn save_media_url_to_downloads(
     return Err("仅账号管理页可以保存附件".to_string());
   }
   mgr
-    .save_media_url_to_downloads(&app, url, suggested_name, mime_type, provider_id, account_uuid)
+    .save_media_url_to_downloads(
+      &app,
+      url,
+      suggested_name,
+      mime_type,
+      provider_id,
+      account_uuid,
+    )
     .await
 }
 
@@ -3320,8 +3412,14 @@ fn save_desktop_window_state(win: &tauri::Window, path: &std::path::Path) {
   let state = if maximized {
     let prev = load_desktop_window_state(path);
     DesktopWindowState {
-      width: prev.as_ref().map(|s| s.width).unwrap_or(DEFAULT_DESKTOP_WINDOW_WIDTH),
-      height: prev.as_ref().map(|s| s.height).unwrap_or(DEFAULT_DESKTOP_WINDOW_HEIGHT),
+      width: prev
+        .as_ref()
+        .map(|s| s.width)
+        .unwrap_or(DEFAULT_DESKTOP_WINDOW_WIDTH),
+      height: prev
+        .as_ref()
+        .map(|s| s.height)
+        .unwrap_or(DEFAULT_DESKTOP_WINDOW_HEIGHT),
       maximized: true,
     }
   } else {
@@ -3365,16 +3463,15 @@ fn cleanup_stale_dropped_attachments(app_data_dir: std::path::PathBuf) {
     let Ok(modified) = meta.modified() else {
       continue;
     };
-    if now
-      .duration_since(modified)
-      .is_ok_and(|age| age > max_age)
-    {
+    if now.duration_since(modified).is_ok_and(|age| age > max_age) {
       let _ = std::fs::remove_file(entry.path());
     }
   }
 }
 
 #[tauri::command]
+// Keep the existing named upload ID, chunk and completion fields for staged attachment IPC.
+#[allow(clippy::too_many_arguments)]
 async fn stage_dropped_attachment_chunk(
   app: AppHandle,
   webview: tauri::Webview,
@@ -3470,13 +3567,8 @@ async fn apply_studio_workflow_from_chat(
   if let Some(obj) = spec.as_object_mut() {
     obj.insert("auto_run".to_string(), serde_json::Value::Bool(auto_run));
   }
-  extensions::execute_studio_mcp_tool(
-    &app,
-    mgr.inner(),
-    "diehao_studio_create_workflow",
-    &spec,
-  )
-  .await
+  extensions::execute_studio_mcp_tool(&app, mgr.inner(), "diehao_studio_create_workflow", &spec)
+    .await
 }
 
 #[tauri::command]
@@ -3519,7 +3611,9 @@ async fn edit_and_resend_group_message(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以编辑重发群聊消息".to_string());
   }
-  mgr.edit_and_resend_group_message(&app, group_id, msg_id, new_content).await
+  mgr
+    .edit_and_resend_group_message(&app, group_id, msg_id, new_content)
+    .await
 }
 
 #[tauri::command]
@@ -3546,7 +3640,9 @@ async fn reconcile_group_unconfirmed_messages(
   if webview.label() != "manager" {
     return Err("仅账号管理页可执行该操作".to_string());
   }
-  mgr.reconcile_group_unconfirmed_messages(&app, group_id).await
+  mgr
+    .reconcile_group_unconfirmed_messages(&app, group_id)
+    .await
 }
 
 #[tauri::command]
@@ -3571,10 +3667,14 @@ async fn start_group_new_topic(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以开启新话题".to_string());
   }
-  mgr.start_group_new_topic(group_id, keep_shared_context).await
+  mgr
+    .start_group_new_topic(group_id, keep_shared_context)
+    .await
 }
 
 #[tauri::command]
+// Keep existing named group knowledge/member-role fields in the frontend invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_group_knowledge(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3720,10 +3820,7 @@ async fn update_computer_use_settings(
 }
 
 #[tauri::command]
-async fn stop_desktop_control(
-  app: AppHandle,
-  webview: tauri::Webview,
-) -> Result<(), String> {
+async fn stop_desktop_control(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
   use tauri::Emitter;
 
   if webview.label() != "manager" {
@@ -3962,7 +4059,9 @@ async fn send_account_email_code(
   email: String,
   turnstile_token: Option<String>,
 ) -> Result<String, String> {
-  manager.send_account_email_code(email, turnstile_token).await
+  manager
+    .send_account_email_code(email, turnstile_token)
+    .await
 }
 
 #[tauri::command]
@@ -3990,7 +4089,9 @@ async fn window_control(
     };
     match action.as_str() {
       "start_dragging" => {
-        win.start_dragging().map_err(|e| format!("窗口拖拽失败: {e}"))?;
+        win
+          .start_dragging()
+          .map_err(|e| format!("窗口拖拽失败: {e}"))?;
       }
       "minimize" => {
         win.minimize().map_err(|e| format!("最小化失败: {e}"))?;
@@ -4027,8 +4128,8 @@ fn resolve_default_app_data_dir() -> Option<std::path::PathBuf> {
   }
   #[cfg(windows)]
   {
-    return std::env::var_os("APPDATA")
-      .map(|appdata| std::path::PathBuf::from(appdata).join("io.github.alan0830.maam"));
+    std::env::var_os("APPDATA")
+      .map(|appdata| std::path::PathBuf::from(appdata).join("io.github.alan0830.maam"))
   }
   #[cfg(all(not(target_os = "macos"), not(windows)))]
   {
@@ -4094,9 +4195,8 @@ fn try_forward_cue_callback_from_cli() -> bool {
   if let Some(mut stream) = stream_opt {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(3)));
-    let req = format!(
-      "GET /cue-callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-    );
+    let req =
+      format!("GET /cue-callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let _ = stream.write_all(req.as_bytes());
     let _ = stream.flush();
     let _ = stream.shutdown(std::net::Shutdown::Write);
@@ -4219,11 +4319,23 @@ pub fn run() {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
         let (toggle_label, quit_label, tooltip_label) = if session_mgr.is_ui_english() {
-          ("Show / Hide Window", "Quit MAAM Taiwan", "MAAM Taiwan · AI Account Manager")
+          (
+            "Show / Hide Window",
+            "Quit MAAM Taiwan",
+            "MAAM Taiwan · AI Account Manager",
+          )
         } else if session_mgr.is_ui_traditional() {
-          ("顯示／隱藏視窗", "結束 MAAM Taiwan", "MAAM Taiwan · AI 助理帳號管理器")
+          (
+            "顯示／隱藏視窗",
+            "結束 MAAM Taiwan",
+            "MAAM Taiwan · AI 助理帳號管理器",
+          )
         } else {
-          ("显示 / 隐藏窗口", "退出 MAAM Taiwan", "MAAM Taiwan · AI 助手账号切换器")
+          (
+            "显示 / 隐藏窗口",
+            "退出 MAAM Taiwan",
+            "MAAM Taiwan · AI 助手账号切换器",
+          )
         };
         let toggle_item = MenuItem::with_id(app, "tray_toggle", toggle_label, true, None::<&str>)?;
         let sep_item = PredefinedMenuItem::separator(app)?;
@@ -4348,18 +4460,20 @@ pub fn run() {
         let win_sw_flag_path = platform::windows_manager_sw_flag_path(&win_wv_base_dir);
 
         let build_manager_wv = |#[allow(unused_variables)] sw_mode: bool| {
-          let builder =
-            tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
-              .disable_drag_drop_handler()
-              .on_navigation(|url| {
-                url.as_str() == "about:blank"
-                  || url.as_str() == "about:srcdoc"
-                  || url.scheme() == "tauri"
-                  || url.scheme() == "musespace"
-                  || url.domain() == Some("tauri.localhost")
-                  || url.domain() == Some("musespace.localhost")
-                  || (cfg!(dev) && url.host_str() == Some("localhost"))
-              });
+          let builder = tauri::webview::WebviewBuilder::new(
+            "manager",
+            tauri::WebviewUrl::App("index.html".into()),
+          )
+          .disable_drag_drop_handler()
+          .on_navigation(|url| {
+            url.as_str() == "about:blank"
+              || url.as_str() == "about:srcdoc"
+              || url.scheme() == "tauri"
+              || url.scheme() == "musespace"
+              || url.domain() == Some("tauri.localhost")
+              || url.domain() == Some("musespace.localhost")
+              || (cfg!(dev) && url.host_str() == Some("localhost"))
+          });
           #[cfg(windows)]
           let builder = {
             let args = platform::windows_manager_webview_args(sw_mode);
@@ -4460,26 +4574,26 @@ pub fn run() {
                 let safe_dir = wv_base_inner.join("manager-webview2-safe");
                 let _ = std::fs::create_dir_all(&safe_dir);
                 let safe_args = platform::windows_manager_webview_args(true);
-                let safe_builder =
-                  tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
-                    .disable_drag_drop_handler()
-                    .data_directory(safe_dir)
-                    .additional_browser_args(&safe_args)
-                    .initialization_script("window.__maamForcePerfMode = true;")
-                    .on_navigation(|url| {
-                      url.as_str() == "about:blank"
-                        || url.as_str() == "about:srcdoc"
-                        || url.scheme() == "tauri"
-                        || url.scheme() == "musespace"
-                        || url.domain() == Some("tauri.localhost")
-                        || url.domain() == Some("musespace.localhost")
-                        || (cfg!(dev) && url.host_str() == Some("localhost"))
-                    });
-                if let Ok(new_wv) = win.add_child(
-                  safe_builder,
-                  tauri::PhysicalPosition::new(0, 0),
-                  size,
-                ) {
+                let safe_builder = tauri::webview::WebviewBuilder::new(
+                  "manager",
+                  tauri::WebviewUrl::App("index.html".into()),
+                )
+                .disable_drag_drop_handler()
+                .data_directory(safe_dir)
+                .additional_browser_args(&safe_args)
+                .initialization_script("window.__maamForcePerfMode = true;")
+                .on_navigation(|url| {
+                  url.as_str() == "about:blank"
+                    || url.as_str() == "about:srcdoc"
+                    || url.scheme() == "tauri"
+                    || url.scheme() == "musespace"
+                    || url.domain() == Some("tauri.localhost")
+                    || url.domain() == Some("musespace.localhost")
+                    || (cfg!(dev) && url.host_str() == Some("localhost"))
+                });
+                if let Ok(new_wv) =
+                  win.add_child(safe_builder, tauri::PhysicalPosition::new(0, 0), size)
+                {
                   platform::configure_windows_manager_webview_background(&new_wv);
                   platform::lock_windows_manager_webview_zoom(&new_wv, mgr_inner.ui_zoom_factor());
                   platform::attach_windows_manager_recovery(&new_wv, sw_flag_inner, None);
@@ -4539,8 +4653,7 @@ pub fn run() {
         let save_win_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let win_state_path_evt = win_state_path.clone();
         main_window.on_window_event(move |event| match event {
-          tauri::WindowEvent::Resized(_)
-          | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+          tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();

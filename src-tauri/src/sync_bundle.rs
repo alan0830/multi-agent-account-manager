@@ -1,9 +1,9 @@
 use crate::platform::ImportedCookieSpec;
 use crate::storage::{
   now_ms, AccountRecord, BrowserBridgeConfig, CloudSyncProvider, ComputerUseSettings,
-  CueDirectChatRecord, CustomProviderRecord, ExternalAgentRecord, GroupChatRecord,
-  ImChannelConfig, LocalGatewayConfig, LocalMcpServerConfig, McpServerConfig, NoteRecord,
-  PromptTemplate, ProxyPool, RelayProxyConfig, WebDavConfig,
+  CueDirectChatRecord, CustomProviderRecord, ExternalAgentRecord, GroupChatRecord, ImChannelConfig,
+  LocalGatewayConfig, LocalMcpServerConfig, McpServerConfig, NoteRecord, PromptTemplate, ProxyPool,
+  RelayProxyConfig, WebDavConfig,
 };
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -279,7 +279,10 @@ pub fn validate_sync_passphrase(raw: &str) -> Result<String, String> {
   Ok(trimmed.to_string())
 }
 
-pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Result<String, String> {
+pub fn encrypt_sync_bundle(
+  payload: &SyncBundlePayload,
+  passphrase: &str,
+) -> Result<String, String> {
   let pass = validate_sync_passphrase(passphrase)?;
   let raw_json = serde_json::to_vec(payload).map_err(|e| format!("序列化同步数据失败: {e}"))?;
   let (plaintext, bundle_version) = if raw_json.len() > SYNC_BUNDLE_GZIP_THRESHOLD_BYTES {
@@ -328,7 +331,10 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
   serde_json::to_string(&env).map_err(|e| format!("生成加密包失败: {e}"))
 }
 
-pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBundlePayload, String> {
+pub fn decrypt_sync_bundle(
+  bundle_json: &str,
+  passphrase: &str,
+) -> Result<SyncBundlePayload, String> {
   let pass = validate_sync_passphrase(passphrase)?;
   let trimmed = bundle_json.trim();
   if trimmed.is_empty() {
@@ -337,8 +343,8 @@ pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBu
   if trimmed.len() > MAX_SYNC_BODY_BYTES {
     return Err("同步备份文件过大".to_string());
   }
-  let env: EncryptedSyncEnvelope =
-    serde_json::from_str(trimmed).map_err(|_| "同步备份格式无效，请确认使用 .maam 加密文件".to_string())?;
+  let env: EncryptedSyncEnvelope = serde_json::from_str(trimmed)
+    .map_err(|_| "同步备份格式无效，请确认使用 .maam 加密文件".to_string())?;
   if env.magic != SYNC_BUNDLE_MAGIC
     || (env.version != SYNC_BUNDLE_VERSION && env.version != SYNC_BUNDLE_GZIP_VERSION)
   {
@@ -403,7 +409,8 @@ struct EncryptedEventEnvelope {
 }
 
 fn cached_event_master_key(passphrase: &str, scope: &str) -> [u8; 32] {
-  static CACHE: OnceLock<StdMutex<HashMap<(String, String), [u8; 32]>>> = OnceLock::new();
+  type EventMasterKeyCache = StdMutex<HashMap<(String, String), [u8; 32]>>;
+  static CACHE: OnceLock<EventMasterKeyCache> = OnceLock::new();
   let map = CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
   let key_id = (passphrase.to_string(), scope.to_string());
   if let Ok(guard) = map.lock() {
@@ -444,16 +451,15 @@ pub fn encrypt_sync_event_json<T: Serialize>(
   scope: &str,
 ) -> Result<String, String> {
   let pass = validate_sync_passphrase(passphrase)?;
-  let plaintext =
-    serde_json::to_vec(value).map_err(|e| format!("序列化增量事件失败: {e}"))?;
+  let plaintext = serde_json::to_vec(value).map_err(|e| format!("序列化增量事件失败: {e}"))?;
   let master = cached_event_master_key(&pass, scope);
   let mut salt = [0u8; 16];
   OsRng.fill_bytes(&mut salt);
   let mut nonce_bytes = [0u8; 12];
   OsRng.fill_bytes(&mut nonce_bytes);
   let subkey = derive_event_subkey(&master, &salt)?;
-  let cipher = Aes256Gcm::new_from_slice(&subkey)
-    .map_err(|_| "初始化事件加密器失败".to_string())?;
+  let cipher =
+    Aes256Gcm::new_from_slice(&subkey).map_err(|_| "初始化事件加密器失败".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let ciphertext = cipher
     .encrypt(nonce, plaintext.as_ref())
@@ -474,8 +480,8 @@ pub fn decrypt_sync_event_json<T: DeserializeOwned>(
   scope: &str,
 ) -> Result<T, String> {
   let pass = validate_sync_passphrase(passphrase)?;
-  let env: EncryptedEventEnvelope = serde_json::from_str(ciphertext_json.trim())
-    .map_err(|_| "增量事件密文格式无效".to_string())?;
+  let env: EncryptedEventEnvelope =
+    serde_json::from_str(ciphertext_json.trim()).map_err(|_| "增量事件密文格式无效".to_string())?;
   if env.v != 1 || env.cipher != "aes-256-gcm" {
     return Err("不支持的增量事件加密版本".to_string());
   }
@@ -493,8 +499,8 @@ pub fn decrypt_sync_event_json<T: DeserializeOwned>(
   }
   let master = cached_event_master_key(&pass, scope);
   let subkey = derive_event_subkey(&master, &salt)?;
-  let cipher = Aes256Gcm::new_from_slice(&subkey)
-    .map_err(|_| "初始化事件解密器失败".to_string())?;
+  let cipher =
+    Aes256Gcm::new_from_slice(&subkey).map_err(|_| "初始化事件解密器失败".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let plaintext = cipher
     .decrypt(nonce, ciphertext.as_ref())
@@ -530,8 +536,8 @@ pub fn encrypt_sync_blob_envelope(
   let nonce_full = derive_event_subkey(&subkey, &[b"nonce:", plain_hash.as_slice()].concat())?;
   let mut nonce_bytes = [0u8; 12];
   nonce_bytes.copy_from_slice(&nonce_full[..12]);
-  let cipher = Aes256Gcm::new_from_slice(&subkey)
-    .map_err(|_| "初始化附件加密器失败".to_string())?;
+  let cipher =
+    Aes256Gcm::new_from_slice(&subkey).map_err(|_| "初始化附件加密器失败".to_string())?;
   let ciphertext = cipher
     .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
     .map_err(|_| "加密附件失败".to_string())?;
@@ -542,8 +548,7 @@ pub fn encrypt_sync_blob_envelope(
     nonce_b64: B64.encode(nonce_bytes),
     ciphertext_b64: B64.encode(ciphertext),
   };
-  let envelope_json =
-    serde_json::to_string(&env).map_err(|e| format!("编码加密附件失败: {e}"))?;
+  let envelope_json = serde_json::to_string(&env).map_err(|e| format!("编码加密附件失败: {e}"))?;
   let blob_sha256 = sha256_hex_bytes(envelope_json.as_bytes());
   Ok((blob_sha256, envelope_json))
 }
@@ -554,8 +559,8 @@ pub fn decrypt_sync_blob_envelope(
   scope: &str,
 ) -> Result<Vec<u8>, String> {
   let pass = validate_sync_passphrase(passphrase)?;
-  let env: EncryptedEventEnvelope = serde_json::from_str(envelope_json.trim())
-    .map_err(|_| "同步附件密文格式无效".to_string())?;
+  let env: EncryptedEventEnvelope =
+    serde_json::from_str(envelope_json.trim()).map_err(|_| "同步附件密文格式无效".to_string())?;
   if env.v != 1 || env.cipher != "aes-256-gcm" {
     return Err("不支持的同步附件加密版本".to_string());
   }
@@ -573,8 +578,8 @@ pub fn decrypt_sync_blob_envelope(
   }
   let master = cached_event_master_key(&pass, scope);
   let subkey = derive_event_subkey(&master, &salt)?;
-  let cipher = Aes256Gcm::new_from_slice(&subkey)
-    .map_err(|_| "初始化附件解密器失败".to_string())?;
+  let cipher =
+    Aes256Gcm::new_from_slice(&subkey).map_err(|_| "初始化附件解密器失败".to_string())?;
   cipher
     .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_ref())
     .map_err(|_| "同步口令不匹配或附件密文已损坏".to_string())
@@ -598,8 +603,7 @@ pub fn derive_lan_token(port: u16, passphrase: &str) -> String {
 }
 
 pub fn render_qr_svg(content: &str) -> Result<String, String> {
-  let code =
-    QrCode::new(content.as_bytes()).map_err(|e| format!("生成二维码失败: {e}"))?;
+  let code = QrCode::new(content.as_bytes()).map_err(|e| format!("生成二维码失败: {e}"))?;
   Ok(
     code
       .render::<qr_svg::Color>()
@@ -623,16 +627,8 @@ fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
 fn is_virtual_iface_name(name: &str) -> bool {
   let lower = name.trim().to_ascii_lowercase();
   if lower == "lo"
-    || (lower.starts_with("lo")
-      && lower
-        .as_bytes()
-        .get(2)
-        .is_some_and(|b| b.is_ascii_digit()))
-    || (lower.starts_with("ap")
-      && lower
-        .as_bytes()
-        .get(2)
-        .is_some_and(|b| b.is_ascii_digit()))
+    || (lower.starts_with("lo") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
+    || (lower.starts_with("ap") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
   {
     return true;
   }
@@ -674,16 +670,9 @@ fn is_virtual_iface_name(name: &str) -> bool {
 
 fn score_lan_candidate(iface_name: &str, ip: Ipv4Addr) -> i32 {
   let lower = iface_name.trim().to_ascii_lowercase();
-  let mut score = if matches!(
-    lower.as_str(),
-    "en0" | "wlan0" | "wi-fi" | "wifi" | "wlan"
-  ) {
+  let mut score = if matches!(lower.as_str(), "en0" | "wlan0" | "wi-fi" | "wifi" | "wlan") {
     110
-  } else if (lower.starts_with("en")
-    && lower
-      .as_bytes()
-      .get(2)
-      .is_some_and(|b| b.is_ascii_digit()))
+  } else if (lower.starts_with("en") && lower.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()))
     || lower.starts_with("wlan")
     || lower.starts_with("eth")
     || lower.contains("wi-fi")
@@ -850,7 +839,10 @@ pub async fn spawn_lan_sync_server(
   let ip = detect_lan_ipv4()
     .ok_or_else(|| "未检测到可用的局域网 IPv4 地址，请确认设备已连接 Wi-Fi 或局域网".to_string())?;
   let address = format!("{ip}:{port}");
-  let sync_uri = format!("maam-sync://{address}#{}", percent_encode_component(&passphrase));
+  let sync_uri = format!(
+    "maam-sync://{address}#{}",
+    percent_encode_component(&passphrase)
+  );
   let qr_svg = render_qr_svg(&sync_uri)?;
   let expected_token = derive_lan_token(port, &passphrase);
   let expires_at_ms = now_ms() + ttl_secs.saturating_mul(1000);
@@ -1067,7 +1059,10 @@ fn sha256_hex(input: &[u8]) -> String {
   let mut hasher = Sha256::new();
   hasher.update(input);
   let digest = hasher.finalize();
-  digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+  digest
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect::<String>()
 }
 
 fn random_hex(len_bytes: usize) -> String {
@@ -1169,7 +1164,9 @@ pub fn parse_relay_target(
   };
 
   if !(24..=64).contains(&id_part.len())
-    || !id_part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    || !id_part
+      .bytes()
+      .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
   {
     return Err("中转通道 ID 无效".to_string());
   }
@@ -1210,7 +1207,10 @@ pub fn parse_relay_target(
   })
 }
 
-pub fn decrypt_relay_drop(response_json: &str, key: &[u8; 32]) -> Result<SyncBundlePayload, String> {
+pub fn decrypt_relay_drop(
+  response_json: &str,
+  key: &[u8; 32],
+) -> Result<SyncBundlePayload, String> {
   let drop: RelayDropDownloadBody =
     serde_json::from_str(response_json.trim()).map_err(|_| "中转响应格式无效".to_string())?;
   let nonce_vec = URL_SAFE_NO_PAD
@@ -1459,7 +1459,11 @@ pub fn normalize_cloud_filename(raw: Option<&str>) -> String {
 
 pub fn normalize_cloud_slot_id(raw: &str) -> Result<String, String> {
   let trimmed = raw.trim();
-  let slot = if trimmed.is_empty() { "default" } else { trimmed };
+  let slot = if trimmed.is_empty() {
+    "default"
+  } else {
+    trimmed
+  };
   if slot.len() > 64
     || !slot
       .bytes()
@@ -1487,7 +1491,9 @@ pub fn normalize_http_sync_url(raw_url: &str, label: &str) -> Result<String, Str
     return Err(format!("公网 {label} 仅允许使用 HTTPS 地址"));
   }
   if !parsed.username().is_empty() || parsed.password().is_some() {
-    return Err(format!("请将鉴权凭据填写在下方令牌栏，不要写在 {label} URL 中"));
+    return Err(format!(
+      "请将鉴权凭据填写在下方令牌栏，不要写在 {label} URL 中"
+    ));
   }
   Ok(parsed.as_str().to_string())
 }
@@ -1544,7 +1550,11 @@ pub fn normalize_cloudflare_slot_target(
   if tok.contains('\r') || tok.contains('\n') {
     return Err("Cloudflare 访问口令包含非法换行符".to_string());
   }
-  Ok((base.clone(), slot.clone(), format!("{base}/v1/cloud/{slot}")))
+  Ok((
+    base.clone(),
+    slot.clone(),
+    format!("{base}/v1/cloud/{slot}"),
+  ))
 }
 
 pub fn normalize_github_gist_filename(raw: Option<&str>) -> Result<String, String> {
@@ -1563,15 +1573,16 @@ pub fn normalize_github_gist_id(raw: &str) -> Result<Option<String>, String> {
   let clean = if let Some(rest) = trimmed.strip_prefix("https://gist.github.com/") {
     rest
       .split('/')
-      .filter(|s| !s.is_empty())
-      .last()
+      .rfind(|s| !s.is_empty())
       .unwrap_or("")
       .trim()
   } else {
     trimmed
   };
   if !(8..=64).contains(&clean.len()) || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
-    return Err("GitHub Gist ID 格式无效（应为十六进制 ID，留空将在首次上传时自动创建）".to_string());
+    return Err(
+      "GitHub Gist ID 格式无效（应为十六进制 ID，留空将在首次上传时自动创建）".to_string(),
+    );
   }
   Ok(Some(clean.to_string()))
 }
@@ -1687,10 +1698,7 @@ fn build_github_headers(token: &str) -> HashMap<String, String> {
     "Accept".to_string(),
     "application/vnd.github+json".to_string(),
   );
-  headers.insert(
-    "X-GitHub-Api-Version".to_string(),
-    "2022-11-28".to_string(),
-  );
+  headers.insert("X-GitHub-Api-Version".to_string(), "2022-11-28".to_string());
   headers.insert(
     "User-Agent".to_string(),
     "MultiAgentAccountManager/0.5".to_string(),
@@ -1746,7 +1754,10 @@ fn format_sync_error_chain(chain: &str, is_timeout: bool, is_connect: bool) -> S
     || low.contains("nodename nor servname")
   {
     "域名解析失败，请检查 DNS 或网络设置"
-  } else if low.contains("connection refused") || low.contains("os error 61") || low.contains("os error 10061") {
+  } else if low.contains("connection refused")
+    || low.contains("os error 61")
+    || low.contains("os error 10061")
+  {
     "连接被拒绝（请检查本机系统代理端口或目标服务状态）"
   } else if low.contains("connection reset")
     || low.contains("unexpected eof")
@@ -1763,12 +1774,9 @@ fn format_sync_error_chain(chain: &str, is_timeout: bool, is_connect: bool) -> S
   } else {
     "请求发送失败，请检查网络或代理设置"
   };
-  let short_detail: String = chain.chars().take(180).collect();
-  if short_detail.trim().is_empty() {
-    summary.to_string()
-  } else {
-    format!("{summary}（{short_detail}）")
-  }
+  // Classify the error chain internally but do not display or persist it:
+  // reqwest/proxy errors can include URL userinfo, paths or query credentials.
+  summary.to_string()
 }
 
 fn format_sync_reqwest_error(err: &reqwest::Error) -> String {
@@ -1792,8 +1800,6 @@ async fn send_sync_request_with_retry(
   url: &Url,
   headers: &HashMap<String, String>,
   body: Option<&str>,
-  user_agent: &str,
-  timeout_secs: u64,
   err_label: &str,
 ) -> Result<reqwest::Response, String> {
   let build_req = |client: &reqwest::Client| {
@@ -1817,29 +1823,23 @@ async fn send_sync_request_with_retry(
       Ok(resp) => return Ok(resp),
       Err(err) => {
         if !is_retryable_sync_transport_error(&err, allow_timeout_retry) {
-          return Err(format!("连接{err_label}服务失败: {}", format_sync_reqwest_error(&err)));
+          return Err(format!(
+            "连接{err_label}服务失败: {}",
+            format_sync_reqwest_error(&err)
+          ));
         }
         last_err = Some(err);
       }
     }
   }
 
-  // Fallback once without system proxy in case the local proxy transiently stalls or drops TLS
-  let direct_client = crate::platform::new_reqwest_client_builder()
-    .user_agent(user_agent)
-    .no_proxy()
-    .redirect(reqwest::redirect::Policy::none())
-    .connect_timeout(Duration::from_secs(12))
-    .timeout(Duration::from_secs(timeout_secs))
-    .build();
-  if let Ok(direct) = direct_client {
-    if let Ok(resp) = build_req(&direct).send().await {
-      return Ok(resp);
-    }
-  }
-
+  // Retrying through a new no-proxy client would leak the user's direct IP
+  // (and send the request outside the selected network route). Fail closed.
   match last_err {
-    Some(err) => Err(format!("连接{err_label}服务失败: {}", format_sync_reqwest_error(&err))),
+    Some(err) => Err(format!(
+      "连接{err_label}服务失败: {}",
+      format_sync_reqwest_error(&err)
+    )),
     None => Err(format!("连接{err_label}服务失败")),
   }
 }
@@ -1879,8 +1879,6 @@ async fn sync_http_request_with_redirects(
       &current_url,
       &headers,
       body.as_deref(),
-      user_agent,
-      timeout_secs,
       err_label,
     )
     .await?;
@@ -1906,9 +1904,11 @@ async fn sync_http_request_with_redirects(
         return Err(format!("{err_label}重定向降级为非 HTTPS 地址，已拒绝"));
       }
       let same_origin = current_url.scheme().eq_ignore_ascii_case(next_url.scheme())
-        && current_url
-          .host_str()
-          .is_some_and(|h| next_url.host_str().is_some_and(|nh| h.eq_ignore_ascii_case(nh)))
+        && current_url.host_str().is_some_and(|h| {
+          next_url
+            .host_str()
+            .is_some_and(|nh| h.eq_ignore_ascii_case(nh))
+        })
         && current_url.port_or_known_default() == next_url.port_or_known_default();
       if can_follow_preserve && !same_origin {
         return Ok((status, String::new()));
@@ -1921,7 +1921,10 @@ async fn sync_http_request_with_redirects(
     }
 
     let max_bytes = MAX_SYNC_BODY_BYTES + 1024;
-    if resp.content_length().is_some_and(|len| len > max_bytes as u64) {
+    if resp
+      .content_length()
+      .is_some_and(|len| len > max_bytes as u64)
+    {
       return Err("远端 WebDAV 备份文件体积超出限制".to_string());
     }
     let mut buf = Vec::new();
@@ -2020,7 +2023,10 @@ pub async fn test_cloud_sync_connection(
       let (_, slot, slot_url) =
         normalize_cloudflare_slot_target(&cfg.url, &cfg.slot_id, &cfg.auth_token)?;
       let mut headers = HashMap::new();
-      headers.insert("X-Sync-Token".to_string(), cfg.auth_token.trim().to_string());
+      headers.insert(
+        "X-Sync-Token".to_string(),
+        cfg.auth_token.trim().to_string(),
+      );
       let (status, _) = cloud_http_request(app, "HEAD", &slot_url, headers, None, false).await?;
       match status {
         200..=299 => Ok(CloudSyncTestResult {
@@ -2092,7 +2098,11 @@ pub async fn test_cloud_sync_connection(
           200..=299 => {
             let login = serde_json::from_str::<serde_json::Value>(&body)
               .ok()
-              .and_then(|v| v.get("login").and_then(|l| l.as_str()).map(ToString::to_string))
+              .and_then(|v| {
+                v.get("login")
+                  .and_then(|l| l.as_str())
+                  .map(ToString::to_string)
+              })
               .unwrap_or_else(|| "GitHub".to_string());
             Ok(CloudSyncTestResult {
               ok: true,
@@ -2157,14 +2167,19 @@ pub async fn upload_cloud_sync_bundle(
         "Content-Type".to_string(),
         "application/json; charset=utf-8".to_string(),
       );
-      headers.insert("X-Sync-Token".to_string(), cfg.auth_token.trim().to_string());
+      headers.insert(
+        "X-Sync-Token".to_string(),
+        cfg.auth_token.trim().to_string(),
+      );
       let (status, body) =
         cloud_http_request(app, "PUT", &slot_url, headers, Some(encrypted_json), false).await?;
       match status {
         200..=299 => Ok((slot_url, None)),
         401 | 403 => Err("Cloudflare 槽位访问口令不匹配（401/403）".to_string()),
         413 => Err("同步包超过 Cloudflare Worker 大小上限".to_string()),
-        _ => Err(format!("上传到 Cloudflare 槽位失败（HTTP {status}）：{body}")),
+        _ => Err(format!(
+          "上传到 Cloudflare 槽位失败（HTTP {status}）：{body}"
+        )),
       }
     }
     CloudSyncProvider::GithubGist => {
@@ -2214,7 +2229,9 @@ pub async fn upload_cloud_sync_bundle(
           Ok((remote, Some(parsed.id)))
         }
         401 | 403 => Err("GitHub 认证失败或缺少 gist 权限（401/403）".to_string()),
-        404 => Err("找不到指定的 Gist ID（404），请清空 Gist ID 以重新自动创建私有 Gist".to_string()),
+        404 => {
+          Err("找不到指定的 Gist ID（404），请清空 Gist ID 以重新自动创建私有 Gist".to_string())
+        }
         _ => Err(format!("上传到 GitHub Gist 失败（HTTP {status}）")),
       }
     }
@@ -2316,7 +2333,10 @@ pub async fn download_cloud_sync_bundle(
       let (_, _, slot_url) =
         normalize_cloudflare_slot_target(&cfg.url, &cfg.slot_id, &cfg.auth_token)?;
       let mut headers = HashMap::new();
-      headers.insert("X-Sync-Token".to_string(), cfg.auth_token.trim().to_string());
+      headers.insert(
+        "X-Sync-Token".to_string(),
+        cfg.auth_token.trim().to_string(),
+      );
       let (status, body) = cloud_http_request(app, "GET", &slot_url, headers, None, false).await?;
       match status {
         200..=299 => {
@@ -2452,7 +2472,11 @@ pub fn normalize_webdav_target(
     raw_file.trim_matches('/').to_string()
   };
   let parts: Vec<&str> = clean_filename.split('/').collect();
-  if parts.is_empty() || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+  if parts.is_empty()
+    || parts
+      .iter()
+      .any(|p| p.is_empty() || *p == "." || *p == "..")
+  {
     return Err("WebDAV 同步文件名格式无效".to_string());
   }
   clean_filename = parts.join("/");
@@ -2490,7 +2514,10 @@ fn build_webdav_headers(
   let mut headers = HashMap::new();
   if !username.trim().is_empty() || !password.is_empty() {
     let creds = format!("{}:{}", username.trim(), password);
-    headers.insert("Authorization".to_string(), format!("Basic {}", B64.encode(creds)));
+    headers.insert(
+      "Authorization".to_string(),
+      format!("Basic {}", B64.encode(creds)),
+    );
   }
   if let Some(ct) = content_type {
     headers.insert("Content-Type".to_string(), ct.to_string());
@@ -2538,7 +2565,9 @@ pub async fn test_webdav_connection(
       let (opt_st, _) =
         webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
       if opt_st == 405 {
-        webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+        webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None)
+          .await?
+          .0
       } else {
         opt_st
       }
@@ -2551,7 +2580,9 @@ pub async fn test_webdav_connection(
     let (opt_st, _) =
       webdav_http_request(app, "OPTIONS", &base_dir_url, headers.clone(), None).await?;
     if opt_st == 405 {
-      webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None).await?.0
+      webdav_http_request(app, "HEAD", &base_dir_url, headers.clone(), None)
+        .await?
+        .0
     } else {
       opt_st
     }
@@ -2570,7 +2601,10 @@ pub async fn test_webdav_connection(
     return Err("WebDAV 认证失败，请检查账号或应用密码".to_string());
   }
   if head_status == 403 {
-    return Err("WebDAV 目标目录无访问权限（HTTP 403），如使用坚果云请指定子目录（例如 /dav/diehao/）".to_string());
+    return Err(
+      "WebDAV 目标目录无访问权限（HTTP 403），如使用坚果云请指定子目录（例如 /dav/diehao/）"
+        .to_string(),
+    );
   }
   let file_exists = (200..300).contains(&head_status);
   let message = if file_exists {
@@ -2590,11 +2624,7 @@ fn webdav_ancestor_dir_urls(full_url: &str) -> Vec<String> {
   let Ok(parsed) = Url::parse(full_url) else {
     return Vec::new();
   };
-  let segments: Vec<&str> = parsed
-    .path()
-    .split('/')
-    .filter(|s| !s.is_empty())
-    .collect();
+  let segments: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
   if segments.len() <= 1 {
     return Vec::new();
   }
@@ -2650,8 +2680,14 @@ pub async fn upload_webdav_bundle(
 ) -> Result<String, String> {
   let (base_dir_url, clean_filename, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
   let headers = build_webdav_headers(username, password, Some("application/json; charset=utf-8"));
-  let (mut status, _) =
-    webdav_http_request(app, "PUT", &full_url, headers.clone(), Some(encrypted_json.clone())).await?;
+  let (mut status, _) = webdav_http_request(
+    app,
+    "PUT",
+    &full_url,
+    headers.clone(),
+    Some(encrypted_json.clone()),
+  )
+  .await?;
   if matches!(status, 404 | 405 | 409) && !webdav_ancestor_dir_urls(&full_url).is_empty() {
     ensure_webdav_parent_dirs(app, &full_url, username, password).await;
     (status, _) = webdav_http_request(app, "PUT", &full_url, headers, Some(encrypted_json)).await?;
@@ -2665,23 +2701,16 @@ pub async fn upload_webdav_bundle(
     405 => {
       let mut propfind_headers = build_webdav_headers(username, password, None);
       propfind_headers.insert("Depth".to_string(), "0".to_string());
-      let is_collection = match webdav_http_request(
-        app,
-        "PROPFIND",
-        &full_url,
-        propfind_headers,
-        None,
-      )
-      .await
-      {
-        Ok((207, body)) => {
-          let lower = body.to_ascii_lowercase();
-          lower.contains("collection>")
-            || lower.contains("collection/>")
-            || lower.contains("collection />")
-        }
-        _ => false,
-      };
+      let is_collection =
+        match webdav_http_request(app, "PROPFIND", &full_url, propfind_headers, None).await {
+          Ok((207, body)) => {
+            let lower = body.to_ascii_lowercase();
+            lower.contains("collection>")
+              || lower.contains("collection/>")
+              || lower.contains("collection />")
+          }
+          _ => false,
+        };
       if is_collection {
         Err(format!(
           "上传到 WebDAV 失败（HTTP 405）：远端路径「{clean_filename}」是已存在的目录，请将目录填在 WebDAV 地址中，文件名填具体文件（如 maam-sync.maam）"
@@ -2845,18 +2874,30 @@ mod tests {
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");
     assert_eq!(dec.proxy_pools.len(), 1);
-    assert_eq!(dec.proxy_pools[0].proxies, vec!["socks5://127.0.0.1:1080".to_string()]);
+    assert_eq!(
+      dec.proxy_pools[0].proxies,
+      vec!["socks5://127.0.0.1:1080".to_string()]
+    );
     assert_eq!(dec.proxy_pools[0].updated_at_ms, 1700000000000);
     assert_eq!(
       dec.account_cookies["muse:11111111-1111-4111-8111-111111111111"][0].value,
       "secret-val"
     );
     let cfg = dec.app_config.as_ref().expect("app_config present");
-    assert!(cfg.computer_use.as_ref().is_some_and(|cu| cu.enabled && cu.local_brain_agent_keys.len() == 1));
+    assert!(cfg
+      .computer_use
+      .as_ref()
+      .is_some_and(|cu| cu.enabled && cu.local_brain_agent_keys.len() == 1));
     assert_eq!(cfg.mcp_servers.len(), 1);
     assert_eq!(cfg.mcp_servers[0].name, "Test MCP");
-    assert!(cfg.local_gateway.as_ref().is_some_and(|gw| gw.enabled && gw.port == 19735));
-    assert_eq!(cfg.preferences.as_ref().and_then(|p| p.ui_zoom_percent), Some(110));
+    assert!(cfg
+      .local_gateway
+      .as_ref()
+      .is_some_and(|gw| gw.enabled && gw.port == 19735));
+    assert_eq!(
+      cfg.preferences.as_ref().and_then(|p| p.ui_zoom_percent),
+      Some(110)
+    );
 
     let mut legacy_payload = dec;
     legacy_payload.app_config = None;
@@ -2885,9 +2926,13 @@ mod tests {
       s3_url
     );
     assert!(normalize_http_sync_url("http://8.8.8.8/vault.maam", "HTTP 同步端点").is_err());
-    assert!(normalize_http_sync_url("http://192.168.1.20:8080/vault.maam", "HTTP 同步端点").is_ok());
+    assert!(
+      normalize_http_sync_url("http://192.168.1.20:8080/vault.maam", "HTTP 同步端点").is_ok()
+    );
 
-    let (header_k, header_v) = normalize_auth_header_pair("", "my-secret-token").unwrap().unwrap();
+    let (header_k, header_v) = normalize_auth_header_pair("", "my-secret-token")
+      .unwrap()
+      .unwrap();
     assert_eq!(header_k, "Authorization");
     assert_eq!(header_v, "Bearer my-secret-token");
 
@@ -2896,7 +2941,12 @@ mod tests {
         .unwrap();
     assert_eq!(slot, "work_mbp");
     assert_eq!(cf_url, "https://sync.example.workers.dev/v1/cloud/work_mbp");
-    assert!(normalize_cloudflare_slot_target("https://sync.example.workers.dev", "bad/slot", "12345678").is_err());
+    assert!(normalize_cloudflare_slot_target(
+      "https://sync.example.workers.dev",
+      "bad/slot",
+      "12345678"
+    )
+    .is_err());
 
     assert_eq!(
       normalize_github_gist_id("https://gist.github.com/ldjx7/0123456789abcdef0123456789abcdef")
@@ -3013,28 +3063,122 @@ mod tests {
     assert!(is_webdav_root_dir_url("https://dav.jianguoyun.com/dav/"));
     assert!(is_webdav_root_dir_url("https://example.com/WebDAV/"));
     assert!(is_webdav_root_dir_url("https://example.com/"));
-    assert!(!is_webdav_root_dir_url("https://dav.jianguoyun.com/dav/diehao/"));
+    assert!(!is_webdav_root_dir_url(
+      "https://dav.jianguoyun.com/dav/diehao/"
+    ));
   }
 
   #[test]
   fn sync_error_formatter_expands_root_causes() {
-    let timeout_msg = format_sync_error_chain("error sending request -> operation timed out", true, false);
+    let timeout_msg =
+      format_sync_error_chain("error sending request -> operation timed out", true, false);
     assert!(timeout_msg.contains("连接超时"));
-    let eof_msg = format_sync_error_chain("error sending request -> unexpected eof during handshake", false, true);
+    let eof_msg = format_sync_error_chain(
+      "error sending request -> unexpected eof during handshake",
+      false,
+      true,
+    );
     assert!(eof_msg.contains("TLS 握手被中断"));
     let dns_msg = format_sync_error_chain("failed to lookup address information", false, true);
     assert!(dns_msg.contains("域名解析失败"));
-    let refused_msg = format_sync_error_chain("tcp connect error -> Connection refused (os error 61)", false, true);
+    let refused_msg = format_sync_error_chain(
+      "tcp connect error -> Connection refused (os error 61)",
+      false,
+      true,
+    );
     assert!(refused_msg.contains("连接被拒绝"));
+    let private = format_sync_error_chain("URL https://fake-user:fictional-proxy-password@example.invalid/?auth=fictional-opaque-token -> unexpected eof", false, true);
+    assert!(private.contains("TLS 握手被中断"));
+    assert!(!private.contains("fictional-"));
+    assert!(!private.contains("example.invalid"));
+  }
+
+  #[tokio::test]
+  async fn sync_proxy_failure_never_retries_directly() {
+    // A local HTTP origin records whether the client unexpectedly bypasses the
+    // explicit proxy. The proxy fixture terminates requests without forwarding.
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin_addr = origin.local_addr().unwrap();
+    let direct = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = direct.clone();
+    let origin_task = tokio::spawn(async move {
+      while let Ok((mut stream, _)) = origin.accept().await {
+        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut buf = [0u8; 2048];
+        let _ = stream.read(&mut buf).await;
+        let _ = stream
+          .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+          .await;
+      }
+    });
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let proxy_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_proxy = proxy_requests.clone();
+    let proxy_task = tokio::spawn(async move {
+      while let Ok((mut stream, _)) = proxy.accept().await {
+        let mut buf = [0u8; 2048];
+        if stream.read(&mut buf).await.unwrap_or(0) > 0 {
+          observed_proxy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        // Simulate the proxy failing mid-request.
+      }
+    });
+    let client = crate::platform::new_reqwest_client_builder()
+      .no_proxy()
+      .proxy(reqwest::Proxy::all(format!("http://{proxy_addr}")).unwrap())
+      .timeout(Duration::from_secs(2))
+      .build()
+      .unwrap();
+    let url = Url::parse(&format!("http://{origin_addr}/v1/sync/pull")).unwrap();
+    let result = send_sync_request_with_retry(
+      &client,
+      &reqwest::Method::GET,
+      &url,
+      &HashMap::new(),
+      None,
+      "test",
+    )
+    .await;
+    origin_task.abort();
+    proxy_task.abort();
+    assert!(result.is_err(), "broken proxy must return an error");
+    assert!(
+      proxy_requests.load(std::sync::atomic::Ordering::SeqCst) > 0,
+      "proxy fixture must receive the request"
+    );
+    assert_eq!(
+      direct.load(std::sync::atomic::Ordering::SeqCst),
+      0,
+      "sync must not bypass explicit proxy"
+    );
   }
 
   #[test]
   fn sync_timeout_retry_only_allows_idempotent_or_login() {
-    assert!(sync_method_allows_timeout_retry(&reqwest::Method::GET, "/v1/sync/pull"));
-    assert!(sync_method_allows_timeout_retry(&reqwest::Method::HEAD, "/v1/sync/head"));
-    assert!(sync_method_allows_timeout_retry(&reqwest::Method::PUT, "/dav/maam.bin"));
-    assert!(sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/auth/login"));
-    assert!(!sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/auth/register"));
-    assert!(!sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/sync/push"));
+    assert!(sync_method_allows_timeout_retry(
+      &reqwest::Method::GET,
+      "/v1/sync/pull"
+    ));
+    assert!(sync_method_allows_timeout_retry(
+      &reqwest::Method::HEAD,
+      "/v1/sync/head"
+    ));
+    assert!(sync_method_allows_timeout_retry(
+      &reqwest::Method::PUT,
+      "/dav/maam.bin"
+    ));
+    assert!(sync_method_allows_timeout_retry(
+      &reqwest::Method::POST,
+      "/v1/auth/login"
+    ));
+    assert!(!sync_method_allows_timeout_retry(
+      &reqwest::Method::POST,
+      "/v1/auth/register"
+    ));
+    assert!(!sync_method_allows_timeout_retry(
+      &reqwest::Method::POST,
+      "/v1/sync/push"
+    ));
   }
 }

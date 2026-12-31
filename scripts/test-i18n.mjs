@@ -168,6 +168,18 @@ test("browser companion ships the same key set in zh-TW, zh-CN and English", () 
   assert.deepEqual(Object.keys(values["zh-TW"]).sort(), Object.keys(values.zh).sort());
   assert.deepEqual(Object.keys(values["zh-TW"]).sort(), Object.keys(values.en).sort());
   assert.ok(read("src-tauri/src/browser_bridge.rs").includes('_locales/zh_TW/messages.json'));
+
+  const bg = ast("browser-extension/background.js");
+  let translated = 0;
+  function verifyBackground(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(bg) === "trBg") {
+      assert.equal(node.arguments.length, 3, `Missing zh-TW background translation: ${node.getText(bg)}`);
+      translated++;
+    }
+    ts.forEachChild(node, verifyBackground);
+  }
+  verifyBackground(bg);
+  assert.ok(translated > 20);
 });
 
 test("account display name editor is translated, safely escaped and keeps originals unchanged", () => {

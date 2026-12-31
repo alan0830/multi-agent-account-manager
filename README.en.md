@@ -145,7 +145,7 @@ For attribution and reference only, the following are **original project install
 
 ## Local Development
 
-Requirements: Node.js 22+, Rust 1.85+, Go 1.25+ (mobile sing-box), Android SDK/NDK 26+, macOS + Xcode (iOS).
+Requirements: Node.js 22+, Rust stable (Tauri requires ≥1.90), Go 1.25+ (mobile sing-box), Android SDK/NDK 26+, macOS + Xcode (iOS).
 
 ```bash
 npm ci

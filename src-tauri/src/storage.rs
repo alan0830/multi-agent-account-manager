@@ -426,18 +426,13 @@ pub struct ImWechatQrPollResult {
   pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ComputerUseApprovalMode {
   AlwaysAsk,
+  #[default]
   AutoGuiAskShell,
   AutoAll,
-}
-
-impl Default for ComputerUseApprovalMode {
-  fn default() -> Self {
-    Self::AutoGuiAskShell
-  }
 }
 
 pub fn default_computer_use_blocklist() -> Vec<String> {
@@ -608,6 +603,8 @@ impl Default for LocalGatewayConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+// No public default constructor; retain the DTO for local gateway extension/upstream compatibility.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct LocalGatewayStatus {
   pub supported: bool,
   pub enabled: bool,
@@ -634,6 +631,8 @@ pub struct LocalGatewayStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+// No public default constructor; retain the DTO for local gateway extension/upstream compatibility.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct LocalGatewayPoolTestResult {
   pub ok: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -681,6 +680,11 @@ pub struct LocalMcpServerConfig {
   pub port: u16,
   #[serde(default)]
   pub token: String,
+  // Explicit device-local grants. Missing fields in legacy configs deny access.
+  #[serde(default)]
+  pub allow_read: bool,
+  #[serde(default)]
+  pub allow_write: bool,
 }
 
 impl Default for LocalMcpServerConfig {
@@ -689,6 +693,8 @@ impl Default for LocalMcpServerConfig {
       enabled: false,
       port: default_local_mcp_port(),
       token: String::new(),
+      allow_read: false,
+      allow_write: false,
     }
   }
 }
@@ -702,6 +708,8 @@ pub struct LocalMcpStatus {
   pub port: u16,
   pub token: String,
   pub endpoint: String,
+  pub allow_read: bool,
+  pub allow_write: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub last_error: Option<String>,
 }
@@ -733,6 +741,8 @@ pub struct TranslateTextResult {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+// No public default caller; retain the import request shape for extension/upstream compatibility.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct BatchAccountCookieItem {
   #[serde(default)]
   pub alias: Option<String>,
@@ -741,6 +751,8 @@ pub struct BatchAccountCookieItem {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+// No public default constructor; retain the existing import result shape for optional integrations.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct BatchImportAccountItemResult {
   pub index: usize,
   pub alias: String,
@@ -753,6 +765,8 @@ pub struct BatchImportAccountItemResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+// No public default constructor; retain the aggregate import result shape for optional integrations.
+#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct BatchImportAccountsResult {
   pub snapshot: crate::ManagerSnapshot,
   pub total: usize,
@@ -1800,13 +1814,16 @@ pub fn default_prompt_templates() -> Vec<PromptTemplate> {
       id: "builtin-tr".to_string(),
       shortcut: "tr".to_string(),
       title: "中英专业翻译".to_string(),
-      content: "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n".to_string(),
+      content:
+        "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n"
+          .to_string(),
     },
     PromptTemplate {
       id: "builtin-code".to_string(),
       shortcut: "code".to_string(),
       title: "代码审查与优化".to_string(),
-      content: "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n".to_string(),
+      content: "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n"
+        .to_string(),
     },
     PromptTemplate {
       id: "builtin-polish".to_string(),
@@ -1897,7 +1914,8 @@ impl CloudAccountSession {
   pub fn to_snapshot(&self, official_url: Option<&str>) -> CloudAccountSnapshot {
     let logged_in = self.is_logged_in();
     let is_official = logged_in
-      && official_url.is_some_and(|off| crate::self_hosted_sync::same_server_origin(&self.server_url, off));
+      && official_url
+        .is_some_and(|off| crate::self_hosted_sync::same_server_origin(&self.server_url, off));
     CloudAccountSnapshot {
       logged_in,
       server_url: self.server_url.clone(),
@@ -1913,7 +1931,11 @@ impl CloudAccountSession {
       } else {
         String::new()
       },
-      plan_expires_at_ms: if logged_in { self.plan_expires_at_ms } else { 0 },
+      plan_expires_at_ms: if logged_in {
+        self.plan_expires_at_ms
+      } else {
+        0
+      },
       max_devices: if logged_in { self.max_devices } else { 0 },
       logged_in_at_ms: if logged_in { self.logged_in_at_ms } else { 0 },
       is_official,
@@ -1983,7 +2005,9 @@ pub fn now_ms() -> u64 {
 }
 
 pub fn normalize_uuid(raw: &str) -> Option<String> {
-  Uuid::parse_str(raw.trim()).ok().map(|u| u.hyphenated().to_string())
+  Uuid::parse_str(raw.trim())
+    .ok()
+    .map(|u| u.hyphenated().to_string())
 }
 
 pub fn parse_cue_role_uuid(raw: &str) -> Option<(String, Option<String>)> {
@@ -2096,7 +2120,9 @@ fn parse_key_or_legacy_muse(val: &Value) -> Option<AccountKey> {
   Some(AccountKey { provider_id, uuid })
 }
 
-fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(AccountsStoreFile, bool), String> {
+fn migrate_from_value(
+  root: impl std::borrow::Borrow<Value>,
+) -> Result<(AccountsStoreFile, bool), String> {
   let root = root.borrow();
   let obj = root
     .as_object()
@@ -2127,7 +2153,11 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         dirty = true;
         continue;
       };
-      let raw_id = cp_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+      let raw_id = cp_obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
       let Some(pid) = ProviderId::parse(raw_id).filter(|p| p.is_custom()) else {
         dirty = true;
         continue;
@@ -2152,7 +2182,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         dirty = true;
         continue;
       };
-      if parsed_url.scheme() != "https" || parsed_url.host_str().is_none_or(|h| h.trim().is_empty()) {
+      if parsed_url.scheme() != "https" || parsed_url.host_str().is_none_or(|h| h.trim().is_empty())
+      {
         valid_custom_ids.remove(pid.as_str());
         dirty = true;
         continue;
@@ -2211,7 +2242,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .and_then(|v| v.as_str())
         .ok_or_else(|| "账号缺少 UUID".to_string())?;
       let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "账号 UUID 非法".to_string())?;
-      let provider_id = match item_obj.get("providerId").or_else(|| item_obj.get("provider_id")) {
+      let provider_id = match item_obj
+        .get("providerId")
+        .or_else(|| item_obj.get("provider_id"))
+      {
         Some(v) => {
           let s = v.as_str().ok_or_else(|| "providerId 非法".to_string())?;
           match ProviderId::parse(s) {
@@ -2226,7 +2260,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         None if is_legacy => ProviderId::muse(),
         None => return Err("新版配置账号缺少 providerId".to_string()),
       };
-      if !provider_id.is_builtin() && !provider_id.is_plugin() && !valid_custom_ids.contains(provider_id.as_str()) {
+      if !provider_id.is_builtin()
+        && !provider_id.is_plugin()
+        && !valid_custom_ids.contains(provider_id.as_str())
+      {
         dirty = true;
         continue;
       }
@@ -2365,15 +2402,16 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       } else {
         None
       };
-      let proxy_skip_system_proxy = if proxy_pool_id.is_none() && proxy_url.is_some() && !proxy_via_relay {
-        item_obj
-          .get("proxySkipSystemProxy")
-          .or_else(|| item_obj.get("proxy_skip_system_proxy"))
-          .and_then(|v| v.as_bool())
-          .unwrap_or(false)
-      } else {
-        false
-      };
+      let proxy_skip_system_proxy =
+        if proxy_pool_id.is_none() && proxy_url.is_some() && !proxy_via_relay {
+          item_obj
+            .get("proxySkipSystemProxy")
+            .or_else(|| item_obj.get("proxy_skip_system_proxy"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        } else {
+          false
+        };
       let cue_agents = item_obj
         .get("cueAgents")
         .or_else(|| item_obj.get("cue_agents"))
@@ -2431,7 +2469,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .get("videoCompletedTimestampsMs")
         .or_else(|| item_obj.get("video_completed_timestamps_ms"))
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_u64()).filter(|&v| v > 0).collect())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter_map(|x| x.as_u64())
+            .filter(|&v| v > 0)
+            .collect()
+        })
         .unwrap_or_default();
       video_completed_timestamps_ms.sort_unstable();
       if video_completed_timestamps_ms.len() > 256 {
@@ -2586,14 +2630,16 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .or_else(|| settings_obj.get("max_warm_desktop_views"))
       .and_then(|v| v.as_u64())
     {
-      settings.max_warm_desktop_views = normalize_max_warm_desktop_views(max_warm.min(u8::MAX as u64) as u8);
+      settings.max_warm_desktop_views =
+        normalize_max_warm_desktop_views(max_warm.min(u8::MAX as u64) as u8);
     }
     if let Some(reclaim_mins) = settings_obj
       .get("idleReclaimMins")
       .or_else(|| settings_obj.get("idle_reclaim_mins"))
       .and_then(|v| v.as_u64())
     {
-      settings.idle_reclaim_mins = normalize_idle_reclaim_mins(reclaim_mins.min(u16::MAX as u64) as u16);
+      settings.idle_reclaim_mins =
+        normalize_idle_reclaim_mins(reclaim_mins.min(u16::MAX as u64) as u16);
     }
     if let Some(interval) = settings_obj
       .get("silentSyncIntervalMins")
@@ -2725,9 +2771,18 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       if let Ok(parsed_relay) = serde_json::from_value::<RelayProxyConfig>(relay_val.clone()) {
         settings.relay_proxy = RelayProxyConfig {
           enabled: parsed_relay.enabled,
-          pool_id: parsed_relay.pool_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-          node_id: parsed_relay.node_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-          manual_url: parsed_relay.manual_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+          pool_id: parsed_relay
+            .pool_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+          node_id: parsed_relay
+            .node_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+          manual_url: parsed_relay
+            .manual_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
           bypass_tun: parsed_relay.bypass_tun,
           enable_ipv6: parsed_relay.enable_ipv6,
         };
@@ -2999,7 +3054,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
           pool.id = pool.id.trim().to_string();
           pool.name = pool.name.trim().to_string();
           pool.model_alias = pool.model_alias.trim().to_string();
-          if pool.id.is_empty() || pool.model_alias.is_empty() || !seen_pool_ids.insert(pool.id.clone()) {
+          if pool.id.is_empty()
+            || pool.model_alias.is_empty()
+            || !seen_pool_ids.insert(pool.id.clone())
+          {
             dirty = true;
             return false;
           }
@@ -3337,8 +3395,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
             | GroupReplyStatus::Reconciling => {
               dirty = true;
               if let Some(task) = task.as_mut() {
-                task.submission_unconfirmed |=
-                  matches!(raw_status, GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling);
+                task.submission_unconfirmed |= matches!(
+                  raw_status,
+                  GroupReplyStatus::Streaming | GroupReplyStatus::Reconciling
+                );
                 error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
                 GroupReplyStatus::Error
               } else if content.trim().is_empty() {
@@ -3422,7 +3482,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-          let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
+          let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none()
+          {
             dirty = true;
             error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
             GroupReplyStatus::Error
@@ -3769,14 +3830,18 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       ) {
         dirty = true;
         if msg.content.trim().is_empty() {
-          msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+          msg
+            .error
+            .get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
           msg.status = GroupReplyStatus::Error;
         } else {
           msg.status = GroupReplyStatus::Done;
         }
       } else if msg.status == GroupReplyStatus::WaitingApproval && msg.pending_approval.is_none() {
         dirty = true;
-        msg.error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+        msg
+          .error
+          .get_or_insert_with(|| "上次授权请求状态不完整".to_string());
         msg.status = GroupReplyStatus::Error;
       }
     }
@@ -3788,7 +3853,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         ) {
           dirty = true;
           if msg.content.trim().is_empty() {
-            msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+            msg
+              .error
+              .get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
             msg.status = GroupReplyStatus::Error;
           } else {
             msg.status = GroupReplyStatus::Done;
@@ -3867,17 +3934,24 @@ fn read_legacy(path: &Path) -> Result<AccountsStoreFile, String> {
   let bytes = credential_protection::unprotect_from_disk(&bytes)?;
   let raw: Value = serde_json::from_slice(&bytes).map_err(|_| "旧账号文件格式错误".to_string())?;
   drop(bytes);
-  let version = raw.get("version").map_or(Some(1), Value::as_u64)
+  let version = raw
+    .get("version")
+    .map_or(Some(1), Value::as_u64)
     .ok_or_else(|| "旧账号文件版本无效".to_string())?;
   if version > u64::from(STORE_VERSION) || !raw.get("accounts").is_some_and(Value::is_array) {
     return Err("旧账号文件版本或账号列表无效".to_string());
   }
-  let uses_legacy_keys = |value: &Value| value.as_object().is_some_and(|obj| {
-    obj.keys().any(|name| name.contains('_'))
-  });
-  if version == u64::from(STORE_VERSION) && !uses_legacy_keys(&raw)
+  let uses_legacy_keys = |value: &Value| {
+    value
+      .as_object()
+      .is_some_and(|obj| obj.keys().any(|name| name.contains('_')))
+  };
+  if version == u64::from(STORE_VERSION)
+    && !uses_legacy_keys(&raw)
     && !raw.get("settings").is_some_and(uses_legacy_keys)
-    && !raw["accounts"].as_array().is_some_and(|items| items.iter().any(uses_legacy_keys))
+    && !raw["accounts"]
+      .as_array()
+      .is_some_and(|items| items.iter().any(uses_legacy_keys))
     && raw.get("lastOpened").is_none()
   {
     if let Ok(store) = AccountsStoreFile::deserialize(&raw) {
@@ -3896,20 +3970,40 @@ fn read_legacy(path: &Path) -> Result<AccountsStoreFile, String> {
 }
 
 fn validate_legacy_counts(raw: &Value, store: &AccountsStoreFile) -> Result<(), String> {
-  fn checked<'a>(raw: &'a Value, field: &str, alias: &str, count: usize) -> Result<&'a [Value], String> {
+  fn checked<'a>(
+    raw: &'a Value,
+    field: &str,
+    alias: &str,
+    count: usize,
+  ) -> Result<&'a [Value], String> {
     let Some(records) = raw.get(field).or_else(|| raw.get(alias)) else {
       return Ok(&[]);
     };
-    records.as_array().filter(|items| items.len() == count).map(Vec::as_slice)
+    records
+      .as_array()
+      .filter(|items| items.len() == count)
+      .map(Vec::as_slice)
       .ok_or_else(|| format!("旧数据 {field} 条数校验失败"))
   }
 
   for (field, alias, count) in [
     ("accounts", "accounts", store.accounts.len()),
-    ("externalAgents", "external_agents", store.external_agents.len()),
-    ("customProviders", "custom_providers", store.custom_providers.len()),
+    (
+      "externalAgents",
+      "external_agents",
+      store.external_agents.len(),
+    ),
+    (
+      "customProviders",
+      "custom_providers",
+      store.custom_providers.len(),
+    ),
     ("notes", "notes", store.notes.len()),
-    ("promptTemplates", "prompt_templates", store.prompt_templates.len()),
+    (
+      "promptTemplates",
+      "prompt_templates",
+      store.prompt_templates.len(),
+    ),
   ] {
     checked(raw, field, alias, count)?;
   }
@@ -3922,17 +4016,32 @@ fn validate_legacy_counts(raw: &Value, store: &AccountsStoreFile) -> Result<(), 
       }
     }
   }
-  let chats = checked(raw, "cueDirectChats", "cue_direct_chats", store.cue_direct_chats.len())?;
+  let chats = checked(
+    raw,
+    "cueDirectChats",
+    "cue_direct_chats",
+    store.cue_direct_chats.len(),
+  )?;
   for (item, chat) in chats.iter().zip(&store.cue_direct_chats) {
     checked(item, "messages", "messages", chat.messages.len())?;
-    let topics = checked(item, "archivedTopics", "archived_topics", chat.archived_topics.len())?;
+    let topics = checked(
+      item,
+      "archivedTopics",
+      "archived_topics",
+      chat.archived_topics.len(),
+    )?;
     for (entry, topic) in topics.iter().zip(&chat.archived_topics) {
       checked(entry, "messages", "messages", topic.messages.len())?;
     }
   }
   let pools = checked(raw, "proxyPools", "proxy_pools", store.proxy_pools.len())?;
   for (item, pool) in pools.iter().zip(&store.proxy_pools) {
-    checked(item, "subscriptionNodes", "subscription_nodes", pool.subscription_nodes.len())?;
+    checked(
+      item,
+      "subscriptionNodes",
+      "subscription_nodes",
+      pool.subscription_nodes.len(),
+    )?;
   }
   Ok(())
 }
@@ -3952,7 +4061,12 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
     store.last_committed = None;
     startup_notice = Some("检测到账号 UUID 归属冲突，已停留在管理页等待处理".to_string());
   }
-  LoadedAccountsStore { storage, store, conflicts, startup_notice }
+  LoadedAccountsStore {
+    storage,
+    store,
+    conflicts,
+    startup_notice,
+  }
 }
 
 #[cfg(test)]
@@ -3997,8 +4111,14 @@ mod tests {
 
     let (store, _) = migrate_from_value(raw).expect("migrate should tolerate malformed proxyUrl");
     assert_eq!(store.accounts.len(), 4);
-    assert_eq!(store.accounts[0].proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
-    assert_eq!(store.accounts[1].proxy_url.as_deref(), Some("http://127.0.0.1:8888"));
+    assert_eq!(
+      store.accounts[0].proxy_url.as_deref(),
+      Some("http://127.0.0.1:7890")
+    );
+    assert_eq!(
+      store.accounts[1].proxy_url.as_deref(),
+      Some("http://127.0.0.1:8888")
+    );
     assert_eq!(store.accounts[2].proxy_url, None);
     assert_eq!(store.accounts[3].proxy_url, None);
     assert!(store.settings.minimize_to_tray);
@@ -4043,12 +4163,16 @@ mod tests {
       ]
     });
 
-    let (store, dirty) = migrate_from_value(raw).expect("custom provider store should migrate cleanly");
+    let (store, dirty) =
+      migrate_from_value(raw).expect("custom provider store should migrate cleanly");
     assert!(dirty);
     assert_eq!(store.custom_providers.len(), 1);
     assert_eq!(store.custom_providers[0].id, "custom-abcd1234");
     assert_eq!(
-      store.last_committed.as_ref().map(|k| k.provider_id.as_str()),
+      store
+        .last_committed
+        .as_ref()
+        .map(|k| k.provider_id.as_str()),
       Some("custom-abcd1234")
     );
     assert_eq!(store.accounts.len(), 2);
@@ -4114,7 +4238,10 @@ mod tests {
       }
     });
     let (store, _) = migrate_from_value(raw).expect("migrate topics/templates/webdav");
-    assert_eq!(store.cue_direct_chats[0].active_topic_id.as_deref(), Some("t-cur"));
+    assert_eq!(
+      store.cue_direct_chats[0].active_topic_id.as_deref(),
+      Some("t-cur")
+    );
     assert_eq!(store.cue_direct_chats[0].archived_topics.len(), 1);
     assert_eq!(store.prompt_templates.len(), 1);
     assert_eq!(store.prompt_templates[0].shortcut, "tldr");
@@ -4160,7 +4287,10 @@ mod tests {
 
     let (store, _) = migrate_from_value(raw).expect("migrate cookie expiry should succeed");
     assert_eq!(store.accounts.len(), 3);
-    assert_eq!(store.accounts[0].cookie_expires_at_ms, Some(1_800_000_000_000));
+    assert_eq!(
+      store.accounts[0].cookie_expires_at_ms,
+      Some(1_800_000_000_000)
+    );
     assert!(!store.accounts[0].cookie_session_only);
     assert_eq!(store.accounts[1].cookie_expires_at_ms, None);
     assert!(store.accounts[1].cookie_session_only);
@@ -4343,7 +4473,10 @@ mod tests {
     assert_eq!(g.workflow_mode, GroupWorkflowMode::Review);
     assert_eq!(g.max_relay_hops, 15);
     assert_eq!(g.thread_bindings.len(), 1);
-    assert_eq!(g.thread_bindings[0].thread_url, "https://muse.ai/c/thread-123");
+    assert_eq!(
+      g.thread_bindings[0].thread_url,
+      "https://muse.ai/c/thread-123"
+    );
     assert_eq!(g.messages[0].stage_label.as_deref(), Some("交叉评审"));
     assert_eq!(g.messages[0].hop_depth, 1);
 
@@ -4351,7 +4484,10 @@ mod tests {
     let (roundtrip, dirty2) = migrate_from_value(reserialized).expect("roundtrip migrate");
     assert!(!dirty2);
     assert_eq!(roundtrip.external_agents, store.external_agents);
-    assert_eq!(roundtrip.group_chats[0].workflow_mode, GroupWorkflowMode::Review);
+    assert_eq!(
+      roundtrip.group_chats[0].workflow_mode,
+      GroupWorkflowMode::Review
+    );
     assert_eq!(roundtrip.group_chats[0].thread_bindings, g.thread_bindings);
     assert!(!roundtrip.settings.auto_approve);
 
@@ -4360,7 +4496,8 @@ mod tests {
       "accounts": [],
       "settings": { "minimizeToTray": false, "autoApprove": true }
     });
-    let (migrated_auto, _) = migrate_from_value(with_auto).expect("migrate settings with autoApprove");
+    let (migrated_auto, _) =
+      migrate_from_value(with_auto).expect("migrate settings with autoApprove");
     assert!(!migrated_auto.settings.minimize_to_tray);
     assert!(migrated_auto.settings.auto_approve);
   }
@@ -4453,15 +4590,22 @@ mod tests {
         "notifyOnlyWhenBackground": true
       }
     });
-    let (migrated_custom, _) = migrate_from_value(custom).expect("migrate custom notification settings");
+    let (migrated_custom, _) =
+      migrate_from_value(custom).expect("migrate custom notification settings");
     assert!(!migrated_custom.settings.reply_notification_enabled);
     assert_eq!(migrated_custom.settings.ui_zoom_percent, 85);
     assert!(!migrated_custom.settings.reply_sound_enabled);
     assert_eq!(migrated_custom.settings.reply_sound_preset, "marimba");
     assert_eq!(migrated_custom.settings.reply_sound_volume, 95);
-    assert_eq!(migrated_custom.settings.reply_sound_custom_name.as_deref(), Some("ding.wav"));
     assert_eq!(
-      migrated_custom.settings.reply_sound_custom_data_url.as_deref(),
+      migrated_custom.settings.reply_sound_custom_name.as_deref(),
+      Some("ding.wav")
+    );
+    assert_eq!(
+      migrated_custom
+        .settings
+        .reply_sound_custom_data_url
+        .as_deref(),
       Some("data:audio/wav;base64,AAAA")
     );
     assert!(migrated_custom.settings.notify_only_when_background);
@@ -4500,15 +4644,27 @@ mod tests {
         }]
       }
     });
-    let (migrated_bridge, _) = migrate_from_value(bridge_cfg).expect("migrate browser bridge settings");
+    let (migrated_bridge, _) =
+      migrate_from_value(bridge_cfg).expect("migrate browser bridge settings");
     assert!(migrated_bridge.settings.browser_bridge.enabled);
     assert_eq!(migrated_bridge.settings.browser_bridge.port, 18888);
     assert_eq!(migrated_bridge.settings.browser_bridge.token, "abc123token");
     assert_eq!(migrated_bridge.settings.browser_bridge.max_agent_steps, 20);
-    assert!(!migrated_bridge.settings.browser_bridge.require_approval_for_sensitive);
+    assert!(
+      !migrated_bridge
+        .settings
+        .browser_bridge
+        .require_approval_for_sensitive
+    );
     assert_eq!(migrated_bridge.settings.im_channels.len(), 1);
-    assert_eq!(migrated_bridge.settings.im_channels[0].kind, super::ImChannelKind::WechatIlink);
-    assert_eq!(migrated_bridge.settings.im_channels[0].wechat_bot_token, "wx_tok_1");
+    assert_eq!(
+      migrated_bridge.settings.im_channels[0].kind,
+      super::ImChannelKind::WechatIlink
+    );
+    assert_eq!(
+      migrated_bridge.settings.im_channels[0].wechat_bot_token,
+      "wx_tok_1"
+    );
 
     let zoom_clamp = json!({
       "version": 2,
@@ -4529,10 +4685,7 @@ mod tests {
   #[test]
   fn parse_cue_role_uuid_commander_and_notes_roundtrip() {
     let base = "11111111-1111-4111-8111-111111111111";
-    assert_eq!(
-      parse_cue_role_uuid(base),
-      Some((base.to_string(), None))
-    );
+    assert_eq!(parse_cue_role_uuid(base), Some((base.to_string(), None)));
     let composite = format_cue_role_uuid(base, "agent_writer");
     assert_eq!(
       parse_cue_role_uuid(&composite),
@@ -4550,7 +4703,10 @@ mod tests {
       uuid: format!("{base}#agent"),
     };
     assert_eq!(super::plugin_mode_from_key(&plugin_chat_key), None);
-    assert_eq!(super::plugin_mode_from_key(&plugin_agent_key), Some("agent"));
+    assert_eq!(
+      super::plugin_mode_from_key(&plugin_agent_key),
+      Some("agent")
+    );
     assert_eq!(super::base_account_key(&plugin_agent_key), plugin_chat_key);
 
     let val = json!({
@@ -4584,7 +4740,10 @@ mod tests {
     let (migrated, _) = migrate_from_value(val).expect("migrate cue roles & notes");
     assert_eq!(migrated.group_chats.len(), 1);
     assert_eq!(migrated.group_chats[0].members.len(), 2);
-    assert_eq!(migrated.group_chats[0].workflow_mode, GroupWorkflowMode::Commander);
+    assert_eq!(
+      migrated.group_chats[0].workflow_mode,
+      GroupWorkflowMode::Commander
+    );
     assert_eq!(
       migrated.group_chats[0]
         .commander
@@ -4674,7 +4833,10 @@ mod tests {
       "settings": {}
     });
     let (def_store, _) = migrate_from_value(empty_val).expect("migrate defaults");
-    assert_eq!(def_store.settings.max_warm_desktop_views, super::DEFAULT_WARM_DESKTOP_VIEWS);
+    assert_eq!(
+      def_store.settings.max_warm_desktop_views,
+      super::DEFAULT_WARM_DESKTOP_VIEWS
+    );
     assert_eq!(def_store.settings.idle_reclaim_mins, 30);
 
     let low_val = json!({
@@ -4735,7 +4897,10 @@ mod tests {
       ]
     });
     let (store, _) = migrate_from_value(val).expect("migrate_from_value");
-    assert_eq!(store.settings.webdav.provider, super::CloudSyncProvider::GithubGist);
+    assert_eq!(
+      store.settings.webdav.provider,
+      super::CloudSyncProvider::GithubGist
+    );
     assert_eq!(store.settings.webdav.auth_header_name, "X-Custom-Auth");
     assert_eq!(store.settings.webdav.auth_token, "tok_secret_123");
     assert_eq!(store.settings.webdav.gist_id, "gist_456");
@@ -4749,12 +4914,24 @@ mod tests {
   #[test]
   fn external_agent_local_only_endpoint_detection() {
     use super::ExternalAgentRecord;
-    assert!(ExternalAgentRecord::is_local_only_endpoint("http://127.0.0.1:3425/v1"));
-    assert!(ExternalAgentRecord::is_local_only_endpoint("http://localhost:11434/v1"));
-    assert!(ExternalAgentRecord::is_local_only_endpoint("http://192.168.1.10:8080/v1"));
-    assert!(ExternalAgentRecord::is_local_only_endpoint("http://mac.local:3000/v1"));
-    assert!(!ExternalAgentRecord::is_local_only_endpoint("https://api.openai.com/v1"));
-    assert!(!ExternalAgentRecord::is_local_only_endpoint("https://openrouter.ai/api/v1"));
+    assert!(ExternalAgentRecord::is_local_only_endpoint(
+      "http://127.0.0.1:3425/v1"
+    ));
+    assert!(ExternalAgentRecord::is_local_only_endpoint(
+      "http://localhost:11434/v1"
+    ));
+    assert!(ExternalAgentRecord::is_local_only_endpoint(
+      "http://192.168.1.10:8080/v1"
+    ));
+    assert!(ExternalAgentRecord::is_local_only_endpoint(
+      "http://mac.local:3000/v1"
+    ));
+    assert!(!ExternalAgentRecord::is_local_only_endpoint(
+      "https://api.openai.com/v1"
+    ));
+    assert!(!ExternalAgentRecord::is_local_only_endpoint(
+      "https://openrouter.ai/api/v1"
+    ));
     assert!(!ExternalAgentRecord::is_local_only_endpoint(""));
   }
 
@@ -4791,10 +4968,14 @@ mod tests {
     );
     let ser = serde_json::to_value(&store.settings.computer_use).expect("serialize");
     assert_eq!(
-      ser.get("localBrainAgentKeys").and_then(|v| v.as_array()).map(|a| a.len()),
+      ser
+        .get("localBrainAgentKeys")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len()),
       Some(4)
     );
-    let default_ser = serde_json::to_value(super::ComputerUseSettings::default()).expect("serialize default");
+    let default_ser =
+      serde_json::to_value(super::ComputerUseSettings::default()).expect("serialize default");
     assert!(default_ser.get("localBrainAgentKeys").is_none());
   }
 
@@ -4915,13 +5096,17 @@ mod tests {
     use super::{AppSettings, CURRENT_TELEMETRY_CONSENT_VERSION};
     let defaults = AppSettings::default();
     assert!(defaults.telemetry_enabled);
-    assert_eq!(defaults.telemetry_consent_version, CURRENT_TELEMETRY_CONSENT_VERSION);
+    assert_eq!(
+      defaults.telemetry_consent_version,
+      CURRENT_TELEMETRY_CONSENT_VERSION
+    );
 
     let legacy_omitted = serde_json::json!({
       "version": STORE_VERSION,
       "settings": {}
     });
-    let (migrated_omitted, _) = migrate_from_value(legacy_omitted).expect("migrate legacy omitted telemetry");
+    let (migrated_omitted, _) =
+      migrate_from_value(legacy_omitted).expect("migrate legacy omitted telemetry");
     assert!(migrated_omitted.settings.telemetry_enabled);
     assert_eq!(
       migrated_omitted.settings.telemetry_consent_version,
@@ -4932,7 +5117,8 @@ mod tests {
       "version": STORE_VERSION,
       "settings": { "telemetryEnabled": true }
     });
-    let (migrated_legacy_on, _) = migrate_from_value(legacy_on).expect("migrate legacy telemetry on");
+    let (migrated_legacy_on, _) =
+      migrate_from_value(legacy_on).expect("migrate legacy telemetry on");
     assert!(migrated_legacy_on.settings.telemetry_enabled);
     assert_eq!(
       migrated_legacy_on.settings.telemetry_consent_version,
@@ -4946,7 +5132,8 @@ mod tests {
         "telemetryConsentVersion": CURRENT_TELEMETRY_CONSENT_VERSION
       }
     });
-    let (migrated_off, _) = migrate_from_value(explicitly_off).expect("migrate explicitly off telemetry");
+    let (migrated_off, _) =
+      migrate_from_value(explicitly_off).expect("migrate explicitly off telemetry");
     assert!(!migrated_off.settings.telemetry_enabled);
     assert_eq!(
       migrated_off.settings.telemetry_consent_version,

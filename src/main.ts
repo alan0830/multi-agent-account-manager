@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 import { renderStreamingMarkdownBlocks } from "./features/groupChat/streamMarkdown";
+import { configuredWelfareBase, safeWelfareExternalUrl } from "./welfare-safety";
 import { prepareAccountAliasRename, renderAccountAliasEditButton, renderAccountAliasEditor } from "./account-alias";
 import {
   formatIpPurityTierLabel,
@@ -35,13 +36,11 @@ function trackFeature(feature: string): void {
   void invoke("record_telemetry_feature", { feature: clean }).catch(() => {});
 }
 
-function logClientDiagnostic(level: "INFO" | "WARN" | "ERROR", category: string, message: string): void {
-  const trimmed = String(message ?? "").trim().slice(0, 500);
-  if (!trimmed) return;
+function logClientDiagnostic(level: "INFO" | "WARN" | "ERROR", category: string, _message: string): void {
   void invoke("record_client_diagnostic_log", {
     level,
     category,
-    message: trimmed,
+    message: "",
   }).catch(() => {});
 }
 
@@ -877,6 +876,8 @@ type ModalMode =
       cuQueueStatus?: DesktopQueueStatus | null;
       cuPerms?: DesktopPermissionStatus | null;
       localMcpEnabledDraft: boolean;
+      localMcpAllowReadDraft: boolean;
+      localMcpAllowWriteDraft: boolean;
       localMcpPortDraft: number;
       localMcpStatus?: LocalMcpStatus | null;
       mcpNameDraft: string;
@@ -1515,8 +1516,8 @@ function pumpMediaHydrateQueue(): void {
           el.src = blobUrl;
         }
       })
-      .catch((err) => {
-        console.warn("[media-cache] hydrate failed:", cacheFile, err);
+      .catch(() => {
+        console.warn("[media-cache] hydrate failed; details omitted");
       })
       .finally(() => {
         mediaHydrateActive = Math.max(0, mediaHydrateActive - 1);
@@ -5246,6 +5247,7 @@ function getGlobalUnreadBadgeCount(): number {
 }
 
 function renderAnnouncementsTopbarBtn(mobile: boolean): string {
+  if (!currentWelfareBase()) return "";
   const count = getGlobalUnreadBadgeCount();
   const hasDot = count > 0;
   const id = mobile ? "mobile-announcements-btn" : "topbar-announcements-btn";
@@ -5262,8 +5264,9 @@ function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
     const level = bannerAnn.level === "urgent" ? "urgent" : bannerAnn.level === "warn" ? "warn" : "info";
     const title = getAnnouncementLocaleText(bannerAnn, "title");
     const actionLabel = getAnnouncementLocaleText(bannerAnn, "actionText") || t("查看详情");
-    const actionBtn = bannerAnn.actionUrl
-      ? `<button class="global-notice-act" data-open-ann-url="${escapeHtml(bannerAnn.actionUrl)}" data-dismiss-notice-ann="${escapeHtml(announcementToken(bannerAnn))}" type="button">${escapeHtml(actionLabel)} ↗</button>`
+    const actionUrl = safeWelfareExternalUrl(bannerAnn.actionUrl);
+    const actionBtn = actionUrl
+      ? `<button class="global-notice-act" data-open-ann-url="${escapeHtml(actionUrl)}" data-dismiss-notice-ann="${escapeHtml(announcementToken(bannerAnn))}" type="button">${escapeHtml(actionLabel)} ↗</button>`
       : `<button class="global-notice-act" data-open-announcements="1" type="button">${escapeHtml(actionLabel)}</button>`;
     return `
       <div class="global-notice-strip is-${level} ${mode === "mobile" ? "is-mobile" : ""}" role="status">
@@ -5915,7 +5918,7 @@ function renderDesktopSidebarSponsorZone(): string {
 }
 
 async function openSponsorVisitTarget(target: HTMLElement): Promise<void> {
-  const url = target.dataset.sponsorVisit ?? "";
+  const url = safeWelfareExternalUrl(target.dataset.sponsorVisit);
   const spId = target.dataset.sponsorId ?? "";
   const rawSlot = target.dataset.sponsorSlot;
   const slot =
@@ -5929,7 +5932,7 @@ async function openSponsorVisitTarget(target: HTMLElement): Promise<void> {
             ? "sidebar_card"
             : "welfare";
   const coupon = target.dataset.sponsorCoupon ?? "";
-  if (!url) return;
+  if (!url || !currentWelfareBase()) return;
   if (spId) {
     trackFeature(
       slot === "proxy_pool"
@@ -5951,10 +5954,11 @@ async function openSponsorVisitTarget(target: HTMLElement): Promise<void> {
   ) {
     void copyTextWithFlash(coupon, target, t("已复制码"));
   }
-  await invoke("open_external_url", { url }).catch((err) => {
-    logClientDiagnostic("WARN", "sponsor.click", `${slot}:${spId} ${url} -> ${String(err)}`);
+  await invoke("open_external_url", { url }).catch(() => {
+    // Do not log a server-provided link, query, coupon or response error.
+    logClientDiagnostic("WARN", "sponsor.click", "External URL open failed");
     if (snapshot) {
-      snapshot.notice = t("打开链接失败：{0}", String(err));
+      snapshot.notice = t("打开链接失败");
       rerenderPreservingScroll();
     }
   });
@@ -6431,8 +6435,46 @@ function formatWelfareDateTime(ms: number | null | undefined): string {
 
 let welfareRefreshSeq = 0;
 let welfareRefreshInFlight: Promise<void> | null = null;
+let welfareScopeKey = "";
+
+function currentWelfareBase(): string | null {
+  const cfg = snapshot?.settings?.webdav;
+  return configuredWelfareBase(cfg?.provider, cfg?.url);
+}
+
+function syncWelfareScope(): string {
+  const base = currentWelfareBase();
+  const cfg = snapshot?.settings?.webdav;
+  const account = snapshot?.cloudAccount;
+  const key = base ? JSON.stringify([base, cfg?.username ?? "", account?.loggedIn ? account.userId : "", account?.loggedIn ? account.serverUrl : ""]) : "";
+  if (welfareScopeKey !== key) {
+    welfareScopeKey = key;
+    welfareRefreshSeq += 1;
+    welfareRefreshInFlight = null;
+    Object.assign(welfareState, {
+      loaded: false, loading: false, sponsors: null, announcements: null,
+      lottery: null, myWins: [], unclaimedCount: 0,
+    });
+    // Verification widgets and previously opened announcement dialogs also
+    // belong to one server; invalidate any pending result when switching.
+    const turnstile = turnstileState.welfare_email;
+    turnstile.config = null;
+    turnstile.configKey = "";
+    turnstile.loading = false;
+    resetTurnstileSlot("welfare_email");
+    if (modal.kind === "announcement-alert") {
+      const oldAlert = modal;
+      oldAlert.announcement = undefined;
+      oldAlert.win = undefined;
+      queueMicrotask(() => { if (modal === oldAlert) void setModal({ kind: "none" }); });
+    }
+  }
+  return key;
+}
 
 async function refreshWelfareData(force = false, silent = true): Promise<void> {
+  const scopeAtStart = syncWelfareScope();
+  if (!scopeAtStart) return; // No network or welfare IPC before explicit setup.
   if (welfareRefreshInFlight && !force) {
     return welfareRefreshInFlight;
   }
@@ -6466,7 +6508,7 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
           ? invoke<MyWinsPayload>("get_my_wins").catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (seq !== welfareRefreshSeq) return;
+      if (scopeAtStart !== syncWelfareScope() || seq !== welfareRefreshSeq) return;
       if (sp) welfareState.sponsors = sp;
       if (annRes) welfareState.announcements = annRes;
       if (lt) {
@@ -6618,7 +6660,8 @@ async function ensureTurnstileConfig(
   serverUrl: string | null | undefined,
   force = false
 ): Promise<void> {
-  const cleanUrl = (serverUrl ?? "").trim();
+  const cleanUrl = slot === "welfare_email" ? currentWelfareBase() ?? "" : (serverUrl ?? "").trim();
+  if (slot === "welfare_email" && !cleanUrl) return;
   const st = turnstileState[slot];
   if (!force && st.configKey === cleanUrl && (st.config !== null || st.loading)) return;
   st.configKey = cleanUrl;
@@ -8537,8 +8580,10 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           })()}
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="wx-chat-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
               ${renderAccountAliasEditButton(acc, ICON_EDIT)}
+            </div>
+            <div class="wx-chat-top wx-chat-account-badges">
               ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
@@ -8765,7 +8810,7 @@ function renderDesktopContactsTab(
             })()}
             <div class="wx-contact-meta">
               <div class="wx-contact-name-row">
-                <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                <span class="wx-contact-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                 ${renderAccountAliasEditButton(acc, ICON_EDIT)}
               </div>
               <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
@@ -11684,7 +11729,7 @@ function renderPwFieldHtml(
 }
 
 function renderSyncE2eeWarnHtml(): string {
-  return `<div class="sync-e2ee-warn-box">${tHtml("重要提示：端到端加密口令非常重要，仅在本机用于加解密，服务端不会保存且无法找回，请务必自行妥善牢记！")}</div>`;
+  return `<div class="sync-e2ee-warn-box">${tHtml("重要提示：端到端加密口令非常重要，仅在本机用于加解密，服务端不会保存且无法找回，请务必自行妥善牢记！")}<br />${tHtml("建议使用至少 16 个随机字符或更长的独立密码短语；4 字符只是旧版兼容下限，不代表足够安全。")}</div>`;
 }
 
 function renderSyncResetE2eeHtml(
@@ -11703,6 +11748,7 @@ function renderSyncResetE2eeHtml(
           <div class="modal-hint" style="margin:0">${tHtml("重置会清空云端旧密文并启用新口令；保留勾选下方选项将用新口令把本机当前数据重新加密上传（本机数据不会丢失），其他设备需改用新口令重新拉取。")}</div>
           ${renderPwFieldHtml("sync-reset-e2ee-pass", t("输入新的端到端加密口令（至少 4 位）"), cur.resetE2eePassDraft || "", { maxlength: 128, disabled: busyAny })}
           ${renderPwFieldHtml("sync-reset-e2ee-confirm", t("再次输入新的端到端加密口令"), cur.resetE2eeConfirmDraft || "", { maxlength: 128, disabled: busyAny })}
+          ${renderSyncE2eeWarnHtml()}
           <label class="sync-relay-toggle">
             <input id="sync-reset-e2ee-push-local" type="checkbox" ${pushLocal ? "checked" : ""} ${busyAny ? "disabled" : ""} />
             <span>${tHtml("立即用新口令将本机数据重新加密上传（推荐）")}</span>
@@ -12419,7 +12465,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
         `;
       } else if (w.prizeKind === "account") {
-        const loginUrl = (payload.loginUrl || w.linkUrl || "").trim();
+        const loginUrl = safeWelfareExternalUrl(payload.loginUrl || w.linkUrl);
         const passShown = payload.password
           ? isRevealed
             ? payload.password
@@ -12482,7 +12528,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         `;
       } else {
         const codeText = (payload.code || w.rewardCode || w.prizeValue || "").trim();
-        const redeemUrl = (payload.redeemUrl || w.linkUrl || "").trim();
+        const redeemUrl = safeWelfareExternalUrl(payload.redeemUrl || w.linkUrl);
         detailHtml = `
           <div class="welfare-win-detail-box">
             ${
@@ -13582,9 +13628,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const automationTabHtml = `
       <label class="setting-row" for="modal-auto-approve-checkbox">
         <span class="setting-label">${isMobile ? t("自动审批权限请求（协议模式）") : t("自动审批权限请求（前台与后台保活账号）")}</span>
-        <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
+        <input id="modal-auto-approve-checkbox" aria-describedby="automation-approval-risk" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
-      <div class="modal-hint">${isMobile ? t("开启后，单聊/群聊协议模式的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。") : t("开启后，单聊/群聊协议模式与保活网页的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。")}</div>
+      <div class="sync-e2ee-warn-box" id="automation-approval-risk" role="note">${tHtml("风险提示：默认关闭。开启会自动允许部分工具授权，可能发送数据或执行意外操作；高危识别不能保证拦截所有风险。仅在信任的测试场景开启，此设置仅在本机生效。")}</div>
       <label class="setting-row" for="modal-protocol-transport-checkbox">
         <span class="setting-label">${tHtml("启用协议直连加速（Hark / Muse / Cue / 小豆，失败自动回退 WebView）")}</span>
         <input id="modal-protocol-transport-checkbox" class="setting-checkbox" type="checkbox" ${modal.enableProtocolTransport ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -13596,9 +13642,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("关闭后，通过单聊或 MCP 发送给 Muse 的消息将原样直发，不再附加前 6 条本地历史拼接模板；MCP 调用也可单独传 include_history 覆盖。")}</div>
       <label class="setting-row" for="modal-muse-video-autoswitch-checkbox">
         <span class="setting-label">${tHtml("Muse 视频达上限时自动切号重发")}</span>
-        <input id="modal-muse-video-autoswitch-checkbox" class="setting-checkbox" type="checkbox" ${modal.museVideoAutoSwitchEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+        <input id="modal-muse-video-autoswitch-checkbox" aria-describedby="automation-switch-risk" class="setting-checkbox" type="checkbox" ${modal.museVideoAutoSwitchEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("仅影响视频生成额度，不影响聊天/生图；触发时标记原账号冷却，按所选分组自动切换备用 Muse 账号重发。")}</div>
+      <div class="sync-e2ee-warn-box" id="automation-switch-risk" role="note">${tHtml("风险提示：默认关闭。开启后，同一内容可能发给备用账号并消耗其额度，造成重复请求；先确认账号与数据授权、分组范围。此设置仅在本机生效。")}</div>
       ${(() => {
         const allGroups = collectAllAccountGroupNames(state);
         const scope = modal.museVideoSwitchScope;
@@ -13834,7 +13881,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div>
           <span class="bridge-sub-label">${tHtml("配对密钥")}</span>
           <div class="bridge-token-row">
-            <input id="modal-bridge-token-input" class="modal-input" type="text" readonly value="${escapeHtml(state.settings.browserBridge?.token ?? "")}" placeholder="${tHtml("点击「应用并启用」自动生成")}" />
+            <input id="modal-bridge-token-input" class="modal-input" type="password" readonly autocomplete="off" spellcheck="false" value="${escapeHtml(state.settings.browserBridge?.token ?? "")}" placeholder="${tHtml("点击「应用并启用」自动生成")}" />
             <button id="modal-bridge-copy-token-btn" class="btn mini-test-btn" type="button" ${!(state.settings.browserBridge?.token ?? "").trim() ? "disabled" : ""}>${tHtml("复制密钥")}</button>
             <button id="modal-bridge-regen-token-btn" class="btn mini-test-btn" type="button" ${saving || modal.bridgeSaving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
           </div>
@@ -13878,7 +13925,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-proto-capture-checkbox" class="setting-checkbox" type="checkbox" ${state.protocolCaptureEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
         <div class="setting-field-head">
-          <span class="modal-hint">${tHtml("开启后在右侧账号页面触发一次「允许/拒绝」或图片上传，再点击导出（自动脱敏 Cookie 与密钥）。")}</span>
+          <span class="modal-hint">${tHtml("开启后在右侧账号页面触发授权或上传，再导出请求类型、方法与状态码；不记录 URL、正文、Cookie、脚本或帧内容。")}</span>
           <button id="modal-export-proto-capture-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("导出抓包")}</button>
         </div>
       </div>
@@ -13887,8 +13934,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="setting-field-head">
           <span class="modal-desc">${tHtml("一键收集并上报脱敏日志")}</span>
         </div>
-        <div class="modal-hint" style="margin-bottom:6px;">${tHtml("遇到闪退、掉线或报错时可手动收集运行日志；已自动剥离 Cookie、Token、密钥、邮箱、手机号与本机用户名，决不会自动上传。")}</div>
-        <input id="modal-diag-summary-input" class="modal-input" maxlength="300" placeholder="${tHtml("补充遇到的问题简述（选填，例如：macOS 切号闪退 / 群聊报 TLS 错误）")}" value="${escapeHtml(modal.diagSummary)}" ${saving || modal.diagBusy ? "disabled" : ""} />
+        <div class="modal-hint" style="margin-bottom:6px;">${tHtml("诊断仅记录程序事件类别、状态与环境摘要；不包含页面内容、凭据或自由文字简述。不会自动上传。")}</div>
+
         <div class="preset-chips" style="margin-top:8px;">
           <button id="modal-diag-preview-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${modal.diagBusy ? tHtml("生成中...") : tHtml("预览脱敏日志")}</button>
           ${state.officialServerUrl?.trim() ? `<button id="modal-diag-submit-btn" class="btn primary mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("一键上报日志")}</button>` : ""}
@@ -14302,6 +14349,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="mcp-local-enabled" class="setting-checkbox" type="checkbox" ${modal.localMcpEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
           <span>${tHtml("开启本地 HTTP MCP 服务（仅监听 127.0.0.1，支持外部 Agent 识别在线账号并调用多平台/群聊/笔记，不暴露 Cookie）")}</span>
         </label>
+        <label class="modal-check-row">
+          <input id="mcp-local-allow-read" class="setting-checkbox" type="checkbox" ${modal.localMcpAllowReadDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("允许本地 MCP / 内置大脑查询账号、群聊、任务回复与笔记（默认关闭）")}</span>
+        </label>
+        <label class="modal-check-row">
+          <input id="mcp-local-allow-write" class="setting-checkbox" type="checkbox" ${modal.localMcpAllowWriteDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("允许本地 MCP / 内置大脑发送消息、触发 AI 任务、同步成片或改写笔记（默认关闭）")}</span>
+        </label>
+        <div class="modal-hint">${tHtml("查询可能包含私人内容；写入可能消耗额度或发送本地附件。仅对可信客户端开启；密钥及权限不会同步到其他设备。停用服务会撤销旧密钥。")}</div>
         <div class="cu-grid-row">
           <div class="cu-field cu-field-sm">
             <label class="modal-desc" for="mcp-local-port">${tHtml("监听端口")}</label>
@@ -14315,7 +14371,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="mcp-btn-row">
           <button id="mcp-local-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存本地服务")}</button>
           <button id="mcp-local-regen-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
-          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
+          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button" ${!localMcpSt?.running || !localMcpSt.token || saving ? "disabled" : ""}>${tHtml("复制 Claude / Codex 配置")}</button>
         </div>
         ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
       </div>
@@ -17681,6 +17737,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       const title = getAnnouncementLocaleText(it, "title");
                       const body = getAnnouncementLocaleText(it, "body");
                       const act = getAnnouncementLocaleText(it, "actionText") || t("查看详情");
+                      const actionUrl = safeWelfareExternalUrl(it.actionUrl);
                       return `
                         <div class="announcement-card is-${lvl}">
                           <div class="announcement-card-head">
@@ -17689,7 +17746,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                             <span class="announcement-card-time">${escapeHtml(formatLocalDateTime(it.updatedAtMs))}</span>
                           </div>
                           ${body ? `<div class="announcement-card-body">${escapeHtml(body)}</div>` : ""}
-                          ${it.actionUrl ? `<div class="announcement-card-foot"><button class="btn mini-test-btn primary" data-open-ann-url="${escapeHtml(it.actionUrl)}" type="button">${escapeHtml(act)} ↗</button></div>` : ""}
+                          ${actionUrl ? `<div class="announcement-card-foot"><button class="btn mini-test-btn primary" data-open-ann-url="${escapeHtml(actionUrl)}" type="button">${escapeHtml(act)} ↗</button></div>` : ""}
                         </div>
                       `;
                     })
@@ -17725,13 +17782,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       const title = getAnnouncementLocaleText(ann, "title");
       const body = getAnnouncementLocaleText(ann, "body");
       const act = getAnnouncementLocaleText(ann, "actionText") || t("查看详情");
+      const actionUrl = safeWelfareExternalUrl(ann.actionUrl);
       return `
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
           <div class="modal-card">
             <div class="modal-title">${escapeHtml(title)}</div>
             ${body ? `<div class="modal-desc" style="white-space:pre-wrap;">${escapeHtml(body)}</div>` : ""}
             <div class="modal-footer">
-              ${ann.actionUrl ? `<button class="btn" data-open-ann-url="${escapeHtml(ann.actionUrl)}" type="button">${escapeHtml(act)} ↗</button>` : ""}
+              ${actionUrl ? `<button class="btn" data-open-ann-url="${escapeHtml(actionUrl)}" type="button">${escapeHtml(act)} ↗</button>` : ""}
               <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("我知道了")}</button>
             </div>
           </div>
@@ -22383,6 +22441,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 }
 
 function render(): void {
+  syncWelfareScope();
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
   if (imeComposing) {
@@ -25172,8 +25231,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-open-ann-url]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const url = btn.dataset.openAnnUrl;
-      if (url) {
+      const url = safeWelfareExternalUrl(btn.dataset.openAnnUrl);
+      if (url && currentWelfareBase()) {
         void invoke("open_external_url", { url }).catch(() => {});
       }
       const tok = btn.dataset.dismissNoticeAnn;
@@ -25535,11 +25594,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     document.querySelectorAll<HTMLButtonElement>("[data-welfare-open-link]").forEach((btn) => {
       btn.addEventListener("click", async (ev) => {
-        const url = (ev.currentTarget as HTMLButtonElement).dataset.welfareOpenLink ?? "";
-        if (!url) return;
-        await invoke("open_external_url", { url }).catch((err) => {
+        const url = safeWelfareExternalUrl((ev.currentTarget as HTMLButtonElement).dataset.welfareOpenLink);
+        if (!url || !currentWelfareBase()) return;
+        await invoke("open_external_url", { url }).catch(() => {
           if (modal.kind === "welfare") {
-            modal.error = t("打开链接失败：{0}", String(err));
+            modal.error = t("打开链接失败");
             rerenderPreservingScroll();
           }
         });
@@ -27556,6 +27615,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cuQueueStatus: null,
       cuPerms: null,
       localMcpEnabledDraft: Boolean(lm?.enabled),
+      localMcpAllowReadDraft: Boolean(lm?.allowRead),
+      localMcpAllowWriteDraft: Boolean(lm?.allowWrite),
       localMcpPortDraft: lm?.port ?? 19732,
       localMcpStatus: null,
       mcpNameDraft: "",
@@ -27604,6 +27665,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         .catch(() => {});
       startImStatusPolling(openingModal);
       const initMcpEnabled = openingModal.localMcpEnabledDraft;
+      const initMcpAllowRead = openingModal.localMcpAllowReadDraft;
+      const initMcpAllowWrite = openingModal.localMcpAllowWriteDraft;
       const initMcpPort = openingModal.localMcpPortDraft;
       const initGwEnabled = openingModal.gwEnabledDraft;
       const initGwPort = openingModal.gwPortDraft;
@@ -27627,6 +27690,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             openingModal.localMcpStatus = mcpSt;
             if (openingModal.localMcpEnabledDraft === initMcpEnabled) {
               openingModal.localMcpEnabledDraft = mcpSt.enabled;
+            }
+            if (openingModal.localMcpAllowReadDraft === initMcpAllowRead) {
+              openingModal.localMcpAllowReadDraft = Boolean(mcpSt.allowRead);
+            }
+            if (openingModal.localMcpAllowWriteDraft === initMcpAllowWrite) {
+              openingModal.localMcpAllowWriteDraft = Boolean(mcpSt.allowWrite);
             }
             if (openingModal.localMcpPortDraft === initMcpPort) {
               openingModal.localMcpPortDraft = mcpSt.port;
@@ -32876,7 +32945,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       syncViewModeFromSnapshot(snapshot);
       if (modal === cur) {
         cur.bridgeStatus = res.status;
-        cur.bridgeMessage = regenerateToken
+        cur.bridgeMessage = regenerateToken && cur.bridgeEnabled
           ? t("密钥已重置，请在扩展侧栏重新粘贴连接")
           : t("浏览器伴侣配置已更新");
       }
@@ -34164,6 +34233,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "settings") return;
     modal.localMcpEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
+  document.querySelector<HTMLInputElement>("#mcp-local-allow-read")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    modal.localMcpAllowReadDraft = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#mcp-local-allow-write")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    modal.localMcpAllowWriteDraft = (ev.currentTarget as HTMLInputElement).checked;
+  });
   document.querySelector<HTMLInputElement>("#mcp-local-port")?.addEventListener("input", (ev) => {
     if (modal.kind !== "settings") return;
     const val = Number((ev.currentTarget as HTMLInputElement).value);
@@ -34180,10 +34257,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         enabled: cur.localMcpEnabledDraft,
         port: Math.max(1024, Math.min(65535, cur.localMcpPortDraft || 19732)),
         regenerateToken,
+        allowRead: cur.localMcpAllowReadDraft,
+        allowWrite: cur.localMcpAllowWriteDraft,
       });
       if (modal === cur) {
         cur.localMcpStatus = st;
         cur.localMcpEnabledDraft = st.enabled;
+        cur.localMcpAllowReadDraft = Boolean(st.allowRead);
+        cur.localMcpAllowWriteDraft = Boolean(st.allowWrite);
         cur.localMcpPortDraft = st.port;
         showInlineNotice(regenerateToken ? t("本地 MCP 密钥已重置") : t("本地 MCP 服务配置已保存"));
       }
@@ -34203,6 +34284,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#mcp-local-copy-cfg-btn")?.addEventListener("click", (ev) => {
     if (modal.kind !== "settings") return;
     const st = modal.localMcpStatus;
+    if (!st?.running || !st.token) return;
     const endpoint = st?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft || 19732}/mcp`;
     const token = st?.token || "";
     const jsonSnippet = JSON.stringify(
@@ -35499,6 +35581,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           const nextMcpPort = Math.max(1024, Math.min(65535, currentModal.localMcpPortDraft || 19732));
           const mcpChanged =
             Boolean(currentModal.localMcpEnabledDraft) !== Boolean(prevMcp?.enabled) ||
+            currentModal.localMcpAllowReadDraft !== Boolean(prevMcp?.allowRead) ||
+            currentModal.localMcpAllowWriteDraft !== Boolean(prevMcp?.allowWrite) ||
             nextMcpPort !== (prevMcp?.port ?? 19732);
           if (mcpChanged) {
             try {
@@ -35506,9 +35590,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
                 enabled: currentModal.localMcpEnabledDraft,
                 port: nextMcpPort,
                 regenerateToken: false,
+                allowRead: currentModal.localMcpAllowReadDraft,
+                allowWrite: currentModal.localMcpAllowWriteDraft,
               });
               currentModal.localMcpStatus = mcpSt;
               currentModal.localMcpEnabledDraft = mcpSt.enabled;
+              currentModal.localMcpAllowReadDraft = Boolean(mcpSt.allowRead);
+              currentModal.localMcpAllowWriteDraft = Boolean(mcpSt.allowWrite);
               currentModal.localMcpPortDraft = mcpSt.port;
               snapshot = await invoke<ManagerSnapshot>("get_manager_state");
             } catch (mcpErr) {

@@ -401,7 +401,10 @@ impl MyWinsPayload {
   }
 }
 
-fn collect_extra_fields(val: &Value, known_keys: &[&str]) -> std::collections::HashMap<String, Value> {
+fn collect_extra_fields(
+  val: &Value,
+  known_keys: &[&str],
+) -> std::collections::HashMap<String, Value> {
   let mut extra = std::collections::HashMap::new();
   if let Some(obj) = val.as_object() {
     for (k, v) in obj {
@@ -482,79 +485,125 @@ fn now_ms_i64() -> i64 {
     .unwrap_or(0)
 }
 
-fn is_safe_http_url(raw: &str) -> bool {
-  let Ok(parsed) = Url::parse(raw.trim()) else {
-    return false;
-  };
-  matches!(parsed.scheme(), "https" | "http")
-    && parsed.host_str().is_some_and(|h| !h.is_empty())
+// Every welfare URL is parsed before use. Userinfo/control characters are not
+// permitted, even if a URL parser would silently normalize them away.
+fn parse_welfare_http_url(raw: &str) -> Option<Url> {
+  let clean = raw.trim();
+  let lower = clean.to_ascii_lowercase();
+  if raw.chars().any(char::is_control)
+    || clean.contains('\\')
+    || !(lower.starts_with("https://") || lower.starts_with("http://"))
+  {
+    return None;
+  }
+  let parsed = Url::parse(clean).ok()?;
+  if !matches!(parsed.scheme(), "https" | "http")
+    || !parsed.host_str().is_some_and(|h| !h.is_empty())
+    || !parsed.username().is_empty()
+    || parsed.password().is_some()
+  {
+    return None;
+  }
+  Some(parsed)
 }
 
 fn is_safe_external_link_url(raw: &str) -> bool {
-  let Ok(parsed) = Url::parse(raw.trim()) else {
-    return false;
-  };
-  parsed.scheme() == "https" && parsed.host_str().is_some_and(|h| !h.is_empty())
+  parse_welfare_http_url(raw).is_some_and(|parsed| parsed.scheme() == "https")
+}
+
+fn is_safe_sponsor_image_url(raw: &str, configured_base: &str) -> bool {
+  parse_welfare_http_url(raw).is_some()
+    && crate::self_hosted_sync::same_server_origin(raw, configured_base)
 }
 
 fn is_safe_data_image_url(raw: &str) -> bool {
   let clean = raw.trim();
-  if clean.len() > 720 * 1024 {
+  if clean.len() > 720 * 1024 || raw.chars().any(char::is_control) {
     return false;
   }
-  let lower = clean.to_ascii_lowercase();
-  lower.starts_with("data:image/png;base64,")
-    || lower.starts_with("data:image/jpeg;base64,")
-    || lower.starts_with("data:image/jpg;base64,")
-    || lower.starts_with("data:image/webp;base64,")
-    || lower.starts_with("data:image/gif;base64,")
+  let Some((mime, bytes)) = clean.split_once(',') else {
+    return false;
+  };
+  matches!(
+    mime.to_ascii_lowercase().as_str(),
+    "data:image/png;base64"
+      | "data:image/jpeg;base64"
+      | "data:image/jpg;base64"
+      | "data:image/webp;base64"
+      | "data:image/gif;base64"
+  ) && STANDARD
+    .decode(bytes)
+    .is_ok_and(|decoded| !decoded.is_empty())
 }
 
 fn is_allowed_server_base(raw: &str) -> Option<String> {
-  let clean = raw.trim().trim_end_matches('/');
-  if clean.is_empty() {
-    return None;
-  }
-  let parsed = Url::parse(clean).ok()?;
+  let parsed = parse_welfare_http_url(raw)?;
   if parsed.query().is_some() || parsed.fragment().is_some() {
     return None;
   }
   let allowed = parsed.scheme() == "https"
     || (parsed.scheme() == "http"
       && parsed.host_str().is_some_and(|h| {
-        h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost")
+        h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost") || h == "[::1]"
       }));
-  if allowed {
-    Some(clean.to_string())
-  } else {
-    None
-  }
+  allowed.then(|| parsed.as_str().trim_end_matches('/').to_string())
 }
 
-pub fn resolve_welfare_base_url(fallback_url: Option<&str>) -> Option<(String, bool)> {
-  if let Some(official) = crate::self_hosted_sync::official_server_url() {
-    if let Some(clean) = is_allowed_server_base(&official) {
-      return Some((clean, true));
-    }
+// The fork never discovers a welfare host from a build-time official URL.
+// A saved self-hosted sync configuration is the only opt-in. Known upstream
+// welfare domains are not self-hosted targets for MAAM Taiwan.
+pub fn resolve_welfare_base_url(configured_url: Option<&str>) -> Option<(String, bool)> {
+  let clean = configured_url.and_then(is_allowed_server_base)?;
+  let url = Url::parse(&clean).ok()?;
+  let host = url.host_str()?.trim_end_matches('.');
+  if host.eq_ignore_ascii_case("diehao.top")
+    || host.to_ascii_lowercase().ends_with(".diehao.top")
+    || host.eq_ignore_ascii_case("ldjx7.dpdns.org")
+    || crate::self_hosted_sync::official_server_url()
+      .is_some_and(|official| crate::self_hosted_sync::same_server_origin(&official, &clean))
+  {
+    return None;
   }
-  if let Some(fb) = fallback_url.and_then(is_allowed_server_base) {
-    return Some((fb, false));
-  }
-  None
+  Some((clean, false))
 }
 
 fn resolve_same_origin_token<'a>(
-  fallback_url: Option<&str>,
+  configured_url: Option<&str>,
   token: Option<&'a str>,
   target_base: &str,
 ) -> Option<&'a str> {
-  let clean_tok = token.map(str::trim).filter(|s| !s.is_empty())?;
-  let origin_url = fallback_url.map(str::trim).filter(|s| !s.is_empty())?;
-  if crate::self_hosted_sync::same_server_origin(origin_url, target_base) {
+  let clean_tok = token
+    .map(str::trim)
+    .filter(|s| !s.is_empty() && !s.contains(['\r', '\n']))?;
+  let (origin_url, _) = resolve_welfare_base_url(configured_url)?;
+  let (target_url, _) = resolve_welfare_base_url(Some(target_base))?;
+  if crate::self_hosted_sync::same_server_origin(&origin_url, &target_url) {
     Some(clean_tok)
   } else {
     None
   }
+}
+
+/// Select a target and bearer independently of whatever cloud account happens
+/// to be logged in. A token belonging to another configured origin is never
+/// copied onto this endpoint.
+pub fn configured_welfare_context(
+  is_self_hosted: bool,
+  configured_url: &str,
+  configured_token: &str,
+  account_url: &str,
+  account_token: &str,
+) -> (Option<String>, Option<String>) {
+  if !is_self_hosted {
+    return (None, None);
+  }
+  let Some((target, _)) = resolve_welfare_base_url(Some(configured_url)) else {
+    return (None, None);
+  };
+  let token = resolve_same_origin_token(Some(account_url), Some(account_token), &target)
+    .or_else(|| resolve_same_origin_token(Some(configured_url), Some(configured_token), &target))
+    .map(str::to_string);
+  (Some(target), token)
 }
 
 fn shared_http_client() -> Result<&'static reqwest::Client, String> {
@@ -569,13 +618,21 @@ fn shared_http_client() -> Result<&'static reqwest::Client, String> {
         env!("CARGO_PKG_VERSION")
       ))
       .default_headers(headers)
+      // Do not follow even same-origin redirects: POST payloads may contain
+      // email/verification credentials, and redirected destinations are not
+      // part of the explicitly configured API contract.
+      .redirect(reqwest::redirect::Policy::none())
       .build()
       .map_err(|e| format!("初始化网络客户端失败: {e}"))
   });
   res.as_ref().map_err(Clone::clone)
 }
 
-async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize) -> String {
+async fn inline_sponsor_image_if_remote(
+  raw_url: &str,
+  max_bytes: usize,
+  configured_base: &str,
+) -> String {
   let clean = raw_url.trim();
   if clean.is_empty() {
     return String::new();
@@ -583,13 +640,13 @@ async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize) -> Stri
   if is_safe_data_image_url(clean) {
     return clean.to_string();
   }
-  if !is_safe_http_url(clean) {
+  if !is_safe_sponsor_image_url(clean, configured_base) {
     return String::new();
   }
   let Ok(client) = shared_http_client() else {
     return String::new();
   };
-  let Ok(resp) = client
+  let Ok(mut resp) = client
     .get(clean)
     .timeout(Duration::from_secs(5))
     .send()
@@ -617,10 +674,23 @@ async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize) -> Stri
     "image/gif" => "image/gif",
     _ => return String::new(),
   };
-  let Ok(bytes) = resp.bytes().await else {
+  if resp
+    .content_length()
+    .is_some_and(|len| len > max_bytes as u64)
+  {
     return String::new();
-  };
-  if bytes.is_empty() || bytes.len() > max_bytes {
+  }
+  let mut bytes = Vec::new();
+  loop {
+    match resp.chunk().await {
+      Ok(Some(chunk)) if chunk.len() <= max_bytes.saturating_sub(bytes.len()) => {
+        bytes.extend_from_slice(&chunk);
+      }
+      Ok(None) => break,
+      _ => return String::new(),
+    }
+  }
+  if bytes.is_empty() {
     return String::new();
   }
   format!("data:{safe_mime};base64,{}", STANDARD.encode(&bytes))
@@ -688,8 +758,14 @@ fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
   let base = clean.split('-').next().unwrap_or(clean);
   let mut parts = base.split('.');
   let maj = parts.next()?.parse::<u64>().ok()?;
-  let min = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-  let pat = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+  let min = parts
+    .next()
+    .and_then(|s| s.parse::<u64>().ok())
+    .unwrap_or(0);
+  let pat = parts
+    .next()
+    .and_then(|s| s.parse::<u64>().ok())
+    .unwrap_or(0);
   Some((maj, min, pat))
 }
 
@@ -718,7 +794,12 @@ fn sponsor_matches_client(it: &SponsorItem) -> bool {
   true
 }
 
-fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64) -> SponsorsPayload {
+fn sanitize_sponsors(
+  val: &Value,
+  version: i64,
+  updated_at_ms: i64,
+  configured_base: &str,
+) -> SponsorsPayload {
   let enabled = val
     .get("enabled")
     .and_then(|v| v.as_bool())
@@ -781,7 +862,10 @@ fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64) -> SponsorsP
             &mut it.desktop_banner_url,
             &mut it.desktop_banner_en_url,
           ] {
-            if !u.is_empty() && !is_safe_data_image_url(u) && !is_safe_http_url(u) {
+            if !u.is_empty()
+              && !is_safe_data_image_url(u)
+              && !is_safe_sponsor_image_url(u, configured_base)
+            {
               u.clear();
             }
           }
@@ -819,7 +903,11 @@ fn sanitize_sponsors(val: &Value, version: i64, updated_at_ms: i64) -> SponsorsP
     .unwrap_or(6);
 
   if carousel_order != "manual" {
-    items.sort_by(|a, b| b.featured.cmp(&a.featured).then_with(|| b.weight.cmp(&a.weight)));
+    items.sort_by(|a, b| {
+      b.featured
+        .cmp(&a.featured)
+        .then_with(|| b.weight.cmp(&a.weight))
+    });
   }
 
   let visibility = val
@@ -980,8 +1068,14 @@ pub async fn fetch_sponsors(
   };
 
   let version = body.get("version").and_then(|v| v.as_i64()).unwrap_or(0);
-  let updated_at_ms = body.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
-  let raw_payload = body.get("rawPayload").and_then(|v| v.as_str()).unwrap_or("");
+  let updated_at_ms = body
+    .get("updatedAtMs")
+    .and_then(|v| v.as_i64())
+    .unwrap_or(0);
+  let raw_payload = body
+    .get("rawPayload")
+    .and_then(|v| v.as_str())
+    .unwrap_or("");
   let signature = body.get("signature").and_then(|v| v.as_str()).unwrap_or("");
 
   let require_sig = is_official && !PRO_PUBLIC_KEY_B64.trim().is_empty();
@@ -1009,7 +1103,7 @@ pub async fn fetch_sponsors(
     body.get("sponsors").cloned().unwrap_or_else(|| json!({}))
   };
 
-  let mut payload = sanitize_sponsors(&sponsors_val, version, updated_at_ms);
+  let mut payload = sanitize_sponsors(&sponsors_val, version, updated_at_ms, &base_url);
   let mut has_missing_images = false;
   let mut inlined_cache: std::collections::HashMap<String, String> =
     std::collections::HashMap::new();
@@ -1033,7 +1127,7 @@ pub async fn fetch_sponsors(
         *field = cached.clone();
       } else {
         let orig = field.clone();
-        let res = inline_sponsor_image_if_remote(&orig, max_bytes).await;
+        let res = inline_sponsor_image_if_remote(&orig, max_bytes, &base_url).await;
         let resolved = if res.is_empty() {
           has_missing_images = true;
           prev_images
@@ -1133,13 +1227,20 @@ impl AnnouncementsPayload {
   }
 }
 
+fn sanitize_announcement_link(item: &mut AnnouncementItem) {
+  if !item.action_url.is_empty() && !is_safe_external_link_url(&item.action_url) {
+    item.action_url.clear();
+  }
+}
+
 struct AnnouncementsCacheEntry {
   cache_key: String,
   fetched_at: Instant,
   payload: AnnouncementsPayload,
 }
 
-static ANNOUNCEMENTS_CACHE: OnceCell<Mutex<Option<AnnouncementsCacheEntry>>> = OnceCell::const_new();
+static ANNOUNCEMENTS_CACHE: OnceCell<Mutex<Option<AnnouncementsCacheEntry>>> =
+  OnceCell::const_new();
 
 pub async fn fetch_announcements(
   fallback_url: Option<&str>,
@@ -1185,13 +1286,14 @@ pub async fn fetch_announcements(
     .and_then(|v| serde_json::from_value(v.clone()).ok())
     .unwrap_or_default();
   for it in &mut items {
-    if !it.action_url.is_empty() && !is_safe_external_link_url(&it.action_url) {
-      it.action_url.clear();
-    }
+    sanitize_announcement_link(it);
   }
   let payload = AnnouncementsPayload {
     version: body.get("version").and_then(|v| v.as_i64()).unwrap_or(0),
-    updated_at_ms: body.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0),
+    updated_at_ms: body
+      .get("updatedAtMs")
+      .and_then(|v| v.as_i64())
+      .unwrap_or(0),
     items,
     extra: collect_extra_fields(&body, &["ok", "version", "updatedAtMs", "items"]),
   };
@@ -1306,12 +1408,7 @@ pub async fn fetch_current_lottery(
   let unclaimed_count = body
     .get("unclaimedCount")
     .and_then(|v| v.as_i64())
-    .unwrap_or_else(|| {
-      my_wins
-        .iter()
-        .filter(|w| w.status == "issued")
-        .count() as i64
-    });
+    .unwrap_or_else(|| my_wins.iter().filter(|w| w.status == "issued").count() as i64);
 
   let mut rounds: Vec<LotteryRoundEntry> = body
     .get("rounds")
@@ -1338,8 +1435,14 @@ pub async fn fetch_current_lottery(
     .get("needEmailBind")
     .and_then(|v| v.as_bool())
     .unwrap_or(false);
-  let joined = body.get("joined").and_then(|v| v.as_bool()).unwrap_or(false);
-  let eligible = body.get("eligible").and_then(|v| v.as_bool()).unwrap_or(false);
+  let joined = body
+    .get("joined")
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+  let eligible = body
+    .get("eligible")
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
   let ineligible_reason = body
     .get("ineligibleReason")
     .and_then(|v| v.as_str())
@@ -1409,10 +1512,7 @@ pub async fn fetch_current_lottery(
   payload
 }
 
-pub async fn fetch_my_wins(
-  fallback_url: Option<&str>,
-  token: Option<&str>,
-) -> MyWinsPayload {
+pub async fn fetch_my_wins(fallback_url: Option<&str>, token: Option<&str>) -> MyWinsPayload {
   let Some((base_url, _)) = resolve_welfare_base_url(fallback_url) else {
     return MyWinsPayload::empty();
   };
@@ -1466,8 +1566,8 @@ pub async fn claim_lottery_win(
   token: &str,
   win_id: &str,
 ) -> Result<LotteryWinItem, String> {
-  let clean_base = is_allowed_server_base(base_url)
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_id = win_id.trim();
   if clean_id.is_empty()
     || clean_id.len() > 128
@@ -1486,39 +1586,28 @@ pub async fn claim_lottery_win(
     .bearer_auth(token.trim())
     .send()
     .await
-    .map_err(|e| format!("领取奖品失败: {e}"))?;
+    .map_err(|e| format!("领取奖品失败: {}", e.without_url()))?;
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
     return Err(extract_api_error(status, &text));
   }
-  let val: Value = serde_json::from_str(&text)
-    .map_err(|_| "领奖响应解析失败".to_string())?;
+  let val: Value = serde_json::from_str(&text).map_err(|_| "领奖响应解析失败".to_string())?;
   invalidate_lottery_cache().await;
   let win_val = val
     .get("win")
     .cloned()
     .ok_or_else(|| "领奖响应缺少奖品信息".to_string())?;
-  let mut win: LotteryWinItem = serde_json::from_value(win_val)
-    .map_err(|_| "奖品数据解析失败".to_string())?;
+  let mut win: LotteryWinItem =
+    serde_json::from_value(win_val).map_err(|_| "奖品数据解析失败".to_string())?;
   if !win.link_url.is_empty() && !is_safe_external_link_url(&win.link_url) {
     win.link_url.clear();
   }
   Ok(win)
 }
 
-fn extract_api_error(status: reqwest::StatusCode, body: &str) -> String {
-  if let Ok(val) = serde_json::from_str::<Value>(body) {
-    if let Some(msg) = val
-      .get("message")
-      .and_then(|v| v.as_str())
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-    {
-      return msg.to_string();
-    }
-  }
-  format!("请求失败 ({})", status.as_u16())
+fn extract_api_error(status: reqwest::StatusCode, _body: &str) -> String {
+  format!("网络请求失败: HTTP {}", status.as_u16())
 }
 
 pub async fn join_lottery(
@@ -1526,8 +1615,8 @@ pub async fn join_lottery(
   token: &str,
   round_id: Option<String>,
 ) -> Result<LotteryJoinResult, String> {
-  let clean_base = is_allowed_server_base(base_url)
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let client = shared_http_client()?;
   let url = format!("{clean_base}/v1/lottery/join");
   let resp = client
@@ -1538,14 +1627,13 @@ pub async fn join_lottery(
     .json(&json!({ "roundId": round_id }))
     .send()
     .await
-    .map_err(|e| format!("报名请求失败: {e}"))?;
+    .map_err(|e| format!("报名请求失败: {}", e.without_url()))?;
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
     return Err(extract_api_error(status, &text));
   }
-  let val: Value = serde_json::from_str(&text)
-    .map_err(|_| "报名响应解析失败".to_string())?;
+  let val: Value = serde_json::from_str(&text).map_err(|_| "报名响应解析失败".to_string())?;
   invalidate_lottery_cache().await;
   Ok(LotteryJoinResult {
     round_id: val
@@ -1573,9 +1661,11 @@ pub struct TurnstilePublicConfig {
   pub widget_base_url: String,
 }
 
-pub async fn fetch_server_turnstile_config(base_url: &str) -> Result<TurnstilePublicConfig, String> {
-  let clean_base = is_allowed_server_base(base_url)
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+pub async fn fetch_server_turnstile_config(
+  base_url: &str,
+) -> Result<TurnstilePublicConfig, String> {
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let parsed = Url::parse(&clean_base).map_err(|_| "服务端地址无效".to_string())?;
   let server_origin = parsed.origin().ascii_serialization();
   let widget_base_url = format!("{clean_base}/v1/auth/turnstile");
@@ -1586,7 +1676,7 @@ pub async fn fetch_server_turnstile_config(base_url: &str) -> Result<TurnstilePu
     .timeout(Duration::from_secs(8))
     .send()
     .await
-    .map_err(|e| format!("读取服务端验证配置失败: {e}"))?;
+    .map_err(|e| format!("读取服务端验证配置失败: {}", e.without_url()))?;
   if !resp.status().is_success() {
     return Ok(TurnstilePublicConfig {
       server_origin,
@@ -1633,19 +1723,21 @@ pub async fn send_account_email_code(
   email: &str,
   turnstile_token: Option<&str>,
 ) -> Result<String, String> {
-  static LOCAL_EMAIL_COOLDOWN: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-    OnceLock::new();
+  static LOCAL_EMAIL_COOLDOWN: OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+  > = OnceLock::new();
   const COOLDOWN_WINDOW: Duration = Duration::from_secs(60);
 
-  let clean_base = is_allowed_server_base(base_url)
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();
   if clean_email.is_empty() {
     return Err("请输入邮箱地址".to_string());
   }
   let cd_key = clean_email.to_ascii_lowercase();
   {
-    let map = LOCAL_EMAIL_COOLDOWN.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let map =
+      LOCAL_EMAIL_COOLDOWN.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(mut guard) = map.lock() {
       guard.retain(|_, ts| ts.elapsed() < COOLDOWN_WINDOW);
       if let Some(last) = guard.get(&cd_key) {
@@ -1671,7 +1763,7 @@ pub async fn send_account_email_code(
     .json(&payload)
     .send()
     .await
-    .map_err(|e| format!("发送验证码失败: {e}"))?;
+    .map_err(|e| format!("发送验证码失败: {}", e.without_url()))?;
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
@@ -1683,11 +1775,7 @@ pub async fn send_account_email_code(
   {
     guard.insert(cd_key, std::time::Instant::now());
   }
-  let msg = serde_json::from_str::<Value>(&text)
-    .ok()
-    .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(ToString::to_string))
-    .unwrap_or_else(|| "验证码已发送到你的邮箱".to_string());
-  Ok(msg)
+  Ok("验证码已发送到你的邮箱".to_string())
 }
 
 pub async fn bind_account_email(
@@ -1696,8 +1784,8 @@ pub async fn bind_account_email(
   email: &str,
   code: &str,
 ) -> Result<String, String> {
-  let clean_base = is_allowed_server_base(base_url)
-    .ok_or_else(|| "服务端地址无效".to_string())?;
+  let (clean_base, _) =
+    resolve_welfare_base_url(Some(base_url)).ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();
   let clean_code = code.trim();
   if clean_email.is_empty() || clean_code.is_empty() {
@@ -1712,7 +1800,7 @@ pub async fn bind_account_email(
     .json(&json!({ "email": clean_email, "code": clean_code }))
     .send()
     .await
-    .map_err(|e| format!("绑定邮箱失败: {e}"))?;
+    .map_err(|e| format!("绑定邮箱失败: {}", e.without_url()))?;
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if !status.is_success() {
@@ -1788,7 +1876,11 @@ mod tests {
     assert!(hit.enabled);
     assert_eq!(hit.items.len(), 1);
 
-    assert!(!fallback_cached_sponsors(&lock, "https://api.diehao.top|tok1|zh-CN", 0).await.enabled);
+    assert!(
+      !fallback_cached_sponsors(&lock, "https://api.diehao.top|tok1|zh-CN", 0)
+        .await
+        .enabled
+    );
 
     let expired_payload = sample_payload(now_ms_i64() - 1000);
     lock.lock().await.as_mut().unwrap().payload = expired_payload;
@@ -1822,9 +1914,7 @@ mod tests {
       "updatedAtMs": 1234
     });
     let mut item: AnnouncementItem = serde_json::from_value(raw).unwrap();
-    if !item.action_url.is_empty() && !is_safe_external_link_url(&item.action_url) {
-      item.action_url.clear();
-    }
+    sanitize_announcement_link(&mut item);
     assert_eq!(item.id, "ann-1");
     assert_eq!(item.display_mode, "modal");
     assert!(item.pinned);
@@ -1832,12 +1922,285 @@ mod tests {
   }
 
   #[test]
-  fn chinese_locale_tag_matches_simplified_and_traditional_only() {
-    for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-SG", "zh-Hans", "zh-TW", "zh_TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "ZH-hk"] {
-      assert!(is_chinese_locale_tag(tag), "expected Chinese locale for {tag}");
+  fn welfare_context_requires_explicit_self_hosted_config() {
+    let none = (None, None);
+    assert_eq!(
+      configured_welfare_context(
+        false,
+        "https://self.example",
+        "synthetic-sync",
+        "https://other.example",
+        "synthetic-acct"
+      ),
+      none
+    );
+    assert_eq!(
+      configured_welfare_context(true, "", "", "https://other.example", "synthetic-acct"),
+      none
+    );
+    for bad in [
+      "http://public.example",
+      "https://api.diehao.top",
+      "https://api.diehao.top.",
+      "https://diehao.top",
+      "https://ldjx7.dpdns.org",
+      "https://x.example/?test=1",
+      "https://x.example/#",
+      "https://test:x@x.example/",
+      "javascript:alert(1)",
+      "https://x.example/\n",
+      "https://x.example\\bad",
+    ] {
+      assert!(
+        resolve_welfare_base_url(Some(bad)).is_none(),
+        "rejected URL: {bad:?}"
+      );
     }
-    for tag in ["", "   ", "en", "en-US", "ja-JP", "ko-KR", "fr-FR", "de_DE.UTF-8", "C", "POSIX", "zhx"] {
-      assert!(!is_chinese_locale_tag(tag), "expected English fallback for {tag}");
+    assert!(resolve_welfare_base_url(None).is_none());
+    assert!(resolve_welfare_base_url(Some("http://127.0.0.1:1234/")).is_some());
+    assert_eq!(
+      configured_welfare_context(
+        true,
+        "https://self.example/api/",
+        "",
+        "https://self.example:443/other",
+        "synthetic-acct"
+      ),
+      (
+        Some("https://self.example/api".into()),
+        Some("synthetic-acct".into())
+      )
+    );
+  }
+
+  #[test]
+  fn welfare_bearer_never_crosses_scheme_host_or_port() {
+    for other in [
+      "https://other.example",
+      "https://self.example:444",
+      "http://self.example",
+      "https://self.example.other",
+    ] {
+      let (base, token) =
+        configured_welfare_context(true, "https://self.example", "", other, "synthetic-other");
+      assert_eq!(base.as_deref(), Some("https://self.example"));
+      assert!(token.is_none());
+      let (_, token) = configured_welfare_context(
+        true,
+        "https://self.example",
+        "synthetic-sync",
+        other,
+        "synthetic-other",
+      );
+      assert_eq!(token.as_deref(), Some("synthetic-sync"));
+    }
+    assert!(resolve_same_origin_token(
+      Some("https://self.example"),
+      Some("synthetic"),
+      "https://other.example"
+    )
+    .is_none());
+    assert!(resolve_same_origin_token(
+      Some("https://self.example"),
+      Some("synthetic\ninvalid"),
+      "https://self.example"
+    )
+    .is_none());
+  }
+
+  #[tokio::test]
+  async fn welfare_unconfigured_reads_return_empty_without_credentials() {
+    assert!(!fetch_sponsors(None, Some("synthetic"), true).await.enabled);
+    assert!(fetch_announcements(None, "test", true)
+      .await
+      .items
+      .is_empty());
+    assert!(
+      !fetch_current_lottery(None, Some("synthetic"), true)
+        .await
+        .logged_in
+    );
+    assert!(!fetch_my_wins(None, Some("synthetic")).await.logged_in);
+  }
+
+  #[tokio::test]
+  async fn welfare_post_refuses_redirect_and_never_contacts_second_origin() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source_base = format!("http://{}", listener.local_addr().unwrap());
+    let target_url = format!("http://{}/receive", second.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let mut bytes = Vec::new();
+      let mut chunk = [0u8; 1024];
+      while !bytes.windows(4).any(|w| w == b"\r\n\r\n") && bytes.len() < 16_384 {
+        let n = stream.read(&mut chunk).await.unwrap();
+        if n == 0 {
+          break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+      }
+      let headers = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+      assert!(
+        headers.starts_with("post /v1/lottery/join "),
+        "expected join POST"
+      );
+      assert!(
+        headers.contains("authorization: bearer synthetic-only-test"),
+        "expected local test bearer"
+      );
+      stream.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    });
+    let second_contact = tokio::spawn(async move {
+      tokio::time::timeout(Duration::from_secs(2), second.accept())
+        .await
+        .is_ok()
+    });
+    let result = join_lottery(&source_base, "synthetic-only-test", None).await;
+    assert!(matches!(result, Err(ref message) if message.contains("307")));
+    server.await.unwrap();
+    assert!(
+      !second_contact.await.unwrap(),
+      "redirected endpoint must not be contacted at all"
+    );
+  }
+
+  #[tokio::test]
+  async fn welfare_sponsor_fetch_omits_cross_origin_artwork() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source_base = format!("http://{}", listener.local_addr().unwrap());
+    let body = json!({
+      "version": 1,
+      "sponsors": {
+        "enabled": true,
+        "items": [{
+          "id": "synthetic-image", "name": "Test", "linkUrl": "https://example.test",
+          "logoUrl": format!("http://{}/tracking.png", second.local_addr().unwrap())
+        }]
+      }
+    })
+    .to_string();
+    let server = tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let mut bytes = Vec::new();
+      let mut chunk = [0u8; 1024];
+      while !bytes.windows(4).any(|w| w == b"\r\n\r\n") && bytes.len() < 16_384 {
+        let n = stream.read(&mut chunk).await.unwrap();
+        if n == 0 {
+          break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+      }
+      assert!(String::from_utf8_lossy(&bytes).starts_with("GET /v1/sponsors/latest "));
+      let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+      stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let second_contact = tokio::spawn(async move {
+      tokio::time::timeout(Duration::from_secs(2), second.accept())
+        .await
+        .is_ok()
+    });
+    let result = fetch_sponsors(Some(&source_base), Some("synthetic-only-test"), true).await;
+    assert_eq!(result.items.len(), 1);
+    assert!(result.items[0].logo_url.is_empty());
+    server.await.unwrap();
+    assert!(
+      !second_contact.await.unwrap(),
+      "cross-origin artwork must not be fetched"
+    );
+  }
+
+  #[test]
+  fn welfare_server_error_does_not_echo_sensitive_content() {
+    let message = extract_api_error(
+      reqwest::StatusCode::BAD_REQUEST,
+      r#"{"message":"synthetic-secret-do-not-echo"}"#,
+    );
+    assert!(message.contains("400"));
+    assert!(!message.contains("synthetic-secret"));
+  }
+
+  #[test]
+  fn sponsor_images_and_announcement_links_are_restricted() {
+    let base = "https://self.example";
+    assert!(is_safe_sponsor_image_url(
+      "https://self.example:443/p.png",
+      base
+    ));
+    for bad in [
+      "https://tracker.example/a.png",
+      "https://self.example:444/a.png",
+      "http://self.example/a.png",
+      "https://me@self.example/a.png",
+      "data:image/svg+xml,<svg/>",
+    ] {
+      assert!(!is_safe_sponsor_image_url(bad, base));
+    }
+    for bad in [
+      "javascript:alert(1)",
+      "data:text/html,malicious",
+      "http://other.example",
+      "//other.example",
+      "https://fake:secret@host.example",
+      "https://host.example/\n",
+    ] {
+      let mut item = AnnouncementItem {
+        title: "<img onerror=alert(1)>".into(),
+        body: "<script>alert(1)</script>".into(),
+        action_url: bad.into(),
+        ..Default::default()
+      };
+      sanitize_announcement_link(&mut item);
+      assert!(item.action_url.is_empty());
+      // Text remains literal for escaped rendering, not interpreted as HTML.
+      assert_eq!(item.title, "<img onerror=alert(1)>");
+    }
+    assert!(is_safe_external_link_url("https://self.example/read"));
+  }
+
+  #[test]
+  fn chinese_locale_tag_matches_simplified_and_traditional_only() {
+    for tag in [
+      "zh",
+      "zh-CN",
+      "zh_CN.UTF-8",
+      "zh-SG",
+      "zh-Hans",
+      "zh-TW",
+      "zh_TW",
+      "zh-HK",
+      "zh-MO",
+      "zh-Hant",
+      "zh-Hant-TW",
+      "ZH-hk",
+    ] {
+      assert!(
+        is_chinese_locale_tag(tag),
+        "expected Chinese locale for {tag}"
+      );
+    }
+    for tag in [
+      "",
+      "   ",
+      "en",
+      "en-US",
+      "ja-JP",
+      "ko-KR",
+      "fr-FR",
+      "de_DE.UTF-8",
+      "C",
+      "POSIX",
+      "zhx",
+    ] {
+      assert!(
+        !is_chinese_locale_tag(tag),
+        "expected English fallback for {tag}"
+      );
     }
   }
 }

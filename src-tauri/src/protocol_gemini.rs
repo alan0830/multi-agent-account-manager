@@ -1,6 +1,6 @@
 use crate::protocol_client::{
-  build_protocol_http_client, extract_markdown_media, format_reqwest_error, ProtocolOutcome,
-  ProtocolReply, CHROME_UA, DirectUploadAttachment,
+  build_protocol_http_client, extract_markdown_media, format_reqwest_error, DirectUploadAttachment,
+  ProtocolOutcome, ProtocolReply, CHROME_UA,
 };
 use crate::storage::GroupMediaAttachment;
 use base64::Engine as _;
@@ -167,11 +167,11 @@ fn psid_hash(cookie_header: &str) -> Option<String> {
 fn load_persisted_rotated_1psidts(profile_dir: &Path, cookie_header: &str) -> Option<String> {
   let expected_hash = psid_hash(cookie_header)?;
   let parsed = match crate::storage::credential_protection::read_json::<PersistedGeminiRotatedCookie>(
-    &profile_dir.join(GEMINI_ROTATED_COOKIE_FILE)
+    &profile_dir.join(GEMINI_ROTATED_COOKIE_FILE),
   ) {
     Ok(parsed) => parsed?,
     Err(error) => {
-      eprintln!("[gemini] 無法讀取本機 Cookie 快取：{error}");
+      crate::safe_runtime_eprintln!("[gemini] 無法讀取本機 Cookie 快取：{error}");
       return None;
     }
   };
@@ -181,11 +181,7 @@ fn load_persisted_rotated_1psidts(profile_dir: &Path, cookie_header: &str) -> Op
   Some(parsed.secure_1psidts)
 }
 
-fn save_persisted_rotated_1psidts(
-  profile_dir: &Path,
-  cookie_header: &str,
-  new_1psidts: &str,
-) {
+fn save_persisted_rotated_1psidts(profile_dir: &Path, cookie_header: &str, new_1psidts: &str) {
   let clean_ts = new_1psidts.trim();
   if clean_ts.is_empty() {
     return;
@@ -203,7 +199,7 @@ fn save_persisted_rotated_1psidts(
   };
   let final_path = profile_dir.join(GEMINI_ROTATED_COOKIE_FILE);
   if let Err(error) = crate::storage::credential_protection::write_json(&final_path, &payload) {
-    eprintln!("[gemini] 無法儲存本機 Cookie 快取：{error}");
+    crate::safe_runtime_eprintln!("[gemini] 無法儲存本機 Cookie 快取：{error}");
   }
 }
 
@@ -284,7 +280,9 @@ pub fn save_persisted_auth_user_for_psid(
 pub fn clear_persisted_state(profile_dir: &Path, account_uuid: &str) {
   invalidate_account_caches(account_uuid);
   reset_keepalive_backoff(account_uuid);
-  let _ = crate::storage::credential_protection::remove_file(&profile_dir.join(GEMINI_ROTATED_COOKIE_FILE));
+  let _ = crate::storage::credential_protection::remove_file(
+    &profile_dir.join(GEMINI_ROTATED_COOKIE_FILE),
+  );
 }
 
 pub fn effective_cookie_header(profile_dir: &Path, raw_cookie: &str) -> String {
@@ -396,7 +394,7 @@ pub fn extract_avatar_url(html: &str) -> Option<String> {
     let start = offset + pos;
     let slice = &html[start..];
     let end = slice
-      .find(|c: char| matches!(c, '"' | '\'' | '\\' | '<' | '>' | ' ' | '\n' | '\r' | ','))
+      .find(['"', '\'', '\\', '<', '>', ' ', '\n', '\r', ','])
       .unwrap_or(slice.len());
     let candidate = slice[..end].trim();
     if candidate.len() > marker.len() + 6 && candidate.len() < 400 {
@@ -491,9 +489,7 @@ pub async fn keepalive_rotate_once(
   if !has_gemini_auth_cookie(raw_cookie_header) {
     invalidate_account_caches(account_uuid);
     set_keepalive_pause(account_uuid, u64::MAX);
-    return GeminiRotateOutcome::AuthFailed(
-      "缺少 __Secure-1PSID，停止自动保活".to_string(),
-    );
+    return GeminiRotateOutcome::AuthFailed("缺少 __Secure-1PSID，停止自动保活".to_string());
   }
   let fp = cookie_fingerprint(raw_cookie_header);
   let mem_rotated = sessions_map().lock().ok().and_then(|g| {
@@ -556,7 +552,9 @@ pub async fn resolve_session_info(
   }
 
   let fp = cookie_fingerprint(cookie_header);
-  let proxy_key = proxy_url.map(|u| u.as_str().to_string()).unwrap_or_default();
+  let proxy_key = proxy_url
+    .map(|u| u.as_str().to_string())
+    .unwrap_or_default();
   let auth_user = load_persisted_auth_user(profile_dir, cookie_header);
   let now_ms = now_ms_u64();
 
@@ -788,10 +786,7 @@ async fn upload_attachment(
 ) -> Result<(String, String), String> {
   let bytes = read_attachment_bytes(att)?;
   let boundary = format!("----DiehaoGeminiUpload{}", Uuid::new_v4().simple());
-  let safe_name = att
-    .name
-    .replace('"', "_")
-    .replace(['\r', '\n'], " ");
+  let safe_name = att.name.replace('"', "_").replace(['\r', '\n'], " ");
   let mime = if att.mime_type.trim().is_empty() {
     "application/octet-stream"
   } else {
@@ -827,7 +822,13 @@ async fn upload_attachment(
     .body(body)
     .send()
     .await
-    .map_err(|e| format!("上传附件「{}」到 Gemini 失败: {}", att.name, format_reqwest_error(&e)))?;
+    .map_err(|e| {
+      format!(
+        "上传附件「{}」到 Gemini 失败: {}",
+        att.name,
+        format_reqwest_error(&e)
+      )
+    })?;
   let status = resp.status().as_u16();
   let txt = resp
     .text()
@@ -912,10 +913,18 @@ pub fn parse_stream_generate_frames(raw: &str) -> GeminiParsedFrame {
         continue;
       };
       if let Some(meta_arr) = inner.get(1).and_then(Value::as_array) {
-        if let Some(cid) = meta_arr.first().and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(cid) = meta_arr
+          .first()
+          .and_then(Value::as_str)
+          .filter(|s| !s.is_empty())
+        {
           parsed.cid = Some(cid.to_string());
         }
-        if let Some(rid) = meta_arr.get(1).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(rid) = meta_arr
+          .get(1)
+          .and_then(Value::as_str)
+          .filter(|s| !s.is_empty())
+        {
           parsed.rid = Some(rid.to_string());
         }
       }
@@ -927,7 +936,11 @@ pub fn parse_stream_generate_frames(raw: &str) -> GeminiParsedFrame {
       else {
         continue;
       };
-      if let Some(rcid) = cand.first().and_then(Value::as_str).filter(|s| !s.is_empty()) {
+      if let Some(rcid) = cand
+        .first()
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+      {
         parsed.rcid = Some(rcid.to_string());
       }
       if let Some(raw_txt) = cand
@@ -1017,6 +1030,8 @@ pub fn parse_stream_generate_frames(raw: &str) -> GeminiParsedFrame {
   parsed
 }
 
+// Keep the upstream-facing Gemini protocol adapter signature shared by direct/group execution paths.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply(
   profile_dir: &Path,
   account_uuid: &str,
@@ -1027,22 +1042,23 @@ pub async fn send_and_stream_reply(
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
-  let session = match resolve_session_info(profile_dir, account_uuid, proxy_url, cookie_header, false).await {
-    ProtocolOutcome::Ok(s) => s,
-    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
-    ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
-    ProtocolOutcome::NeedsApproval {
-      partial_text,
-      thread_url,
-      approval,
-    } => {
-      return ProtocolOutcome::NeedsApproval {
+  let session =
+    match resolve_session_info(profile_dir, account_uuid, proxy_url, cookie_header, false).await {
+      ProtocolOutcome::Ok(s) => s,
+      ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+      ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
+      ProtocolOutcome::NeedsApproval {
         partial_text,
         thread_url,
         approval,
-      };
-    }
-  };
+      } => {
+        return ProtocolOutcome::NeedsApproval {
+          partial_text,
+          thread_url,
+          approval,
+        };
+      }
+    };
 
   let client = match build_protocol_http_client(proxy_url, 150) {
     Ok(c) => c,
@@ -1117,7 +1133,10 @@ pub async fn send_and_stream_reply(
     ORIGIN,
     HeaderValue::from_static("https://gemini.google.com"),
   );
-  h.insert(REFERER, HeaderValue::from_static("https://gemini.google.com/"));
+  h.insert(
+    REFERER,
+    HeaderValue::from_static("https://gemini.google.com/"),
+  );
   h.insert(
     HeaderName::from_static("x-same-domain"),
     HeaderValue::from_static("1"),
@@ -1196,14 +1215,10 @@ pub async fn send_and_stream_reply(
   let final_parsed = parse_stream_generate_frames(&full_raw);
   if final_parsed.auth_error {
     invalidate_account_caches(account_uuid);
-    return ProtocolOutcome::NeedsAuth(
-      "Gemini 返回认证失效，请重新导入 Cookie".to_string(),
-    );
+    return ProtocolOutcome::NeedsAuth("Gemini 返回认证失效，请重新导入 Cookie".to_string());
   }
   if final_parsed.rate_limited {
-    return ProtocolOutcome::FallbackWebView(
-      "Gemini 当前限流中，请稍后再试".to_string(),
-    );
+    return ProtocolOutcome::FallbackWebView("Gemini 当前限流中，请稍后再试".to_string());
   }
   let final_text = final_parsed
     .text
@@ -1257,22 +1272,28 @@ mod tests {
       extract_cookie_value(&merged, "__Secure-1PSID").as_deref(),
       Some("psid_123")
     );
-    assert_eq!(
-      extract_cookie_value(&merged, "NID").as_deref(),
-      Some("999")
-    );
+    assert_eq!(extract_cookie_value(&merged, "NID").as_deref(), Some("999"));
   }
 
   #[test]
   fn html_session_token_and_email_extraction_work() {
     let html = r#"<script>window.WIZ_global_data = {"SNlM0e":"AJv123456:999","cfb2h":"boq_assistant-bard-web-server_20260101.00_p0","FdrFJe":"-1234567890","oPEP7c":"tester@gmail.com"};</script><img src="https://lh3.googleusercontent.com/a/ACg8ocAvatar123=s64-c">"#;
-    assert_eq!(extract_str_token(html, "SNlM0e").as_deref(), Some("AJv123456:999"));
+    assert_eq!(
+      extract_str_token(html, "SNlM0e").as_deref(),
+      Some("AJv123456:999")
+    );
     assert_eq!(
       extract_str_token(html, "cfb2h").as_deref(),
       Some("boq_assistant-bard-web-server_20260101.00_p0")
     );
-    assert_eq!(extract_str_token(html, "FdrFJe").as_deref(), Some("-1234567890"));
-    assert_eq!(extract_str_token(html, "oPEP7c").as_deref(), Some("tester@gmail.com"));
+    assert_eq!(
+      extract_str_token(html, "FdrFJe").as_deref(),
+      Some("-1234567890")
+    );
+    assert_eq!(
+      extract_str_token(html, "oPEP7c").as_deref(),
+      Some("tester@gmail.com")
+    );
     assert_eq!(
       extract_avatar_url(html).as_deref(),
       Some("https://lh3.googleusercontent.com/a/ACg8ocAvatar123=s64-c")
@@ -1285,7 +1306,11 @@ mod tests {
     assert_eq!(url, "gemini://c_abc/r_def/rc_ghi");
     assert_eq!(
       parse_thread_state(Some(&url)),
-      ("c_abc".to_string(), "r_def".to_string(), "rc_ghi".to_string())
+      (
+        "c_abc".to_string(),
+        "r_def".to_string(),
+        "rc_ghi".to_string()
+      )
     );
 
     let inner = json!([
@@ -1306,23 +1331,46 @@ mod tests {
         null,
         null,
         null,
-        [null, null, null, null, null, null, null, [[[[null, null, null, [null, null, null, "https://lh3.googleusercontent.com/gg/GEN123"]]]]]]
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [[[[
+            null,
+            null,
+            null,
+            [
+              null,
+              null,
+              null,
+              "https://lh3.googleusercontent.com/gg/GEN123"
+            ]
+          ]]]]
+        ]
       ]]
     ])
     .to_string();
-    let frame = format!(")]}}'\n123\n{}\n", json!([["wrb.fr", null, inner]]).to_string());
+    let frame = format!(")]}}'\n123\n{}\n", json!([["wrb.fr", null, inner]]));
     let parsed = parse_stream_generate_frames(&frame);
     assert_eq!(parsed.cid.as_deref(), Some("c_abc"));
     assert_eq!(parsed.rid.as_deref(), Some("r_def"));
     assert_eq!(parsed.rcid.as_deref(), Some("rc_ghi"));
     assert_eq!(parsed.text.as_deref(), Some("你好，我是 Gemini！"));
     assert_eq!(parsed.media.len(), 1);
-    assert_eq!(parsed.media[0].url, "https://lh3.googleusercontent.com/gg/GEN123");
+    assert_eq!(
+      parsed.media[0].url,
+      "https://lh3.googleusercontent.com/gg/GEN123"
+    );
   }
 
   #[test]
   fn persisted_rotated_cookie_matches_psid_and_backoff_works() {
-    let dir = std::env::temp_dir().join(format!("gemini_keepalive_test_{}", Uuid::new_v4().simple()));
+    let dir =
+      std::env::temp_dir().join(format!("gemini_keepalive_test_{}", Uuid::new_v4().simple()));
     let uid = "acc-gemini-test-1";
     let base = "__Secure-1PSID=psid_alpha; __Secure-1PSIDTS=old_ts_0; NID=123";
     save_persisted_rotated_1psidts(&dir, base, "rotated_ts_1");
@@ -1513,7 +1561,10 @@ pub mod desktop_browser_login {
   fn is_gemini_page_url(raw: &str) -> bool {
     Url::parse(raw)
       .ok()
-      .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("gemini.google.com")))
+      .and_then(|u| {
+        u.host_str()
+          .map(|h| h.eq_ignore_ascii_case("gemini.google.com"))
+      })
       .unwrap_or(false)
   }
 
@@ -1533,9 +1584,8 @@ pub mod desktop_browser_login {
     #[cfg(target_os = "macos")]
     {
       let home = user_home_dir()?;
-      let plist = home.join(
-        "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist",
-      );
+      let plist = home
+        .join("Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist");
       if !plist.is_file() {
         return None;
       }
@@ -1624,9 +1674,11 @@ pub mod desktop_browser_login {
   fn browser_matches_default(spec: &BrowserSpec, default_hint: &str) -> bool {
     let h = default_hint.to_ascii_lowercase();
     match spec.id {
-      "chrome" => h.contains("com.google.chrome") && !h.contains("beta") && !h.contains("canary")
-        || h == "chrome"
-        || h.contains("google-chrome"),
+      "chrome" => {
+        h.contains("com.google.chrome") && !h.contains("beta") && !h.contains("canary")
+          || h == "chrome"
+          || h.contains("google-chrome")
+      }
       "chrome-beta" => h.contains("chrome.beta") || h.contains("chrome-beta"),
       "chrome-canary" => h.contains("chrome.canary") || h.contains("chrome-canary"),
       "edge" => h.contains("edge"),
@@ -1732,7 +1784,11 @@ pub mod desktop_browser_login {
         for (id, display_name, rel) in [
           ("chrome", "Google Chrome", r"Google\Chrome\User Data"),
           ("edge", "Microsoft Edge", r"Microsoft\Edge\User Data"),
-          ("brave", "Brave Browser", r"BraveSoftware\Brave-Browser\User Data"),
+          (
+            "brave",
+            "Brave Browser",
+            r"BraveSoftware\Brave-Browser\User Data",
+          ),
           ("vivaldi", "Vivaldi", r"Vivaldi\User Data"),
         ] {
           let dir = base.join(rel);
@@ -1763,11 +1819,36 @@ pub mod desktop_browser_login {
     if let Some(home) = user_home_dir() {
       let cfg = home.join(".config");
       for (id, display_name, engine, dir) in [
-        ("chrome", "Google Chrome", BrowserEngine::Chromium, cfg.join("google-chrome")),
-        ("edge", "Microsoft Edge", BrowserEngine::Chromium, cfg.join("microsoft-edge")),
-        ("brave", "Brave Browser", BrowserEngine::Chromium, cfg.join("BraveSoftware/Brave-Browser")),
-        ("chromium", "Chromium", BrowserEngine::Chromium, cfg.join("chromium")),
-        ("firefox", "Firefox", BrowserEngine::Firefox, home.join(".mozilla/firefox")),
+        (
+          "chrome",
+          "Google Chrome",
+          BrowserEngine::Chromium,
+          cfg.join("google-chrome"),
+        ),
+        (
+          "edge",
+          "Microsoft Edge",
+          BrowserEngine::Chromium,
+          cfg.join("microsoft-edge"),
+        ),
+        (
+          "brave",
+          "Brave Browser",
+          BrowserEngine::Chromium,
+          cfg.join("BraveSoftware/Brave-Browser"),
+        ),
+        (
+          "chromium",
+          "Chromium",
+          BrowserEngine::Chromium,
+          cfg.join("chromium"),
+        ),
+        (
+          "firefox",
+          "Firefox",
+          BrowserEngine::Firefox,
+          home.join(".mozilla/firefox"),
+        ),
       ] {
         if dir.is_dir() {
           specs.push(BrowserSpec {
@@ -1781,7 +1862,13 @@ pub mod desktop_browser_login {
     }
 
     if let Some(hint) = detect_default_browser_hint() {
-      specs.sort_by_key(|s| if browser_matches_default(s, &hint) { 0u8 } else { 1u8 });
+      specs.sort_by_key(|s| {
+        if browser_matches_default(s, &hint) {
+          0u8
+        } else {
+          1u8
+        }
+      });
     }
     specs
   }
@@ -1847,7 +1934,9 @@ pub mod desktop_browser_login {
       }
     };
     conn
-      .query_row(sql, [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+      .query_row(sql, [], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+      })
       .ok()
   }
 
@@ -1952,14 +2041,21 @@ pub mod desktop_browser_login {
       Ok(out)
     }
 
-    pub fn read_keychain_secret(service: &str, account: &str, display_name: &str) -> Result<String, String> {
+    pub fn read_keychain_secret(
+      service: &str,
+      account: &str,
+      display_name: &str,
+    ) -> Result<String, String> {
       let out = std::process::Command::new("/usr/bin/security")
         .args(["find-generic-password", "-w", "-s", service, "-a", account])
         .output()
         .map_err(|e| format!("调用 macOS 钥匙串失败: {e}"))?;
       if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if stderr.contains("User interaction is not allowed") || stderr.contains("canceled") || stderr.contains("denied") {
+        if stderr.contains("User interaction is not allowed")
+          || stderr.contains("canceled")
+          || stderr.contains("denied")
+        {
           return Err(format!(
             "未获得 {display_name} 钥匙串访问权限，请在系统弹窗点击「允许」后重试，或点击下方「手动粘贴 Cookie」"
           ));
@@ -1983,34 +2079,12 @@ pub mod desktop_browser_login {
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
     use base64::Engine as _;
     use serde_json::Value;
-    use std::ffi::c_void;
     use std::path::Path;
 
-    #[repr(C)]
-    struct DataBlob {
-      cb_data: u32,
-      pb_data: *mut u8,
-    }
-
-    #[link(name = "crypt32")]
-    extern "system" {
-      fn CryptUnprotectData(
-        p_data_in: *mut DataBlob,
-        ppsz_data_descr: *mut *mut u16,
-        p_optional_entropy: *mut DataBlob,
-        pv_reserved: *mut c_void,
-        p_prompt_struct: *mut c_void,
-        dw_flags: u32,
-        p_data_out: *mut DataBlob,
-      ) -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-      fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
-    }
-
-    pub fn load_chromium_master_key(user_data_dir: &Path, display_name: &str) -> Result<[u8; 32], String> {
+    pub fn load_chromium_master_key(
+      user_data_dir: &Path,
+      display_name: &str,
+    ) -> Result<[u8; 32], String> {
       let local_state = user_data_dir.join("Local State");
       let raw = std::fs::read_to_string(&local_state)
         .map_err(|e| format!("读取 {display_name} Local State 失败: {e}"))?;
@@ -2025,42 +2099,15 @@ pub mod desktop_browser_login {
         .decode(enc_b64)
         .map_err(|e| format!("解码 {display_name} 密钥失败: {e}"))?;
       if decoded.len() <= 5 || &decoded[..5] != b"DPAPI" {
-        return Err(format!("{display_name} 密钥格式不受支持，请使用手动粘贴 Cookie"));
+        return Err(format!(
+          "{display_name} 密钥格式不受支持，请使用手动粘贴 Cookie"
+        ));
       }
-      let mut enc_bytes = decoded[5..].to_vec();
-      let mut in_blob = DataBlob {
-        cb_data: enc_bytes.len() as u32,
-        pb_data: enc_bytes.as_mut_ptr(),
-      };
-      let mut out_blob = DataBlob {
-        cb_data: 0,
-        pb_data: std::ptr::null_mut(),
-      };
-      let ok = unsafe {
-        CryptUnprotectData(
-          &mut in_blob,
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          std::ptr::null_mut(),
-          0,
-          &mut out_blob,
-        )
-      };
-      if ok == 0 || out_blob.pb_data.is_null() {
-        return Err(format!("解密 {display_name} DPAPI 密钥失败，请使用手动粘贴 Cookie"));
-      }
-      let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
-      let res = if slice.len() == 32 {
-        let mut key = [0u8; 32];
-        key.copy_from_slice(slice);
-        Ok(key)
-      } else {
-        Err(format!("{display_name} 主密钥长度异常"))
-      };
-      unsafe {
-        let _ = LocalFree(out_blob.pb_data as *mut c_void);
-      }
+      let mut raw = crate::storage::credential_protection::unprotect_raw_dpapi(&decoded[5..])
+        .map_err(|_| format!("解密 {display_name} DPAPI 密钥失败，请使用手动粘贴 Cookie"))?;
+      let res =
+        <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| format!("{display_name} 主密钥长度异常"));
+      raw.fill(0);
       res
     }
 
@@ -2140,7 +2187,11 @@ pub mod desktop_browser_login {
         obj.insert("domain".to_string(), Value::String(c.domain.clone()));
         obj.insert(
           "path".to_string(),
-          Value::String(if c.path.is_empty() { "/".to_string() } else { c.path.clone() }),
+          Value::String(if c.path.is_empty() {
+            "/".to_string()
+          } else {
+            c.path.clone()
+          }),
         );
         obj.insert("httpOnly".to_string(), Value::Bool(c.http_only));
         obj.insert("secure".to_string(), Value::Bool(c.secure));
@@ -2224,8 +2275,8 @@ pub mod desktop_browser_login {
           Message::Close(_) => return Err("CDP 连接已关闭".to_string()),
           _ => continue,
         };
-        let parsed: Value = serde_json::from_str(&text)
-          .map_err(|e| format!("解析 CDP 响应失败: {e}"))?;
+        let parsed: Value =
+          serde_json::from_str(&text).map_err(|e| format!("解析 CDP 响应失败: {e}"))?;
         if parsed.get("id").and_then(Value::as_i64) == Some(1) {
           if let Some(err) = parsed.get("error") {
             let msg = err
@@ -2365,7 +2416,9 @@ pub mod desktop_browser_login {
       let new_gemini = targets.iter().find(|t| {
         t.r#type == "page"
           && is_gemini_page_url(&t.url)
-          && !self.cdp_baseline_tabs.contains(&format!("{}|{}", t.id, t.url))
+          && !self
+            .cdp_baseline_tabs
+            .contains(&format!("{}|{}", t.id, t.url))
       });
       let Some(target) = new_gemini else {
         return Ok(None);
@@ -2380,8 +2433,12 @@ pub mod desktop_browser_login {
       {
         if let Ok(ver) = ver_resp.json::<CdpVersion>().await {
           if !ver.web_socket_debugger_url.trim().is_empty() {
-            if let Ok(res) =
-              send_cdp_command(&ver.web_socket_debugger_url, "Storage.getCookies", json!({})).await
+            if let Ok(res) = send_cdp_command(
+              &ver.web_socket_debugger_url,
+              "Storage.getCookies",
+              json!({}),
+            )
+            .await
             {
               if let Some(arr) = res.get("cookies") {
                 if let Ok(list) = serde_json::from_value::<Vec<CdpCookie>>(arr.clone()) {
@@ -2558,11 +2615,13 @@ pub mod desktop_browser_login {
                   continue;
                 };
                 if r.encrypted_value.len() <= 3
-                  || (!r.encrypted_value.starts_with(b"v10") && !r.encrypted_value.starts_with(b"v11"))
+                  || (!r.encrypted_value.starts_with(b"v10")
+                    && !r.encrypted_value.starts_with(b"v11"))
                 {
                   continue;
                 }
-                let Ok(plain) = macos_crypto::decrypt_aes128_cbc(key, &r.encrypted_value[3..]) else {
+                let Ok(plain) = macos_crypto::decrypt_aes128_cbc(key, &r.encrypted_value[3..])
+                else {
                   continue;
                 };
                 let stripped = strip_chrome_domain_hash_prefix(&plain, &r.host_key, db_version);
@@ -2576,7 +2635,8 @@ pub mod desktop_browser_login {
                 let Some(key) = win_key.as_ref() else {
                   continue;
                 };
-                if !r.encrypted_value.starts_with(b"v10") && !r.encrypted_value.starts_with(b"v11") {
+                if !r.encrypted_value.starts_with(b"v10") && !r.encrypted_value.starts_with(b"v11")
+                {
                   continue;
                 }
                 let Ok(plain) = windows_crypto::decrypt_aes256_gcm(key, &r.encrypted_value) else {
@@ -2644,9 +2704,10 @@ pub mod desktop_browser_login {
         let cur_history_sig = file_with_wal_sig(&self.profiles[idx].history_path);
         if cur_history_sig != self.profiles[idx].history_sig {
           self.profiles[idx].history_sig = cur_history_sig;
-          if let Some((visit_us, url)) =
-            query_latest_gemini_visit(self.profiles[idx].browser.engine, &self.profiles[idx].history_path)
-          {
+          if let Some((visit_us, url)) = query_latest_gemini_visit(
+            self.profiles[idx].browser.engine,
+            &self.profiles[idx].history_path,
+          ) {
             if visit_us > self.profiles[idx].baseline_visit_us {
               self.profiles[idx].baseline_visit_us = visit_us;
               self.profiles[idx].matched = true;
@@ -2674,7 +2735,9 @@ pub mod desktop_browser_login {
           }
         }
 
-        if self.profiles[idx].matched && (newly_matched || cookies_changed || self.profiles[idx].profile_dir.exists()) {
+        if self.profiles[idx].matched
+          && (newly_matched || cookies_changed || self.profiles[idx].profile_dir.exists())
+        {
           match self.read_profile_cookies(idx) {
             Ok(Some(captured)) => return Ok(Some(captured)),
             Ok(None) => {}

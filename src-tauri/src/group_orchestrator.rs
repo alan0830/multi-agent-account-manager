@@ -78,10 +78,12 @@ pub fn build_commander_system_instruction(
     };
     let roster = workers
       .iter()
-      .map(|w| match w.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => format!("- 协作者{}（擅长：{}）", w.slot, r),
-        None => format!("- 协作者{}", w.slot),
-      })
+      .map(
+        |w| match w.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+          Some(r) => format!("- 协作者{}（擅长：{}）", w.slot, r),
+          None => format!("- 协作者{}", w.slot),
+        },
+      )
       .collect::<Vec<_>>()
       .join("\n");
 
@@ -153,7 +155,8 @@ fn is_url_stop_char(ch: char) -> bool {
   ch.is_whitespace()
     || matches!(
       ch,
-      '<' | '>'
+      '<'
+        | '>'
         | '"'
         | '\''
         | '`'
@@ -414,10 +417,7 @@ fn match_worker<'a>(
   commander_key: &AccountKey,
   allow_bare_slot: bool,
 ) -> Option<&'a CommanderWorker> {
-  let trimmed = raw_name
-    .trim()
-    .trim_matches(['*', '_', '`'])
-    .trim();
+  let trimmed = raw_name.trim().trim_matches(['*', '_', '`']).trim();
   if trimmed.is_empty() {
     return None;
   }
@@ -545,7 +545,10 @@ fn parse_directive_line<'a>(
     (None, None) => return None,
   };
 
-  let before = s[..colon_pos].trim().trim_end_matches(['*', '_', '`']).trim();
+  let before = s[..colon_pos]
+    .trim()
+    .trim_end_matches(['*', '_', '`'])
+    .trim();
   if before.is_empty()
     || before.chars().count() > 96
     || before.contains(['。', '！', '？', '，', ','])
@@ -744,7 +747,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
       Some((slot, format!("@{label}")))
     })
     .collect();
-  ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+  ordered.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
   let mut out = String::with_capacity(reply.len() + 32);
   let mut idx = 0;
@@ -752,19 +755,17 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
   while idx < bytes.len() {
     let rest = &reply[idx..];
     let mut matched = false;
-    if rest.starts_with('@') {
+    if let Some(after_at) = rest.strip_prefix('@') {
       let prev_ok = reply[..idx]
         .chars()
         .next_back()
         .map(|c| !is_word_boundary_char(c))
         .unwrap_or(true);
       if prev_ok {
-        let after_at = &rest[1..];
         for prefix in ["协作者", ""] {
           if let Some(after_prefix) = after_at.strip_prefix(prefix) {
             for (slot, rep) in &ordered {
-              if after_prefix.starts_with(slot) {
-                let after_slot = &after_prefix[slot.len()..];
+              if let Some(after_slot) = after_prefix.strip_prefix(slot) {
                 let next_ok = after_slot
                   .chars()
                   .next()
@@ -786,8 +787,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
       }
     } else if let Some(after_prefix) = rest.strip_prefix("协作者") {
       for (slot, rep) in &ordered {
-        if after_prefix.starts_with(slot) {
-          let after_slot = &after_prefix[slot.len()..];
+        if let Some(after_slot) = after_prefix.strip_prefix(slot) {
           let next_ok = after_slot
             .chars()
             .next()
@@ -827,7 +827,13 @@ mod tests {
     }
   }
 
-  fn cw(key: AccountKey, slot: &str, alias: &str, provider_short: &str, role: Option<&str>) -> CommanderWorker {
+  fn cw(
+    key: AccountKey,
+    slot: &str,
+    alias: &str,
+    provider_short: &str,
+    role: Option<&str>,
+  ) -> CommanderWorker {
     CommanderWorker {
       key,
       slot: slot.to_string(),
@@ -878,7 +884,8 @@ mod tests {
 }
 ```"#;
 
-    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
+    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd)
+    else {
       panic!("expected dispatch");
     };
     assert_eq!(summary, "我将把任务拆分为两块并行推进。");
@@ -902,7 +909,8 @@ mod tests {
     ];
 
     let reply = "分工如下：\n- @检索员：整理 2026 Q4 关键数据\n@翻译官: 把摘要译成地道英文";
-    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
+    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd)
+    else {
       panic!("expected inline dispatch");
     };
     assert_eq!(summary, "分工如下：");
@@ -919,8 +927,20 @@ mod tests {
     let w_muse = mk(ProviderId::muse(), "2");
     let w_hark = mk(ProviderId::hark(), "3");
     let workers = vec![
-      cw(w_muse.clone(), "A", "brave.heart.jie@gmail.com", "Muse", Some("框架搭建")),
-      cw(w_hark.clone(), "B", "brave.heart.jie@gmail.com", "Hark", Some("资料检索")),
+      cw(
+        w_muse.clone(),
+        "A",
+        "brave.heart.jie@gmail.com",
+        "Muse",
+        Some("框架搭建"),
+      ),
+      cw(
+        w_hark.clone(),
+        "B",
+        "brave.heart.jie@gmail.com",
+        "Hark",
+        Some("资料检索"),
+      ),
     ];
 
     let reply = r#"拆解思路：先把框架搭出来，同时补充资料。
@@ -932,7 +952,8 @@ mod tests {
 
 请按分工推进。"#;
 
-    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
+    let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd)
+    else {
       panic!("expected slot dispatch");
     };
     assert_eq!(tasks.len(), 2);
@@ -942,7 +963,10 @@ mod tests {
     assert_eq!(tasks[1].target_member, w_hark);
     assert_eq!(tasks[1].target_slot, "B");
     assert_eq!(tasks[1].instruction, "搜集主流 Rust 学习路径与踩坑点");
-    assert_eq!(summary, "拆解思路：先把框架搭出来，同时补充资料。\n请按分工推进。");
+    assert_eq!(
+      summary,
+      "拆解思路：先把框架搭出来，同时补充资料。\n请按分工推进。"
+    );
   }
 
   #[test]
@@ -950,7 +974,13 @@ mod tests {
     let w1 = mk(ProviderId::muse(), "2");
     let w2 = mk(ProviderId::cue(), "3");
     let workers = vec![
-      cw(w1, "A", "brave.heart.jie@gmail.com", "Muse", Some("结构设计")),
+      cw(
+        w1,
+        "A",
+        "brave.heart.jie@gmail.com",
+        "Muse",
+        Some("结构设计"),
+      ),
       cw(w2, "B", "ldjx.tc@gmail.com", "Cue", None),
     ];
 
@@ -1027,7 +1057,14 @@ mod tests {
         "brave.heart.jie@gmail.com(Muse#000000-2)",
         None,
       ),
-      cwd(w3.clone(), "C", "我的研究号", "Hark", "我的研究号(Hark)", None),
+      cwd(
+        w3.clone(),
+        "C",
+        "我的研究号",
+        "Hark",
+        "我的研究号(Hark)",
+        None,
+      ),
     ];
 
     let reply = "拆解如下：\n@brave.heart.jie@gmail.com(Muse#000000): 写主模块\n- **@我的研究号（Hark）**：查资料";
@@ -1036,7 +1073,10 @@ mod tests {
     };
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].target_member, w1);
-    assert_eq!(tasks[0].target_display_tag, "brave.heart.jie@gmail.com(Muse#000000)");
+    assert_eq!(
+      tasks[0].target_display_tag,
+      "brave.heart.jie@gmail.com(Muse#000000)"
+    );
     assert_eq!(tasks[0].instruction, "写主模块");
     assert_eq!(tasks[1].target_member, w3);
     assert_eq!(tasks[1].target_display_tag, "我的研究号(Hark)");
@@ -1048,11 +1088,19 @@ mod tests {
     let w1 = mk(ProviderId::muse(), "2");
     let w2 = mk(ProviderId::cue(), "3");
     let workers = vec![
-      cwd(w1, "A", "brave.heart.jie@gmail.com", "Muse", "brave.heart.jie@gmail.com(Muse)", None),
+      cwd(
+        w1,
+        "A",
+        "brave.heart.jie@gmail.com",
+        "Muse",
+        "brave.heart.jie@gmail.com(Muse)",
+        None,
+      ),
       cwd(w2, "B", "小李", "Cue", "小李", None),
     ];
 
-    let raw = "安排如下：\n@A: 负责框架\n@协作者B：负责文档\n请协作者A注意保留 @API 和 user@A.com 原样。";
+    let raw =
+      "安排如下：\n@A: 负责框架\n@协作者B：负责文档\n请协作者A注意保留 @API 和 user@A.com 原样。";
     let out = replace_slot_mentions_for_display(raw, &workers);
     assert_eq!(
       out,

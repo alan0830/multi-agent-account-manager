@@ -1,5 +1,7 @@
 use crate::browser_bridge::{constant_time_eq, generate_bridge_token};
-use crate::desktop_tools::{classify_tool_risk, desktop_tool_schemas, DesktopToolRisk};
+use crate::desktop_tools::{
+  classify_tool_risk, desktop_tool_schemas, requires_native_desktop_approval, DesktopToolRisk,
+};
 use crate::session_manager::SessionManager;
 use crate::storage::{
   default_local_mcp_port, AccountRecord, AuthState, ComputerUseApprovalMode, GroupReplyStatus,
@@ -10,13 +12,13 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
 
 const MCP_DISCOVER_TIMEOUT: Duration = Duration::from_secs(25);
 #[cfg(desktop)]
@@ -36,7 +38,11 @@ pub fn sanitize_mcp_input_schema(raw: Value) -> Value {
     _ => serde_json::Map::new(),
   };
   obj.remove("$schema");
-  if !obj.get("type").and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()) {
+  if !obj
+    .get("type")
+    .and_then(|v| v.as_str())
+    .is_some_and(|s| !s.trim().is_empty())
+  {
     obj.insert("type".to_string(), json!("object"));
   }
   if !obj.get("properties").is_some_and(|v| v.is_object()) {
@@ -128,7 +134,10 @@ fn format_mcp_call_result_text(result: &Value) -> String {
       .filter_map(|item| {
         let kind = item.get("type").and_then(|v| v.as_str()).unwrap_or("text");
         if kind == "text" {
-          item.get("text").and_then(|v| v.as_str()).map(ToString::to_string)
+          item
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
         } else {
           Some(item.to_string())
         }
@@ -344,7 +353,10 @@ async fn http_initialize_session(
     let mut req = client
       .post(url)
       .header(reqwest::header::CONTENT_TYPE, "application/json")
-      .header(reqwest::header::ACCEPT, "application/json, text/event-stream");
+      .header(
+        reqwest::header::ACCEPT,
+        "application/json, text/event-stream",
+      );
     if !cfg.bearer_token.trim().is_empty() {
       req = req.bearer_auth(cfg.bearer_token.trim());
     }
@@ -407,7 +419,10 @@ async fn http_send_rpc(
   let mut req = client
     .post(url)
     .header(reqwest::header::CONTENT_TYPE, "application/json")
-    .header(reqwest::header::ACCEPT, "application/json, text/event-stream");
+    .header(
+      reqwest::header::ACCEPT,
+      "application/json, text/event-stream",
+    );
   if !cfg.bearer_token.trim().is_empty() {
     req = req.bearer_auth(cfg.bearer_token.trim());
   }
@@ -508,7 +523,9 @@ fn extract_raw_tools(result: &Value) -> Vec<(String, String, Value)> {
     .collect()
 }
 
-pub async fn list_server_tools(cfg: &McpServerConfig) -> Result<Vec<McpDiscoveredToolInfo>, String> {
+pub async fn list_server_tools(
+  cfg: &McpServerConfig,
+) -> Result<Vec<McpDiscoveredToolInfo>, String> {
   let result = mcp_jsonrpc_call(cfg, "tools/list", json!({}), MCP_DISCOVER_TIMEOUT).await?;
   Ok(
     extract_raw_tools(&result)
@@ -606,7 +623,11 @@ impl McpClientPool {
           .map_err(|e| format!("初始化 HTTP MCP 客户端失败: {e}"))?;
         let session_id = http_initialize_session(&client, srv, url).await?;
         if let Some(ref sid) = session_id {
-          self.http_sessions.lock().await.insert(srv.id.clone(), sid.clone());
+          self
+            .http_sessions
+            .lock()
+            .await
+            .insert(srv.id.clone(), sid.clone());
         }
         let val = http_send_rpc(
           &client,
@@ -626,7 +647,11 @@ impl McpClientPool {
   pub async fn discover_enabled_tools(
     &self,
     servers: &[McpServerConfig],
-  ) -> (Vec<Value>, HashMap<String, DiscoveredMcpBinding>, Vec<String>) {
+  ) -> (
+    Vec<Value>,
+    HashMap<String, DiscoveredMcpBinding>,
+    Vec<String>,
+  ) {
     let enabled: Vec<McpServerConfig> = servers.iter().filter(|s| s.enabled).cloned().collect();
     if enabled.is_empty() {
       return (Vec::new(), HashMap::new(), Vec::new());
@@ -714,7 +739,12 @@ impl McpClientPool {
           .timeout(MCP_CALL_TIMEOUT)
           .build()
           .map_err(|e| format!("初始化 HTTP MCP 客户端失败: {e}"))?;
-        let mut sid = self.http_sessions.lock().await.get(&binding.server.id).cloned();
+        let mut sid = self
+          .http_sessions
+          .lock()
+          .await
+          .get(&binding.server.id)
+          .cloned();
         if sid.is_none() {
           sid = http_initialize_session(&client, &binding.server, url).await?;
           if let Some(ref s) = sid {
@@ -783,7 +813,8 @@ pub fn build_openai_tool_schemas_with_mcp(
       })
     })
     .collect();
-  let mut combined = Vec::with_capacity(base_schemas.len() + mcp_schemas.len() + studio_schemas.len());
+  let mut combined =
+    Vec::with_capacity(base_schemas.len() + mcp_schemas.len() + studio_schemas.len());
   combined.extend_from_slice(base_schemas);
   combined.extend_from_slice(mcp_schemas);
   combined.extend(studio_schemas);
@@ -796,7 +827,10 @@ pub fn desktop_tools_to_mcp_list() -> Vec<Value> {
     .filter_map(|item| {
       let fn_obj = item.get("function")?;
       let name = fn_obj.get("name")?.as_str()?;
-      let description = fn_obj.get("description").and_then(|v| v.as_str()).unwrap_or("");
+      let description = fn_obj
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
       let input_schema = fn_obj
         .get("parameters")
         .cloned()
@@ -1069,7 +1103,10 @@ fn account_capabilities_for_provider(pid: &str) -> Vec<&'static str> {
 }
 
 fn supports_direct_chat_provider(pid: &str) -> bool {
-  matches!(pid, "muse" | "hark" | "cue" | "xiaodou" | "dot" | "external")
+  matches!(
+    pid,
+    "muse" | "hark" | "cue" | "xiaodou" | "dot" | "external"
+  )
 }
 
 fn sanitize_account_for_mcp(acc: &AccountRecord, provider_name: &str) -> Value {
@@ -1079,11 +1116,11 @@ fn sanitize_account_for_mcp(acc: &AccountRecord, provider_name: &str) -> Value {
     AuthState::LoggedOut => "logged_out",
     AuthState::Unknown => "unknown",
   };
-  let quota_summary = acc
-    .quota_text
-    .clone()
-    .unwrap_or_default();
-  let quota_detail = acc.quota_detail.as_ref().map(|d| serde_json::to_value(d).unwrap_or(Value::Null));
+  let quota_summary = acc.quota_text.clone().unwrap_or_default();
+  let quota_detail = acc
+    .quota_detail
+    .as_ref()
+    .map(|d| serde_json::to_value(d).unwrap_or(Value::Null));
   json!({
     "provider_id": pid,
     "provider_name": provider_name,
@@ -1143,7 +1180,11 @@ fn resolve_target_account<'a>(
     return Err("未找到可用的在线账号，请先在叠号中登录账号".to_string());
   }
   candidates.sort_by_key(|a| {
-    let online_rank = if a.auth_state == AuthState::Authenticated { 0u8 } else { 1u8 };
+    let online_rank = if a.auth_state == AuthState::Authenticated {
+      0u8
+    } else {
+      1u8
+    };
     let used_pct = a.quota_percent.unwrap_or(50);
     (online_rank, used_pct)
   });
@@ -1275,11 +1316,7 @@ async fn snapshot_task_result(
       .cue_direct_chats
       .iter()
       .find(|c| {
-        c.provider_id
-          .as_ref()
-          .map(|p| p.as_str())
-          .unwrap_or("cue")
-          == rec.provider_id
+        c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == rec.provider_id
           && c.account_uuid == rec.account_uuid
       })
       .and_then(|c| c.messages.iter().find(|m| m.id == rec.assistant_msg_id));
@@ -1363,6 +1400,125 @@ async fn snapshot_task_result(
   })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiehaoToolAccess {
+  Read,
+  Write,
+  ReadWrite,
+}
+
+fn diehao_tool_access(name: &str, args: &Value) -> Option<DiehaoToolAccess> {
+  Some(match name {
+    "diehao_list_accounts"
+    | "diehao_list_groups"
+    | "diehao_list_notes"
+    | "diehao_studio_list_projects"
+    | "diehao_studio_get_status" => DiehaoToolAccess::Read,
+    // sync_remote fetches a provider and caches files; it is a write operation.
+    "diehao_get_task" if args.get("sync_remote").and_then(Value::as_bool) != Some(true) => {
+      DiehaoToolAccess::Read
+    }
+    "diehao_get_task" | "diehao_sync_task" => DiehaoToolAccess::ReadWrite,
+    "diehao_ask_account" | "diehao_start_task"
+      if args.get("include_history").and_then(Value::as_bool) == Some(true) =>
+    {
+      DiehaoToolAccess::ReadWrite
+    }
+    "diehao_ask_account"
+    | "diehao_start_task"
+    | "diehao_send_group"
+    | "diehao_upsert_note"
+    | "diehao_studio_create_workflow"
+    | "diehao_studio_run_workflow" => DiehaoToolAccess::Write,
+    _ => return None,
+  })
+}
+
+fn check_diehao_tool_access(
+  allow_read: bool,
+  allow_write: bool,
+  name: &str,
+  args: &Value,
+) -> Result<(), &'static str> {
+  match diehao_tool_access(name, args) {
+    Some(DiehaoToolAccess::Read) if allow_read => Ok(()),
+    Some(DiehaoToolAccess::Write) if allow_write => Ok(()),
+    Some(DiehaoToolAccess::ReadWrite) if allow_read && allow_write => Ok(()),
+    Some(DiehaoToolAccess::ReadWrite) => Err("此操作同时需要本地 AI 调度的查询与写入权限。"),
+    Some(DiehaoToolAccess::Read) => Err("本地 AI 调度的查询权限未开启。"),
+    Some(DiehaoToolAccess::Write) => Err("本地 AI 调度的写入与发送权限未开启。"),
+    None => Err("未知或未授权的本地 AI 调度工具。"),
+  }
+}
+
+pub(crate) fn brain_tool_risk(name: &str, args: &Value) -> DesktopToolRisk {
+  match diehao_tool_access(name, args) {
+    Some(DiehaoToolAccess::Read) => DesktopToolRisk::SensitiveRead,
+    _ => DesktopToolRisk::HighRisk,
+  }
+}
+
+// Do not interpolate untrusted names, arguments, paths, tokens or responses.
+fn local_mcp_audit(name: &str, outcome: &'static str) {
+  let known = match name {
+    "diehao_list_accounts"
+    | "diehao_list_groups"
+    | "diehao_list_notes"
+    | "diehao_get_task"
+    | "diehao_sync_task"
+    | "diehao_ask_account"
+    | "diehao_start_task"
+    | "diehao_send_group"
+    | "diehao_upsert_note"
+    | "diehao_studio_list_projects"
+    | "diehao_studio_get_status"
+    | "diehao_studio_create_workflow"
+    | "diehao_studio_run_workflow"
+    | "desktop_ui_tree"
+    | "desktop_screenshot"
+    | "desktop_mouse"
+    | "desktop_keyboard"
+    | "desktop_clipboard"
+    | "desktop_file"
+    | "desktop_open"
+    | "desktop_send_file"
+    | "desktop_shell"
+    | "desktop_browser"
+    | "authentication"
+    | "request" => name,
+    _ => "unknown",
+  };
+  crate::observability::log_event(
+    if matches!(outcome, "allowed" | "completed") {
+      "INFO"
+    } else {
+      "WARN"
+    },
+    "mcp.local.audit",
+    &format!("tool={known} outcome={outcome}"),
+  );
+}
+
+fn local_desktop_mcp_policy_error(
+  enabled: bool,
+  mode: ComputerUseApprovalMode,
+  risk: DesktopToolRisk,
+) -> Option<&'static str> {
+  if !enabled {
+    return Some("叠号中尚未开启「允许 AI 助手控制当前电脑」开关。");
+  }
+  if !requires_native_desktop_approval(mode, risk) {
+    return None;
+  }
+  if risk == DesktopToolRisk::SensitiveRead {
+    Some("敏感读取需要用户核准。本地 MCP 无交互核准通道，当前安全模式拒绝执行。")
+  } else if mode == ComputerUseApprovalMode::AlwaysAsk {
+    Some("本地 MCP 通道处于「每次询问」安全模式，需要用户核准，当前拒绝执行。")
+  } else {
+    Some("本地 MCP 通道当前仅允许普通只读与常规桌面操作，高危操作需要开启「完全自动」模式。")
+  }
+}
+
 async fn execute_diehao_mcp_tool(
   app: &AppHandle,
   mgr: &Arc<SessionManager>,
@@ -1370,7 +1526,16 @@ async fn execute_diehao_mcp_tool(
   tool_name: &str,
   args: &Value,
 ) -> Result<Value, String> {
-  execute_diehao_mcp_tool_with_exclude(app, mgr, tasks, tool_name, args, None).await
+  let result = execute_diehao_mcp_tool_with_exclude(app, mgr, tasks, tool_name, args, None).await;
+  local_mcp_audit(
+    tool_name,
+    if result.is_ok() {
+      "completed"
+    } else {
+      "denied_or_failed"
+    },
+  );
+  result
 }
 
 async fn execute_diehao_mcp_tool_with_exclude(
@@ -1381,6 +1546,8 @@ async fn execute_diehao_mcp_tool_with_exclude(
   args: &Value,
   exclude_key: Option<&crate::storage::AccountKey>,
 ) -> Result<Value, String> {
+  let (allow_read, allow_write) = mgr.get_local_mcp_tool_permissions().await;
+  check_diehao_tool_access(allow_read, allow_write, tool_name, args).map_err(str::to_string)?;
   match tool_name {
     "diehao_list_accounts" => {
       let snap = mgr.get_snapshot().await;
@@ -1477,37 +1644,46 @@ async fn execute_diehao_mcp_tool_with_exclude(
       {
         return Err("不能递归调用内置大脑自身".to_string());
       }
-      let (pid, target_uuid, target_alias) =
-        if let Some(ext) =
-          resolve_external_target_account(&snap_before.external_agents, uid_arg, alias_arg, pid_arg)
-        {
-          let ek = ext.account_key();
-          (ek.provider_id.as_str().to_string(), ext.id.clone(), ext.name.clone())
-        } else {
-          let acc = resolve_target_account(&snap_before.accounts, uid_arg, alias_arg, pid_arg)?;
-          let ak = crate::storage::AccountKey {
-            provider_id: acc.provider_id.clone(),
-            uuid: acc.uuid.clone(),
-          };
-          if crate::storage::is_local_brain_channel_key(&ak) {
-            return Err("不能递归调用内置大脑自身".to_string());
-          }
-          (acc.provider_id.as_str().to_string(), acc.uuid.clone(), acc.alias.clone())
+      let (pid, target_uuid, target_alias) = if let Some(ext) =
+        resolve_external_target_account(&snap_before.external_agents, uid_arg, alias_arg, pid_arg)
+      {
+        let ek = ext.account_key();
+        (
+          ek.provider_id.as_str().to_string(),
+          ext.id.clone(),
+          ext.name.clone(),
+        )
+      } else {
+        let acc = resolve_target_account(&snap_before.accounts, uid_arg, alias_arg, pid_arg)?;
+        let ak = crate::storage::AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
         };
+        if crate::storage::is_local_brain_channel_key(&ak) {
+          return Err("不能递归调用内置大脑自身".to_string());
+        }
+        (
+          acc.provider_id.as_str().to_string(),
+          acc.uuid.clone(),
+          acc.alias.clone(),
+        )
+      };
       if exclude_key.is_some_and(|ex| ex.provider_id.as_str() == pid && ex.uuid == target_uuid) {
         return Err("不能递归调用当前正在执行内置大脑的账号".to_string());
       }
       let attachments = load_local_attachments_for_mcp(args)?;
-      let include_history = args.get("include_history").and_then(|v| v.as_bool());
+      // Write-only grants may send new prompts but must not implicitly
+      // collect local transcript history when include_history is omitted.
+      let include_history = if allow_read {
+        args.get("include_history").and_then(|v| v.as_bool())
+      } else {
+        Some(false)
+      };
       let prev_ids: std::collections::HashSet<String> = snap_before
         .cue_direct_chats
         .iter()
         .find(|c| {
-          c.provider_id
-            .as_ref()
-            .map(|p| p.as_str())
-            .unwrap_or("cue")
-            == pid
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
             && c.account_uuid == target_uuid
         })
         .map(|c| c.messages.iter().map(|m| m.id.clone()).collect())
@@ -1525,11 +1701,7 @@ async fn execute_diehao_mcp_tool_with_exclude(
         .cue_direct_chats
         .iter()
         .find(|c| {
-          c.provider_id
-            .as_ref()
-            .map(|p| p.as_str())
-            .unwrap_or("cue")
-            == pid
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
             && c.account_uuid == target_uuid
         })
         .and_then(|c| {
@@ -1715,7 +1887,12 @@ async fn execute_diehao_mcp_tool_with_exclude(
           .group_chats
           .iter()
           .find(|g| g.name.to_lowercase() == lower)
-          .or_else(|| snap.group_chats.iter().find(|g| g.name.to_lowercase().contains(&lower)))
+          .or_else(|| {
+            snap
+              .group_chats
+              .iter()
+              .find(|g| g.name.to_lowercase().contains(&lower))
+          })
           .ok_or_else(|| format!("未找到名称匹配「{gname}」的群聊"))?
       } else {
         return Err("请至少提供 group_id 或 group_name".to_string());
@@ -1836,7 +2013,10 @@ async fn execute_diehao_mcp_tool_with_exclude(
             .collect()
         })
         .unwrap_or_default();
-      let pinned = args.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+      let pinned = args
+        .get("pinned")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
       let snap = mgr
         .upsert_note(app, id, &title, &content, tags, pinned, Some("本地 MCP"))
         .await?;
@@ -1871,7 +2051,11 @@ fn resolve_external_target_account<'a>(
       None => true,
       Some(p) => {
         p.eq_ignore_ascii_case("external")
-          || ext.account_key().provider_id.as_str().eq_ignore_ascii_case(p)
+          || ext
+            .account_key()
+            .provider_id
+            .as_str()
+            .eq_ignore_ascii_case(p)
       }
     }
   };
@@ -1879,10 +2063,7 @@ fn resolve_external_target_account<'a>(
     !crate::storage::is_local_brain_channel_key(&ext.account_key()) && matches_pf(ext)
   };
   if let Some(uid) = account_uuid.map(str::trim).filter(|s| !s.is_empty()) {
-    return externals
-      .iter()
-      .filter(eligible)
-      .find(|e| e.id == uid);
+    return externals.iter().filter(eligible).find(|e| e.id == uid);
   }
   if let Some(name) = alias.map(str::trim).filter(|s| !s.is_empty()) {
     let lower = name.to_lowercase();
@@ -1902,7 +2083,7 @@ fn resolve_external_target_account<'a>(
       || p.eq_ignore_ascii_case("cli")
       || p.eq_ignore_ascii_case("external")
     {
-      return externals.iter().filter(eligible).next();
+      return externals.iter().find(eligible);
     }
   }
   None
@@ -1938,9 +2119,8 @@ pub fn brain_orchestration_tool_schemas() -> Vec<Value> {
         .get("description")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-      let params = sanitize_mcp_input_schema(
-        item.get("inputSchema").cloned().unwrap_or(Value::Null),
-      );
+      let params =
+        sanitize_mcp_input_schema(item.get("inputSchema").cloned().unwrap_or(Value::Null));
       Some(json!({
         "type": "function",
         "function": {
@@ -2024,7 +2204,7 @@ pub async fn execute_brain_orchestration_tool(
   if !is_brain_orchestration_tool(tool_name) {
     return Err(format!("不允许的内置大脑调度工具: {tool_name}"));
   }
-  let val = execute_diehao_mcp_tool_with_exclude(
+  let result = execute_diehao_mcp_tool_with_exclude(
     app,
     mgr,
     shared_brain_task_map(),
@@ -2032,7 +2212,16 @@ pub async fn execute_brain_orchestration_tool(
     args,
     exclude_key,
   )
-  .await?;
+  .await;
+  local_mcp_audit(
+    tool_name,
+    if result.is_ok() {
+      "completed"
+    } else {
+      "denied_or_failed"
+    },
+  );
+  let val = result?;
   let text = serde_json::to_string(&val).unwrap_or_else(|_| val.to_string());
   if text.chars().count() > 24_000 {
     let clipped: String = text.chars().take(24_000).collect();
@@ -2143,9 +2332,73 @@ pub fn strip_brain_dispatch_blocks_for_display(text: &str) -> String {
   collapsed.trim().to_string()
 }
 
+const LOCAL_MCP_AUTH_FAILURE_LIMIT: u8 = 5;
+const LOCAL_MCP_AUTH_WINDOW: Duration = Duration::from_secs(30);
+
+struct AuthFailureWindow {
+  opened_at: Instant,
+  failures: u8,
+}
+
+impl AuthFailureWindow {
+  fn new(now: Instant) -> Self {
+    Self {
+      opened_at: now,
+      failures: 0,
+    }
+  }
+
+  fn is_limited(&mut self, now: Instant) -> bool {
+    if now.saturating_duration_since(self.opened_at) >= LOCAL_MCP_AUTH_WINDOW {
+      self.opened_at = now;
+      self.failures = 0;
+    }
+    self.failures >= LOCAL_MCP_AUTH_FAILURE_LIMIT
+  }
+
+  fn record_failure(&mut self) {
+    self.failures = self.failures.saturating_add(1);
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LocalMcpAuthDecision {
+  Authorized,
+  Unauthorized,
+  RateLimited,
+}
+
+fn local_mcp_http_target_allowed(
+  req_line: &str,
+  headers: &HashMap<String, String>,
+  port: u16,
+) -> bool {
+  let mut parts = req_line.split_whitespace();
+  if !matches!(parts.next(), Some("GET" | "POST")) || parts.next() != Some("/mcp") {
+    return false;
+  }
+  let loopback_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+  if !headers.get("host").is_some_and(|h| {
+    loopback_hosts
+      .iter()
+      .any(|allowed| h.eq_ignore_ascii_case(allowed))
+  }) {
+    return false;
+  }
+  // MCP native clients generally omit Origin. Reject Internet origins,
+  // including null, so DNS rebinding cannot reach this service.
+  headers.get("origin").is_none_or(|origin| {
+    loopback_hosts
+      .iter()
+      .any(|h| origin.eq_ignore_ascii_case(&format!("http://{h}")))
+  })
+}
+
 pub struct LocalMcpServerRuntime {
   config: StdMutex<LocalMcpServerConfig>,
   running: AtomicBool,
+  generation: AtomicU64,
+  auth_failures: StdMutex<AuthFailureWindow>,
   last_error: StdMutex<Option<String>>,
   server_stop: StdMutex<Option<oneshot::Sender<()>>>,
   server_handle: tokio::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
@@ -2164,6 +2417,8 @@ impl LocalMcpServerRuntime {
     Arc::new(Self {
       config: StdMutex::new(initial_cfg),
       running: AtomicBool::new(false),
+      generation: AtomicU64::new(0),
+      auth_failures: StdMutex::new(AuthFailureWindow::new(Instant::now())),
       last_error: StdMutex::new(None),
       server_stop: StdMutex::new(None),
       server_handle: tokio::sync::Mutex::new(None),
@@ -2174,7 +2429,11 @@ impl LocalMcpServerRuntime {
 
   pub fn status(&self) -> LocalMcpStatus {
     let cfg = self.config.lock().map(|g| g.clone()).unwrap_or_default();
-    let port = if cfg.port >= 1024 { cfg.port } else { default_local_mcp_port() };
+    let port = if cfg.port >= 1024 {
+      cfg.port
+    } else {
+      default_local_mcp_port()
+    };
     let last_error = self.last_error.lock().ok().and_then(|g| g.clone());
     LocalMcpStatus {
       supported: true,
@@ -2183,17 +2442,49 @@ impl LocalMcpServerRuntime {
       port,
       token: cfg.token,
       endpoint: format!("http://127.0.0.1:{port}/mcp"),
+      allow_read: cfg.allow_read,
+      allow_write: cfg.allow_write,
       last_error,
     }
   }
 
   pub fn stop(&self) {
+    // Any connection accepted by the stopped listener must authenticate again
+    // against the next generation. Already-dispatched calls may finish.
+    self.generation.fetch_add(1, Ordering::SeqCst);
+    self.running.store(false, Ordering::SeqCst);
     if let Ok(mut stop_guard) = self.server_stop.lock() {
       if let Some(tx) = stop_guard.take() {
         let _ = tx.send(());
       }
     }
-    self.running.store(false, Ordering::SeqCst);
+  }
+
+  fn generation_is_active(&self, generation: u64) -> bool {
+    self.running.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation
+  }
+
+  fn authenticate(&self, generation: u64, presented: &str, now: Instant) -> LocalMcpAuthDecision {
+    if !self.generation_is_active(generation) {
+      return LocalMcpAuthDecision::Unauthorized;
+    }
+    let Ok(cfg) = self.config.lock() else {
+      return LocalMcpAuthDecision::Unauthorized;
+    };
+    let Ok(mut failures) = self.auth_failures.lock() else {
+      return LocalMcpAuthDecision::Unauthorized;
+    };
+    if !self.generation_is_active(generation) || !cfg.enabled {
+      return LocalMcpAuthDecision::Unauthorized;
+    }
+    if failures.is_limited(now) {
+      return LocalMcpAuthDecision::RateLimited;
+    }
+    if cfg.token.is_empty() || !constant_time_eq(presented, &cfg.token) {
+      failures.record_failure();
+      return LocalMcpAuthDecision::Unauthorized;
+    }
+    LocalMcpAuthDecision::Authorized
   }
 
   pub async fn sync_with_config(
@@ -2213,8 +2504,14 @@ impl LocalMcpServerRuntime {
     if next_cfg.token.trim().is_empty() {
       next_cfg.token = generate_bridge_token();
     }
-    if let Ok(mut g) = self.config.lock() {
+    let config_updated = if let Ok(mut g) = self.config.lock() {
       *g = next_cfg.clone();
+      true
+    } else {
+      false
+    };
+    if !config_updated {
+      return;
     }
     if let Ok(mut err_g) = self.last_error.lock() {
       *err_g = None;
@@ -2239,7 +2536,11 @@ impl LocalMcpServerRuntime {
     }
     self.running.store(true, Ordering::SeqCst);
     let rt = Arc::clone(self);
-    let expected_token = next_cfg.token.clone();
+    let generation = self.generation.load(Ordering::SeqCst);
+    let port = next_cfg.port;
+    // Per-listener bound for unauthenticated slow connections and excessive
+    // concurrent requests. A complete request must be read within 15 seconds.
+    let permits = Arc::new(Semaphore::new(32));
     let tasks_ref = Arc::clone(&self.mcp_tasks);
     let handle = tauri::async_runtime::spawn(async move {
       loop {
@@ -2250,10 +2551,14 @@ impl LocalMcpServerRuntime {
               Ok((stream, _)) => {
                 let app_conn = app.clone();
                 let mgr_conn = Arc::clone(&mgr);
-                let tok = expected_token.clone();
+                let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                  continue;
+                };
+                let runtime = Arc::clone(&rt);
                 let tasks_conn = Arc::clone(&tasks_ref);
                 tauri::async_runtime::spawn(async move {
-                  let _ = handle_local_mcp_http(stream, app_conn, mgr_conn, &tok, tasks_conn).await;
+                  let _permit = permit;
+                  let _ = handle_local_mcp_http(stream, app_conn, mgr_conn, runtime, generation, port, tasks_conn).await;
                 });
               }
               Err(err) => {
@@ -2266,7 +2571,9 @@ impl LocalMcpServerRuntime {
           }
         }
       }
-      rt.running.store(false, Ordering::SeqCst);
+      if rt.generation.load(Ordering::SeqCst) == generation {
+        rt.running.store(false, Ordering::SeqCst);
+      }
     });
     *self.server_handle.lock().await = Some(handle);
   }
@@ -2287,7 +2594,9 @@ async fn write_http_response(
   stream.flush().await
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<String, String>, Vec<u8>), String> {
+async fn read_http_request(
+  stream: &mut TcpStream,
+) -> Result<(String, HashMap<String, String>, Vec<u8>), String> {
   let mut buf = Vec::with_capacity(4096);
   let mut tmp = [0u8; 2048];
   let header_end = loop {
@@ -2313,7 +2622,12 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<St
   let mut headers = HashMap::new();
   for line in lines {
     if let Some((k, v)) = line.split_once(':') {
-      headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+      if headers
+        .insert(k.trim().to_ascii_lowercase(), v.trim().to_string())
+        .is_some()
+      {
+        return Err("HTTP 请求包含重复标头".to_string());
+      }
     }
   }
   let is_chunked = headers
@@ -2345,8 +2659,8 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<St
       let line_rel = raw[pos..].windows(2).position(|w| w == b"\r\n").unwrap();
       let size_line = String::from_utf8_lossy(&raw[pos..pos + line_rel]);
       let size_hex = size_line.split(';').next().unwrap_or("").trim();
-      let chunk_len = usize::from_str_radix(size_hex, 16)
-        .map_err(|_| "无效的 chunked 长度".to_string())?;
+      let chunk_len =
+        usize::from_str_radix(size_hex, 16).map_err(|_| "无效的 chunked 长度".to_string())?;
       pos += line_rel + 2;
       if chunk_len == 0 {
         break;
@@ -2396,19 +2710,51 @@ async fn handle_local_mcp_http(
   mut stream: TcpStream,
   app: tauri::AppHandle,
   mgr: Arc<SessionManager>,
-  expected_token: &str,
+  runtime: Arc<LocalMcpServerRuntime>,
+  generation: u64,
+  port: u16,
   tasks: LocalMcpTaskMap,
 ) -> Result<(), String> {
-  let (req_line, headers, body) = read_http_request(&mut stream).await?;
-  let auth_header = headers.get("authorization").map(String::as_str).unwrap_or("");
+  let (req_line, headers, body) =
+    tokio::time::timeout(Duration::from_secs(15), read_http_request(&mut stream))
+      .await
+      .map_err(|_| "HTTP 请求读取超时".to_string())??;
+  if !local_mcp_http_target_allowed(&req_line, &headers, port) {
+    local_mcp_audit("request", "denied");
+    let _ = write_http_response(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#).await;
+    return Ok(());
+  }
+  let auth_header = headers
+    .get("authorization")
+    .map(String::as_str)
+    .unwrap_or("");
   let presented_token = auth_header
     .strip_prefix("Bearer ")
     .or_else(|| auth_header.strip_prefix("bearer "))
     .map(str::trim)
     .unwrap_or("");
-  if expected_token.is_empty() || !constant_time_eq(presented_token, expected_token) {
-    let _ = write_http_response(&mut stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#).await;
-    return Ok(());
+  match runtime.authenticate(generation, presented_token, Instant::now()) {
+    LocalMcpAuthDecision::Authorized => {}
+    LocalMcpAuthDecision::Unauthorized => {
+      local_mcp_audit("authentication", "denied");
+      let _ = write_http_response(
+        &mut stream,
+        "401 Unauthorized",
+        r#"{"error":"unauthorized"}"#,
+      )
+      .await;
+      return Ok(());
+    }
+    LocalMcpAuthDecision::RateLimited => {
+      local_mcp_audit("authentication", "rate_limited");
+      let _ = write_http_response(
+        &mut stream,
+        "429 Too Many Requests",
+        r#"{"error":"too_many_requests"}"#,
+      )
+      .await;
+      return Ok(());
+    }
   }
   if req_line.starts_with("GET ") {
     let _ = write_http_response(
@@ -2452,8 +2798,19 @@ async fn handle_local_mcp_http(
       }
     }),
     "tools/list" => {
+      let (allow_read, allow_write) = mgr.get_local_mcp_tool_permissions().await;
       let mut all_tools = diehao_tools_to_mcp_list();
-      all_tools.extend(desktop_tools_to_mcp_list());
+      all_tools.retain(|tool| {
+        tool
+          .get("name")
+          .and_then(Value::as_str)
+          .is_some_and(|name| {
+            check_diehao_tool_access(allow_read, allow_write, name, &json!({})).is_ok()
+          })
+      });
+      if mgr.get_computer_use_settings().await.enabled {
+        all_tools.extend(desktop_tools_to_mcp_list());
+      }
       json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -2462,8 +2819,17 @@ async fn handle_local_mcp_http(
     }
     "tools/call" => {
       let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-      let tool_args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-      if tool_name.starts_with("diehao_") {
+      let tool_args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+      if !runtime.generation_is_active(generation) {
+        local_mcp_audit(tool_name, "revoked");
+        json!({
+          "jsonrpc": "2.0", "id": id, "result":
+          { "content": [{ "type": "text", "text": "本地 MCP 密钥已撤销，请重新授权。" }], "isError": true }
+        })
+      } else if tool_name.starts_with("diehao_") {
         match execute_diehao_mcp_tool(&app, &mgr, &tasks, tool_name, &tool_args).await {
           Ok(val) => json!({
             "jsonrpc": "2.0",
@@ -2484,21 +2850,17 @@ async fn handle_local_mcp_http(
         }
       } else {
         let cu_settings = mgr.get_computer_use_settings().await;
-        if !cu_settings.enabled {
-          json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-              "content": [{ "type": "text", "text": "叠号中尚未开启「允许 AI 助手控制当前电脑」开关。" }],
-              "isError": true
-            }
-          })
-        } else if let Some(policy_err) = match (classify_tool_risk(tool_name, &tool_args), cu_settings.approval_mode) {
-          (DesktopToolRisk::ReadOnly, _) => None,
-          (_, ComputerUseApprovalMode::AlwaysAsk) => Some("本地 MCP 通道处于「每次询问」安全模式，仅允许只读工具，请在叠号设置中调整权限策略后再调用。"),
-          (DesktopToolRisk::HighRisk, ComputerUseApprovalMode::AutoGuiAskShell) => Some("本地 MCP 通道当前仅允许只读与常规桌面操作，高危操作（Shell/写文件）需要开启「完全自动」模式。"),
-          _ => None,
-        } {
+        let policy_error = if !runtime.generation_is_active(generation) {
+          Some("本地 MCP 密钥已撤销，请重新授权。")
+        } else {
+          local_desktop_mcp_policy_error(
+            cu_settings.enabled,
+            cu_settings.approval_mode,
+            classify_tool_risk(tool_name, &tool_args),
+          )
+        };
+        if let Some(policy_err) = policy_error {
+          local_mcp_audit(tool_name, "denied");
           json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -2517,6 +2879,7 @@ async fn handle_local_mcp_http(
           .await
           {
             Ok(out) => {
+              local_mcp_audit(tool_name, "completed");
               let mut contents = vec![json!({ "type": "text", "text": out.text })];
               if let Some(b64) = out.screenshot_jpeg_b64 {
                 contents.push(json!({
@@ -2531,14 +2894,13 @@ async fn handle_local_mcp_http(
                 "result": { "content": contents, "isError": false }
               })
             }
-            Err(err) => json!({
-              "jsonrpc": "2.0",
-              "id": id,
-              "result": {
-                "content": [{ "type": "text", "text": err }],
-                "isError": true
-              }
-            }),
+            Err(err) => {
+              local_mcp_audit(tool_name, "denied_or_failed");
+              json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": { "content": [{ "type": "text", "text": err }], "isError": true }
+              })
+            }
           }
         }
       }
@@ -2557,6 +2919,245 @@ async fn handle_local_mcp_http(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn local_mcp_security_legacy_defaults_and_independent_read_write_grants() {
+    let legacy: LocalMcpServerConfig = serde_json::from_value(json!({
+      "enabled": true, "port": 19732, "token": "fictional-test-only"
+    }))
+    .unwrap();
+    assert!(!legacy.allow_read && !legacy.allow_write);
+    let empty = json!({});
+    for tool in diehao_tools_to_mcp_list() {
+      let name = tool["name"].as_str().unwrap();
+      assert!(
+        diehao_tool_access(name, &empty).is_some(),
+        "missing policy: {name}"
+      );
+      assert!(
+        check_diehao_tool_access(false, false, name, &empty).is_err(),
+        "granted by default: {name}"
+      );
+    }
+    assert!(check_diehao_tool_access(true, false, "diehao_list_accounts", &empty).is_ok());
+    assert!(check_diehao_tool_access(true, false, "diehao_list_notes", &empty).is_ok());
+    assert!(check_diehao_tool_access(
+      true,
+      false,
+      "diehao_get_task",
+      &json!({"sync_remote": false})
+    )
+    .is_ok());
+    assert!(check_diehao_tool_access(
+      true,
+      false,
+      "diehao_get_task",
+      &json!({"sync_remote": true})
+    )
+    .is_err());
+    for name in [
+      "diehao_ask_account",
+      "diehao_start_task",
+      "diehao_send_group",
+      "diehao_upsert_note",
+      "diehao_studio_run_workflow",
+      "diehao_studio_create_workflow",
+    ] {
+      assert!(check_diehao_tool_access(true, false, name, &empty).is_err());
+      assert!(check_diehao_tool_access(false, true, name, &empty).is_ok());
+    }
+    assert!(check_diehao_tool_access(false, true, "diehao_list_accounts", &empty).is_err());
+    for (name, args) in [
+      ("diehao_sync_task", json!({})),
+      ("diehao_get_task", json!({"sync_remote": true})),
+      ("diehao_ask_account", json!({"include_history": true})),
+    ] {
+      assert!(check_diehao_tool_access(true, false, name, &args).is_err());
+      assert!(check_diehao_tool_access(false, true, name, &args).is_err());
+      assert!(check_diehao_tool_access(true, true, name, &args).is_ok());
+    }
+    assert!(
+      check_diehao_tool_access(true, true, "diehao_unrecognized_future_tool", &empty).is_err()
+    );
+    assert_eq!(
+      brain_tool_risk("diehao_list_accounts", &empty),
+      DesktopToolRisk::SensitiveRead
+    );
+    assert_eq!(
+      brain_tool_risk("diehao_send_group", &empty),
+      DesktopToolRisk::HighRisk
+    );
+  }
+
+  #[test]
+  fn local_mcp_security_sensitive_reads_require_approval() {
+    for (name, args) in [
+      ("desktop_ui_tree", json!({})),
+      ("desktop_screenshot", json!({})),
+      (
+        "desktop_file",
+        json!({"action": "list", "path": "/fictional"}),
+      ),
+      (
+        "desktop_file",
+        json!({"action": "read", "path": "/fictional"}),
+      ),
+      ("desktop_clipboard", json!({"action": "read"})),
+    ] {
+      let risk = classify_tool_risk(name, &args);
+      assert_eq!(risk, DesktopToolRisk::SensitiveRead);
+      assert!(requires_native_desktop_approval(
+        ComputerUseApprovalMode::AlwaysAsk,
+        risk
+      ));
+      assert!(requires_native_desktop_approval(
+        ComputerUseApprovalMode::AutoGuiAskShell,
+        risk
+      ));
+      assert!(!requires_native_desktop_approval(
+        ComputerUseApprovalMode::AutoAll,
+        risk
+      ));
+      assert!(
+        local_desktop_mcp_policy_error(true, ComputerUseApprovalMode::AlwaysAsk, risk).is_some()
+      );
+      assert!(
+        local_desktop_mcp_policy_error(true, ComputerUseApprovalMode::AutoGuiAskShell, risk)
+          .is_some()
+      );
+      assert!(
+        local_desktop_mcp_policy_error(true, ComputerUseApprovalMode::AutoAll, risk).is_none()
+      );
+      assert!(
+        local_desktop_mcp_policy_error(false, ComputerUseApprovalMode::AutoAll, risk).is_some()
+      );
+    }
+    assert!(local_desktop_mcp_policy_error(
+      true,
+      ComputerUseApprovalMode::AlwaysAsk,
+      DesktopToolRisk::ReadOnly
+    )
+    .is_none());
+  }
+
+  #[test]
+  fn local_mcp_security_token_rotation_rejects_stale_connections_and_rate_limits() {
+    let runtime = LocalMcpServerRuntime::new(LocalMcpServerConfig {
+      enabled: true,
+      token: "fictional-old-test-token".into(),
+      ..Default::default()
+    });
+    let now = Instant::now();
+    let old_epoch = runtime.generation.load(Ordering::SeqCst);
+    assert_eq!(
+      runtime.authenticate(old_epoch, "fictional-old-test-token", now),
+      LocalMcpAuthDecision::Unauthorized
+    );
+    runtime.running.store(true, Ordering::SeqCst);
+    assert_eq!(
+      runtime.authenticate(old_epoch, "fictional-old-test-token", now),
+      LocalMcpAuthDecision::Authorized
+    );
+    runtime.stop();
+    runtime.config.lock().unwrap().token = "fictional-new-test-token".into();
+    runtime.running.store(true, Ordering::SeqCst);
+    let new_epoch = runtime.generation.load(Ordering::SeqCst);
+    assert_ne!(old_epoch, new_epoch);
+    assert_eq!(
+      runtime.authenticate(old_epoch, "fictional-new-test-token", now),
+      LocalMcpAuthDecision::Unauthorized
+    );
+    assert_eq!(
+      runtime.authenticate(new_epoch, "fictional-old-test-token", now),
+      LocalMcpAuthDecision::Unauthorized
+    );
+    assert_eq!(
+      runtime.authenticate(new_epoch, "fictional-new-test-token", now),
+      LocalMcpAuthDecision::Authorized
+    );
+    for _ in 1..LOCAL_MCP_AUTH_FAILURE_LIMIT {
+      assert_eq!(
+        runtime.authenticate(new_epoch, "wrong", now),
+        LocalMcpAuthDecision::Unauthorized
+      );
+    }
+    assert_eq!(
+      runtime.authenticate(new_epoch, "wrong", now),
+      LocalMcpAuthDecision::RateLimited
+    );
+    assert_eq!(
+      runtime.authenticate(new_epoch, "fictional-new-test-token", now),
+      LocalMcpAuthDecision::RateLimited
+    );
+    assert_eq!(
+      runtime.authenticate(
+        new_epoch,
+        "fictional-new-test-token",
+        now + LOCAL_MCP_AUTH_WINDOW
+      ),
+      LocalMcpAuthDecision::Authorized
+    );
+    runtime.stop();
+    assert_eq!(
+      runtime.authenticate(
+        new_epoch,
+        "fictional-new-test-token",
+        now + LOCAL_MCP_AUTH_WINDOW
+      ),
+      LocalMcpAuthDecision::Unauthorized
+    );
+  }
+
+  #[test]
+  fn local_mcp_security_http_endpoint_rejects_non_loopback_origins_hosts_and_paths() {
+    let mut headers = HashMap::new();
+    headers.insert("host".into(), "127.0.0.1:19732".into());
+    assert!(local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    assert!(!local_mcp_http_target_allowed(
+      "POST /different HTTP/1.1",
+      &headers,
+      19732
+    ));
+    assert!(!local_mcp_http_target_allowed(
+      "DELETE /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    headers.insert("origin".into(), "https://example.invalid".into());
+    assert!(!local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    headers.insert("origin".into(), "null".into());
+    assert!(!local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    headers.insert("origin".into(), "http://127.0.0.1:19732".into());
+    assert!(local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    headers.insert("host".into(), "rebind.example.invalid:19732".into());
+    assert!(!local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+    headers.remove("host");
+    assert!(!local_mcp_http_target_allowed(
+      "POST /mcp HTTP/1.1",
+      &headers,
+      19732
+    ));
+  }
 
   #[test]
   fn mcp_tool_namespacing_sanitizes_and_deduplicates() {
@@ -2621,7 +3222,10 @@ mod tests {
       "diehao_studio_run_workflow",
       "diehao_studio_get_status",
     ] {
-      assert!(tools.iter().any(|t| t["name"] == expected), "missing {expected}");
+      assert!(
+        tools.iter().any(|t| t["name"] == expected),
+        "missing {expected}"
+      );
     }
     let acc = AccountRecord {
       provider_id: crate::providers::ProviderId::muse(),
@@ -2722,7 +3326,9 @@ done
     let (schemas, bindings, warnings) = pool.discover_enabled_tools(&[cfg]).await;
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(schemas.len(), 1);
-    assert!(schemas[0]["function"]["parameters"].get("$schema").is_none());
+    assert!(schemas[0]["function"]["parameters"]
+      .get("$schema")
+      .is_none());
     let binding = bindings.get("mcp__counter__bump").expect("bump binding");
     let first = pool.call_tool(binding, json!({})).await.expect("call 1");
     let second = pool.call_tool(binding, json!({})).await.expect("call 2");
