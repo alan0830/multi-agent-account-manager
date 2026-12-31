@@ -1,6 +1,6 @@
 # Clippy localized allowances review
 
-Local candidate snapshots only; CI has not yet verified these patches. No global allow, gate flag or lint level changed. 18 conditional dead-code allowances (B) and 38 net item-local Clippy allowances (C3 plus C4), total 56. C4 replaces two originally proposed allows with internal typed context refactors. Six other test/mobile-only items were actually cfg-gated; 21 complex sites refactored with aliases and 16 private argument sites grouped. Hark package arithmetic suggestion intentionally not applied to remote, due behavior difference on extreme u64 Retry-After. Hark structural patch must be selectively applied; no whole-file copy.
+CI verified the integrated C4 source on Windows Server 2025 in [run #21](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52992612507), 2026-12-31 (Taiwan time). Strict Clippy is still RED only for the six unchanged Hark locations below. No global allow, gate flag or lint level changed. 18 conditional dead-code allowances (B) and 38 net item-local Clippy allowances (C3 plus C4), total 56. C4 replaces two originally proposed allows with typed private context refactors. Six test/mobile-only items were actually cfg-gated; 21 complex sites refactored with aliases and 14 private argument sites grouped (nine C2, three C2b, two C4). Hark is unchanged; an arithmetic suggestion is pending explicit approval because it changes behavior for extreme u64 Retry-After values.
 
 ## B — dead-code allowances
 
@@ -69,4 +69,25 @@ Local candidate snapshots only; CI has not yet verified these patches. No global
 | `src-tauri/src/singbox_sidecar.rs` | `pub async fn test_chained_proxies_temp_with_diag(` | `#[allow(clippy::too_many_arguments)]` | Preserve existing cross-platform probe API and explicit bypass/IPv6/target/progress inputs; private routines now group network options. |
 
 
-Hark source is unchanged in this integrated sequence; the behavior-changing arithmetic recommendation and other Hark lints remain pending. Counts are planned local additions, not a declaration of Windows CI success.
+Hark source is unchanged: 3 `too_many_arguments` (lines 1466, 1569, 2082), 1 `large_enum_variant` (2054), 1 `manual_contains` (2143), and 1 `manual_div_ceil` (2381). The latter calculates a rounded-up minute hint as `(s + 59) / 60`; `s` is a parsed u64 HTTP Retry-After header. `s.div_ceil(60)` would preserve ordinary values but avoid overflow/panic/wrap for extreme inputs. Stop here for Alan's explicit approval of that behavior change; do not waive or weaken the gate. Other Hark lint repairs must be separately reviewed.
+
+## CI evidence through C4
+
+All listed runs verified Node 31/31, Rust 18 filters / 123 executions and fmt. After #12, desktop/server RustSec advisory instances and npm vulnerabilities were all zero, SBOMs generated, and sync-server integration tests 3/3. Candidate packaging/publishing skipped. Released clean/upgrade smoke passed, with initial retry cases in #16 (clean registry read race) and #17 (upgrade cancelled; unavailable initial log) preserved in [draft PR #4](https://github.com/alan0830/multi-agent-account-manager/pull/4), then passed unchanged on retry.
+
+| Batch | Commit | CI run | Unique Clippy sites | Raw compiler messages |
+|---|---|---|---:|---:|
+| Baseline | [7631fd9](https://github.com/alan0830/multi-agent-account-manager/commit/7631fd9c3f75a2317ffb6210f107c8dd9cc6019c) | [52964277502](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52964277502) | 201 | 394 |
+| Dependency A | [254f532](https://github.com/alan0830/multi-agent-account-manager/commit/254f5328f34f672ffe3c258c1e31af1455216d72) | [52965148992](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52965148992) | 201 | 394 |
+| Sync SQLite | [3deeb3b](https://github.com/alan0830/multi-agent-account-manager/commit/3deeb3b86ee1e7d6cdae0fe2ee24de8604656923) | [52966551294](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52966551294) | 201 | 394 |
+| A1 | [13da935](https://github.com/alan0830/multi-agent-account-manager/commit/13da93539d8612faaf6a2a7ed6c29a60109fca28) | [52968508100](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52968508100) | 166 | 324 |
+| A2 | [9303bf6](https://github.com/alan0830/multi-agent-account-manager/commit/9303bf6fb602bc3a5c64d7b2d3932c43f15a91ea) | [52970694252](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52970694252) | 126 | 246 |
+| A3 | [cf7a717](https://github.com/alan0830/multi-agent-account-manager/commit/cf7a717f99569bd8ef2046b9763807db6f37e6d3) | [52972835508](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52972835508) | 99 | 192 |
+| B | [12a1d4b](https://github.com/alan0830/multi-agent-account-manager/commit/12a1d4bd62fca9652c3b09a9d95e510ba01bbed6) | [52974972986](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52974972986) | 79 | 157 |
+| C1 | [de103de](https://github.com/alan0830/multi-agent-account-manager/commit/de103de3df4885b0f6d27a898aa57e207d7f8b07) | [52977340464](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52977340464) | 58 | 115 |
+| C2 | [dafa73d](https://github.com/alan0830/multi-agent-account-manager/commit/dafa73d3bf8e4835174661446bbfd8f390cbf33b) | [52985842052](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52985842052) | 49 | 97 |
+| C2b | [5710a24](https://github.com/alan0830/multi-agent-account-manager/commit/5710a2414ac78fdf6c4af473f29efc404ad75987) | [52988126936](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52988126936) | 46 | 91 |
+| C3 | [bb8eb17](https://github.com/alan0830/multi-agent-account-manager/commit/bb8eb17fad4eb7e4ec6f304d0434e66de46029bf) | [52990371233](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52990371233) | 6 | 12 |
+| C4 | [e0e91ce](https://github.com/alan0830/multi-agent-account-manager/commit/e0e91ce46196377a8a7217c6ba6def17648afac4) | [52992612507](https://github.com/alan0830/multi-agent-account-manager/actions/runs/52992612507) | 6 | 12 |
+
+Actual compiler in #21: rustc 1.101.0 (4fe83d837 2026-12-22). Proposal only: pin to that exact tested toolchain and deliberately update it with full CI at regular intervals after Clippy is green. New stable Clippy lints can otherwise unpredictably turn this gate red. No toolchain change applied. Windows 11 VM and real OAuth/Cue callback remain unverified. No release/tag/PR merge or version bump.
