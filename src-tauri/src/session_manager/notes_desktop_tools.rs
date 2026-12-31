@@ -51,6 +51,16 @@ fn translate_thread_cache_key(provider_id: &ProviderId, uuid: &str) -> String {
   )
 }
 
+pub(super) struct DesktopActionTarget<'a> {
+  chat_key: &'a str,
+  target_name: &'a str,
+  is_group: bool,
+  target_id: &'a str,
+  member_pid: &'a ProviderId,
+  member_uuid: &'a str,
+  msg_id: &'a str,
+}
+
 struct TranslationInput<'a> {
   engine_label: &'a str,
   target_lang_name: &'a str,
@@ -1316,24 +1326,25 @@ impl SessionManager {
       || normalized.contains(":(){ :|:& };:")
   }
 
-  // Keep explicit chat and member identities at the existing desktop approval/routing boundary; avoid a wide security-sensitive call-site migration.
-  #[allow(clippy::too_many_arguments)]
   pub(super) async fn execute_chat_desktop_action_blocks(
     self: &Arc<Self>,
     app: &AppHandle,
-    chat_key: &str,
-    target_name: &str,
+    target: DesktopActionTarget<'_>,
     raw_reply: &str,
-    is_group: bool,
-    target_id: &str,
-    member_pid: &ProviderId,
-    member_uuid: &str,
-    msg_id: &str,
   ) -> Option<(
     String,
     Vec<crate::protocol_client::DirectUploadAttachment>,
     bool,
   )> {
+    let DesktopActionTarget {
+      chat_key,
+      target_name,
+      is_group,
+      target_id,
+      member_pid,
+      member_uuid,
+      msg_id,
+    } = target;
     use crate::desktop_tools::{
       classify_tool_risk, get_chat_desktop_session_allows, is_emergency_stopped,
       next_chat_desktop_step, parse_desktop_action_blocks, register_approval_waiter,
@@ -1871,14 +1882,16 @@ impl SessionManager {
     let Some((followup_prompt, followup_atts, aborted)) = self
       .execute_chat_desktop_action_blocks(
         app,
-        &chat_key,
-        &target_name,
+        DesktopActionTarget {
+          chat_key: &chat_key,
+          target_name: &target_name,
+          is_group: false,
+          target_id: "",
+          member_pid: &key.provider_id,
+          member_uuid: &key.uuid,
+          msg_id: assistant_msg_id,
+        },
         raw_reply,
-        false,
-        "",
-        &key.provider_id,
-        &key.uuid,
-        assistant_msg_id,
       )
       .await
     else {
@@ -2567,14 +2580,16 @@ impl SessionManager {
     self
       .execute_chat_desktop_action_blocks(
         app,
-        &chat_key,
-        &target_name,
+        DesktopActionTarget {
+          chat_key: &chat_key,
+          target_name: &target_name,
+          is_group: true,
+          target_id: group_id,
+          member_pid: &member_key.provider_id,
+          member_uuid: &member_key.uuid,
+          msg_id,
+        },
         raw_reply,
-        true,
-        group_id,
-        &member_key.provider_id,
-        &member_key.uuid,
-        msg_id,
       )
       .await
   }

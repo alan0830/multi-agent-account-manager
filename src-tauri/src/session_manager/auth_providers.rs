@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) struct CueRemoteMessageSource<'a> {
+  uuid: &'a str,
+  cookie_header: Option<&'a str>,
+  proxy_url: Option<&'a url::Url>,
+}
+
 impl SessionManager {
   pub(super) async fn read_multi_host_cookie_header(
     &self,
@@ -1226,19 +1232,20 @@ impl SessionManager {
     guard
   }
 
-  // Preserve the existing listener/session-manager boundary with explicit account, proxy, event and routing context.
-  #[allow(clippy::too_many_arguments)]
   pub(super) async fn merge_cue_remote_messages(
     self: &Arc<Self>,
     app: &AppHandle,
-    uuid: &str,
-    cookie_header: Option<&str>,
-    proxy_url: Option<&url::Url>,
+    source: CueRemoteMessageSource<'_>,
     thread_url: Option<String>,
     remote_msgs: Vec<crate::protocol_cue::CueRemoteMessage>,
     latest_event_id: Option<String>,
     only_assistant_push: bool,
   ) {
+    let CueRemoteMessageSource {
+      uuid,
+      cookie_header,
+      proxy_url,
+    } = source;
     let mut prepared = Vec::with_capacity(remote_msgs.len());
     for m in remote_msgs {
       let media = if !m.attachments.is_empty() {
@@ -1621,9 +1628,11 @@ impl SessionManager {
         self
           .merge_cue_remote_messages(
             app,
-            &uuid,
-            Some(&cookie_header),
-            proxy_url.as_ref(),
+            CueRemoteMessageSource {
+              uuid: &uuid,
+              cookie_header: Some(&cookie_header),
+              proxy_url: proxy_url.as_ref(),
+            },
             Some(thread_url),
             msgs,
             latest_id,
@@ -1761,9 +1770,11 @@ impl SessionManager {
             mgr_ev
               .merge_cue_remote_messages(
                 &app_ev,
-                &uuid_ev,
-                Some(&ck_ev),
-                px_ev.as_ref(),
+                CueRemoteMessageSource {
+                  uuid: &uuid_ev,
+                  cookie_header: Some(&ck_ev),
+                  proxy_url: px_ev.as_ref(),
+                },
                 Some(t_url),
                 batch,
                 latest_id,
