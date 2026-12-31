@@ -808,6 +808,8 @@ pub type ExtraToolExecutor = Box<
 >;
 
 #[cfg(desktop)]
+// Preserve the shared computer-use backend API, including independent progress and approval callbacks.
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_openai_computer_use_loop<FP, FA>(
   agent: &ExternalAgentRecord,
   system_prompt: &str,

@@ -533,6 +533,8 @@ fn build_query_string(params: &BTreeMap<String, String>) -> String {
     .join("&")
 }
 
+// Keep the existing ProtocolOutcome error contract and exact authorization propagation; boxing this boundary would require caller API changes.
+#[allow(clippy::result_large_err)]
 async fn fetch_xiaodou_upload_auth(
   client: &reqwest::Client,
   cookie_header: &str,
@@ -1133,6 +1135,8 @@ async fn register_xiaodou_resource(
     .await;
 }
 
+// Keep ProtocolOutcome errors by value to preserve the existing protocol adapter propagation contract; changing shared enum payloads is separate API work.
+#[allow(clippy::result_large_err)]
 async fn upload_xiaodou_attachments(
   client: &reqwest::Client,
   cookie_header: &str,

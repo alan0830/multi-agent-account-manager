@@ -58,6 +58,8 @@ struct TranslationInput<'a> {
 }
 
 impl SessionManager {
+  // Keep the existing note-write manager API corresponding to named application and MCP caller inputs.
+  #[allow(clippy::too_many_arguments)]
   pub async fn upsert_note(
     &self,
     app: &AppHandle,
@@ -1314,6 +1316,8 @@ impl SessionManager {
       || normalized.contains(":(){ :|:& };:")
   }
 
+  // Keep explicit chat and member identities at the existing desktop approval/routing boundary; avoid a wide security-sensitive call-site migration.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn execute_chat_desktop_action_blocks(
     self: &Arc<Self>,
     app: &AppHandle,

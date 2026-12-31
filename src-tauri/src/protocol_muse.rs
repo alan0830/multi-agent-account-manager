@@ -6782,6 +6782,8 @@ pub struct MuseInlineAutoApprove<'a> {
   pub pick_decision: &'a (dyn Fn(&DirectApprovalRequest) -> Option<String> + Send + Sync),
 }
 
+// Keep approval state, ignored IDs, counters and timeout borrows explicit across await; bundling would expand approval-path lifetime changes.
+#[allow(clippy::too_many_arguments)]
 async fn try_handle_muse_approval(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -6912,6 +6914,8 @@ fn refresh_muse_reply_widgets(
   }
 }
 
+// Keep independent stream/approval/progress/deadline borrows explicit across await; this is the shared security-sensitive event processor.
+#[allow(clippy::too_many_arguments)]
 async fn process_muse_event_line(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -7837,6 +7841,8 @@ async fn process_muse_event_line(
   }
 }
 
+// Keep independent stream and approval-state borrows explicit for queued-event replay across await.
+#[allow(clippy::too_many_arguments)]
 async fn drain_muse_queued_sub_lines(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -10578,6 +10584,8 @@ pub async fn sync_session_reply_or_approval(
   })
 }
 
+// Preserve the follow-up outcome variant contract consumed by other modules; no measured benefit justifies changing approval payload ownership.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum MuseFollowupEvent {
   Completed {
     text: String,
@@ -10961,6 +10969,8 @@ pub(crate) struct MuseStudioMediaItem {
 
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
+// Preserve the optional studio extension outcome layout and variant payload API; do not assume private overlay call sites.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum MuseStudioOutcome {
   Completed {
     session_id: String,

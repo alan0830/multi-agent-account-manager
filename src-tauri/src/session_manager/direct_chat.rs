@@ -1,6 +1,8 @@
 use super::*;
 
 #[derive(Debug, Clone)]
+// Retain the existing owned account/external target variant types shared across direct and desktop execution.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum ResolvedBrainTarget {
   Protocol {
     account: AccountRecord,

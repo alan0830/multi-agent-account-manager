@@ -1226,6 +1226,8 @@ impl SessionManager {
     guard
   }
 
+  // Preserve the existing listener/session-manager boundary with explicit account, proxy, event and routing context.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn merge_cue_remote_messages(
     self: &Arc<Self>,
     app: &AppHandle,

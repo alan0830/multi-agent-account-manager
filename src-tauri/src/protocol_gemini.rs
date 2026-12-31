@@ -1030,6 +1030,8 @@ pub fn parse_stream_generate_frames(raw: &str) -> GeminiParsedFrame {
   parsed
 }
 
+// Keep the upstream-facing Gemini protocol adapter signature shared by direct/group execution paths.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply(
   profile_dir: &Path,
   account_uuid: &str,

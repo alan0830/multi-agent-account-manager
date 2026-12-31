@@ -277,6 +277,8 @@ impl SessionManager {
     Ok(())
   }
 
+  // Preserve manager layout API corresponding to the existing frontend named viewport and inset fields.
+  #[allow(clippy::too_many_arguments)]
   pub async fn set_desktop_left_pane_width(
     &self,
     app: &AppHandle,
@@ -1041,6 +1043,8 @@ impl SessionManager {
 
     #[cfg(desktop)]
     {
+      // This short-lived local switch plan moves existing snapshots; avoid adding heap allocation and platform-specific ownership changes solely for variant size.
+      #[allow(clippy::large_enum_variant)]
       enum DesktopSwitchPlan {
         InstantWarm {
           view_instance_id: u64,

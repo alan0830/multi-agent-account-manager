@@ -573,6 +573,8 @@ pub async fn resolve_stable_device_identity(
   (id, name)
 }
 
+// Preserve the existing registration/login API and explicit credential, device and CAPTCHA inputs.
+#[allow(clippy::too_many_arguments)]
 pub async fn auth_register_or_login(
   app: &AppHandle,
   base_url: &str,
@@ -1337,6 +1339,8 @@ pub async fn pull_snapshot(app: &AppHandle, base_url: &str, token: &str) -> Resu
   }
 }
 
+// Preserve the shared sync event API and explicit encryption, authorization and event identity fields.
+#[allow(clippy::too_many_arguments)]
 pub async fn push_single_event(
   app: &AppHandle,
   base_url: &str,

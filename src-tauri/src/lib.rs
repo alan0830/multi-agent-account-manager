@@ -1403,6 +1403,8 @@ async fn set_desktop_resizing(
 }
 
 #[tauri::command]
+// Keep the Tauri pane geometry command’s existing named viewport and inset arguments.
+#[allow(clippy::too_many_arguments)]
 async fn set_desktop_left_pane_width(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1588,6 +1590,8 @@ async fn check_ip_purity(
 }
 
 #[tauri::command]
+// Keep existing Tauri relay settings fields and the manager-webview authorization boundary.
+#[allow(clippy::too_many_arguments)]
 async fn update_relay_proxy_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1698,6 +1702,8 @@ async fn delete_proxy_pool(
 }
 
 #[tauri::command]
+// Keep existing named proxy-pool probe inputs and the manager-webview authorization boundary.
+#[allow(clippy::too_many_arguments)]
 async fn test_proxy_pool(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1844,6 +1850,8 @@ async fn clear_account_video_cooldown(
 }
 
 #[tauri::command]
+// Keep existing Tauri settings fields; an object wrapper would change the frontend invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_app_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2225,6 +2233,8 @@ async fn get_local_mcp_status(
 }
 
 #[tauri::command]
+// Keep individual MCP authorization/read/write/rotation fields in the existing Tauri invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_local_mcp_server(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2340,6 +2350,8 @@ async fn test_mcp_server(
 }
 
 #[tauri::command]
+// Keep individual bridge settings and token-rotation fields in the existing Tauri invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_browser_bridge_config(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2798,6 +2810,8 @@ async fn test_cloud_sync(
 }
 
 #[tauri::command]
+// Keep the existing cloud-sync invoke contract, including explicit backup/filter choices and passphrase.
+#[allow(clippy::too_many_arguments)]
 async fn push_cloud_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3093,6 +3107,8 @@ async fn test_webdav_sync(
 }
 
 #[tauri::command]
+// Keep named WebDAV credential, encryption and export-selection fields in the existing command contract.
+#[allow(clippy::too_many_arguments)]
 async fn push_webdav_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3125,6 +3141,8 @@ async fn push_webdav_sync(
 }
 
 #[tauri::command]
+// Keep named WebDAV credential, encryption and restore-selection fields in the existing command contract.
+#[allow(clippy::too_many_arguments)]
 async fn pull_webdav_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3325,6 +3343,8 @@ async fn save_cached_media_to_downloads(
 }
 
 #[tauri::command]
+// Keep the existing named attachment/media/account arguments of this Tauri command.
+#[allow(clippy::too_many_arguments)]
 async fn save_media_url_to_downloads(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3450,6 +3470,8 @@ fn cleanup_stale_dropped_attachments(app_data_dir: std::path::PathBuf) {
 }
 
 #[tauri::command]
+// Keep the existing named upload ID, chunk and completion fields for staged attachment IPC.
+#[allow(clippy::too_many_arguments)]
 async fn stage_dropped_attachment_chunk(
   app: AppHandle,
   webview: tauri::Webview,
@@ -3651,6 +3673,8 @@ async fn start_group_new_topic(
 }
 
 #[tauri::command]
+// Keep existing named group knowledge/member-role fields in the frontend invoke contract.
+#[allow(clippy::too_many_arguments)]
 async fn update_group_knowledge(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,

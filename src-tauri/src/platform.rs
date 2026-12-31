@@ -7741,6 +7741,8 @@ pub fn assign_child_to_kill_on_close_job(child: &std::process::Child) {
 pub use tauri_plugin_account_session as mobile;
 
 #[cfg(test)]
+// Keep this established large platform-test module in place; moving it would create a large upstream merge-only diff.
+#[allow(clippy::items_after_test_module)]
 mod tests {
   use super::*;
 

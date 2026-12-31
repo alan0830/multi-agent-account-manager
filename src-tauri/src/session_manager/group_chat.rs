@@ -1354,6 +1354,8 @@ impl SessionManager {
     Ok(Self::snapshot_from_locked(&locked))
   }
 
+  // Preserve the existing workflow configuration API and caller-selected relay/commander settings.
+  #[allow(clippy::too_many_arguments)]
   pub async fn update_group_workflow(
     &self,
     group_id: String,
@@ -3856,6 +3858,8 @@ impl SessionManager {
     serde_json::from_str::<serde_json::Value>(&raw).ok()
   }
 
+  // Keep explicit independent status/content/error/approval/persist inputs across numerous group security and execution callers.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn update_group_message_approval_state(
     &self,
     app: &AppHandle,
@@ -4049,6 +4053,8 @@ impl SessionManager {
     }
   }
 
+  // Keep the existing state-update API used throughout group execution and preserve caller-selected persistence/error semantics.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn update_group_message_state(
     &self,
     app: &AppHandle,
@@ -4664,6 +4670,8 @@ impl SessionManager {
     delivered.retain(|id| retained_ids.contains(id));
   }
 
+  // Keep the existing cross-module prompt builder API and explicit message/view/turn identifiers for upstream compatibility.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn build_turn_prompt_for_member(
     &self,
     group_id: &str,

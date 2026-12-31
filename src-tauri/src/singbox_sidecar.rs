@@ -5965,6 +5965,8 @@ mod desktop_runtime {
     Ok(results)
   }
 
+  // Preserve existing cross-platform probe API and explicit bypass/IPv6/target/progress inputs; private routines now group network options.
+  #[allow(clippy::too_many_arguments)]
   pub async fn test_chained_proxies_temp_with_diag(
     app: &AppHandle,
     relay_spec: &RelayOutboundSpec,

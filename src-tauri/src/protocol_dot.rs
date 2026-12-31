@@ -4612,6 +4612,8 @@ pub async fn send_and_stream_reply_with_attachments_and_meta(
   first
 }
 
+// Keep the upstream-facing Dot protocol wrapper signature and checkpoint callback contract; internals are grouped.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply_with_meta(
   profile_dir: &Path,
   proxy_url: Option<&Url>,

@@ -29,6 +29,8 @@ pub struct DirectUploadAttachment {
 }
 
 #[derive(Debug)]
+// Preserve the shared outcome variant payload types used by protocol adapters and extension matches; boxing changes that Rust API.
+#[allow(clippy::large_enum_variant)]
 pub enum ProtocolOutcome<T> {
   Ok(T),
   NeedsAuth(String),

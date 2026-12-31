@@ -2206,6 +2206,8 @@ impl SessionManager {
     Ok(snap)
   }
 
+  // Preserve the existing manager API matching named relay configuration fields and upstream integrations.
+  #[allow(clippy::too_many_arguments)]
   pub async fn update_relay_proxy_settings(
     &self,
     app: &AppHandle,
@@ -3430,6 +3432,8 @@ impl SessionManager {
     }
   }
 
+  // Preserve the cross-platform cookie-storage boundary signature and explicit profile/clear-host scope.
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn write_imported_cookies_to_store(
     &self,
     app: &AppHandle,

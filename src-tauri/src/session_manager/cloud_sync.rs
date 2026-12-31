@@ -5626,6 +5626,8 @@ impl SessionManager {
     Err("请先登录叠号账号".to_string())
   }
 
+  // Preserve the manager authorization API corresponding to the named login/registration command inputs.
+  #[allow(clippy::too_many_arguments)]
   pub async fn account_auth(
     self: &Arc<Self>,
     app: &AppHandle,
